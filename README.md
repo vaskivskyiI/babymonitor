@@ -75,6 +75,19 @@ records, and **Import from Immich** on the Story page, which makes one moment
 per day out of everything you select. Photos that are already in a moment are
 marked.
 
+**Suggestions from Immich** (on the Story and Milestones pages) finds what is
+missing:
+
+- *Moments without a photo*: what was taken on the day of each moment or
+  milestone that has none. Tap the ones to add, or *No photo needed* to stop
+  the suggestion. Moments without an exact day are left out.
+- *Days without a moment*: photos since the birth from days for which nothing is
+  recorded. What you select becomes one moment per day.
+
+Choose your child in the list of people to see only photos they are in; a
+person in Immich with the same name is chosen by itself. Nothing is added
+without you selecting it.
+
 Good to know:
 
 - Everyone browses only their own library. What is added to a moment can be
@@ -829,7 +842,8 @@ Interactive OpenAPI docs are available at `/docs` (after signing in).
 For people who are signed in, not for API keys: `GET /api/immich` (address,
 connected or not), `PUT /api/immich/url`, `PUT /api/immich/key`,
 `GET /api/immich/assets?page=&album=&person=&since=&until=`, `/albums`,
-`/people`, and `POST /api/immich/link` `{"id", "uid"?}`, which returns a file
+`/people`, `/suggestions?before=&person=`, `/days?page=&person=`,
+`POST /api/immich/suggestions/{moment_id}/dismiss`, and `POST /api/immich/link` `{"id", "uid"?}`, which returns a file
 like `POST /api/media` does.
 
 ### Health

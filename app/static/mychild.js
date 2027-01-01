@@ -413,6 +413,7 @@ function renderStory() {
     ]
       .map(([v, l]) => `<button type="button" data-view="${v}" class="${mc.view === v ? "active" : ""}" aria-pressed="${mc.view === v}">${t(l)}</button>`)
       .join("")}</div>
+    ${suggestHintHtml(mc.moments)}
     ${
       ["calendar", "siblings"].includes(mc.view)
         ? ""
@@ -436,6 +437,7 @@ function renderStory() {
     }`;
   const head = $("story-head");
   $("story-book").onclick = openBook;
+  bindSuggestHint(head);
   if ($("story-immich")) $("story-immich").onclick = importFromImmich;
   if ($("story-import")) $("story-import").onclick = () => $("import-files").click();
   onAll(head, "[data-view]", (b) => {
@@ -834,6 +836,7 @@ function renderMilestones() {
       <button type="button" class="btn" id="ms-custom">${t("+ Custom milestone")}</button>
     </div>
     ${birth ? "" : `<div class="notice">${t("Add the birth date to see which milestones are typical right now.")} <button type="button" class="link-btn" data-go-settings>${t("Open settings")}</button></div>`}
+    ${suggestHintHtml(recorded)}
     <div class="segmented" role="group">
       <button type="button" data-mview="list" class="${mc.mView === "list" ? "active" : ""}" aria-pressed="${mc.mView === "list"}">${t("Checklist")}</button>
       <button type="button" data-mview="chart" class="${mc.mView === "chart" ? "active" : ""}" aria-pressed="${mc.mView === "chart"}">${t("Age chart")}</button>
@@ -859,6 +862,7 @@ function renderMilestones() {
     renderMilestones();
   });
   if ($("ms-several")) $("ms-several").onclick = () => recordSeveral([...groups.earlier].sort((a, b) => a.from_m - b.from_m));
+  bindSuggestHint(body);
   $("ms-custom").onclick = () => openMomentForm(null, { kind: "milestone", category: mc.mCategory });
   body.querySelectorAll("[data-group]").forEach((d) =>
     d.addEventListener("toggle", () => {

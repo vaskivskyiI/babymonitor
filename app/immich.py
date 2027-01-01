@@ -34,6 +34,7 @@ from sqlalchemy.orm import Session
 
 from app import media as media_store
 from app.auth import Identity, admin, signed_in
+from app.children import child_key, current_child
 from app.db import get_db
 from app.models import HealthRecord, Media, Moment, Setting, new_uid
 
@@ -46,6 +47,9 @@ PAGE = 100
 TIMEOUT = (5, 30)
 MAX_PREVIEW_BYTES = 60 * 1024 * 1024
 CHUNK = 256 * 1024
+NO_PHOTO_KEY = "immich_no_photo"  # per child: moments somebody wants to leave without one
+DAYS_PER_CALL = 20  # one search in Immich for each
+ENOUGH = 8
 EXTS = {mime: ext for ext, (_, mime) in media_store.TYPES.items()} | {"image/heif": "heic"}
 # what each permission of the key is for; the first two are needed for anything to work
 NEEDED = ("asset.read", "asset.view")
@@ -270,16 +274,15 @@ def _here_already(db: Session, assets: list[dict]) -> set[str]:
     return {a["id"] for a in assets if a["id"] in linked or (_size(a) and (a.get("originalFileName"), _size(a)) in files)}
 
 
-@router.get("/assets")
-def assets(
+def _search(
+    immich: Immich,
+    db: Session,
     page: int = 1,
     album: uuid.UUID | None = None,
     person: uuid.UUID | None = None,
     since: date | None = None,
     until: date | None = None,
-    immich: Immich = Depends(own_library),
-    db: Session = Depends(get_db),
-):
+) -> tuple[list[dict], int | None]:
     """Newest first. `since` and `until` are days, both included, by the clock
     of the place where the photo was taken. Immich compares in UTC, so ask for
     a day more on either side and leave those out here."""
@@ -314,7 +317,105 @@ def assets(
         for a in usable
     ]
     following = found.get("nextPage")
-    return {"items": items, "next": int(following) if following else None}
+    return items, int(following) if following else None
+
+
+@router.get("/assets")
+def assets(
+    page: int = 1,
+    album: uuid.UUID | None = None,
+    person: uuid.UUID | None = None,
+    since: date | None = None,
+    until: date | None = None,
+    immich: Immich = Depends(own_library),
+    db: Session = Depends(get_db),
+):
+    items, following = _search(immich, db, page, album, person, since, until)
+    return {"items": items, "next": following}
+
+
+# ---------- suggestions ----------
+
+
+def _dated(db: Session):
+    """The child's moments of which the exact day is known."""
+    return select(Moment).where(
+        Moment.child_id == current_child(db).id, Moment.deleted_at.is_(None), Moment.date_precision == "day"
+    )
+
+
+def _no_photo(db: Session) -> list[str]:
+    row = db.get(Setting, child_key(db, NO_PHOTO_KEY))
+    return list((row.value or {}).get("uids", [])) if row else []
+
+
+@router.get("/suggestions")
+def suggestions(
+    before: date | None = None,
+    person: uuid.UUID | None = None,
+    immich: Immich = Depends(own_library),
+    db: Session = Depends(get_db),
+):
+    """Moments and milestones without a photo, newest first, with what was
+    taken on that day. Looks at a limited number of days per call; `next` is
+    the `before` to go on with."""
+    empty = _dated(db).where(~select(Media.id).where(Media.moment_id == Moment.id).exists())
+    if before:
+        empty = empty.where(Moment.date < before)
+    unwanted = set(_no_photo(db))
+    days: dict[date, list[int]] = {}
+    for m in db.execute(empty.order_by(Moment.date.desc(), Moment.time, Moment.id)).scalars():
+        if m.uid not in unwanted:
+            days.setdefault(m.date, []).append(m.id)
+    found, looked = [], 0
+    for day, ids in days.items():
+        if looked == DAYS_PER_CALL or len(found) >= ENOUGH:
+            break
+        looked += 1
+        photos = [p for p in _search(immich, db, person=person, since=day, until=day)[0] if not p["here"]]
+        photos.sort(key=lambda p: p["taken_at"])
+        if photos:
+            found += [{"moment_id": i, "photos": photos} for i in ids]
+    last = list(days)[looked - 1] if looked < len(days) and looked else None
+    return {"items": found, "next": last}
+
+
+@router.post("/suggestions/{moment_id}/dismiss")
+def dismiss(moment_id: int, _: Immich = Depends(own_library), db: Session = Depends(get_db)):
+    """This moment is fine without a photo."""
+    m = db.get(Moment, moment_id)
+    if m is None or m.child_id != current_child(db).id:
+        raise HTTPException(404, "Moment not found")
+    key = child_key(db, NO_PHOTO_KEY)
+    uids = [u for u in _no_photo(db) if u != m.uid] + [m.uid]
+    row = db.get(Setting, key)
+    if row is None:
+        db.add(Setting(key=key, value={"uids": uids}))
+    else:
+        row.value = {"uids": uids}
+    db.commit()
+    return {"ok": True}
+
+
+@router.get("/days")
+def days_without_moment(
+    page: int = 1,
+    person: uuid.UUID | None = None,
+    immich: Immich = Depends(own_library),
+    db: Session = Depends(get_db),
+):
+    """Photos since the birth from days for which nothing is recorded, newest
+    first. A day can continue on the next page."""
+    born = current_child(db).birth_date
+    recorded = {str(m.date) for m in db.execute(_dated(db)).scalars()}
+    items: list[dict] = []
+    following: int | None = max(1, page)
+    for _ in range(5):  # a page may be all known days
+        found, following = _search(immich, db, following, person=person, since=born)
+        items += [p for p in found if p["taken_at"] and p["taken_at"][:10] not in recorded and not p["here"]]
+        if following is None or len(items) >= PAGE // 2:
+            break
+    return {"items": items, "next": following}
 
 
 @router.get("/albums")

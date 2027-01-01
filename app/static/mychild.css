@@ -493,3 +493,17 @@ button.h-open { cursor: pointer; }
 .imm-tile[aria-pressed="true"] { outline: 4px solid var(--primary); outline-offset: -4px; }
 .imm-tile[aria-pressed="true"]::after { content: "✓"; position: absolute; right: 6px; bottom: 6px; width: 24px; height: 24px; border-radius: 50%; display: grid; place-items: center; background: var(--primary); color: #fff; font-weight: 700; }
 .imm-modal .form-actions { position: static; }
+
+/* ---------- suggestions from Immich ---------- */
+.sug-hint { display: flex; align-items: center; gap: 0.6rem; width: 100%; margin: 0 0 1rem; padding: 0.7rem 0.9rem; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface); color: var(--text); font: inherit; text-align: left; cursor: pointer; }
+.sug-hint span { flex: 1; }
+.sug-hint small { display: block; color: var(--muted); }
+#suggest-filters .segmented { max-width: none; margin-bottom: 0.6rem; }
+.sug-list { flex: 1; overflow-y: auto; padding-right: 0.6rem; }
+.sug-row { padding: 0.7rem 0; border-top: 1px solid var(--border); }
+.sug-row:first-child { border-top: 0; }
+.sug-head { display: flex; align-items: flex-start; gap: 0.5rem; margin-bottom: 0.4rem; }
+.sug-head div { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.sug-head small { display: block; color: var(--muted); }
+.sug-row .imm-grid { overflow: visible; }
+.sug-more { aspect-ratio: 1; border: 1px dashed var(--border); border-radius: 8px; background: none; color: var(--text); font: inherit; cursor: pointer; }

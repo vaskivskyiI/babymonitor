@@ -205,6 +205,17 @@
     <div id="import-body"></div>
   </div>
 </div>
+<div id="suggest-modal-backdrop" class="modal-backdrop hidden">
+  <div class="modal imm-modal" role="dialog" aria-modal="true" aria-labelledby="suggest-modal-title">
+    <div class="modal-header">
+      <h2 id="suggest-modal-title" data-i18n="Photos you could add">Photos you could add</h2>
+      <button id="suggest-modal-close" class="icon-btn" type="button" aria-label="Close">✕</button>
+    </div>
+    <div id="suggest-filters"></div>
+    <div id="suggest-list" class="sug-list"></div>
+    <div class="form-actions"><button type="button" class="btn" id="suggest-go"></button></div>
+  </div>
+</div>
 <div id="immich-modal-backdrop" class="modal-backdrop hidden">
   <div class="modal imm-modal" role="dialog" aria-modal="true" aria-labelledby="immich-modal-title">
     <div class="modal-header">
@@ -234,6 +245,7 @@
 <script src="/static/book.js?v={{ asset_version }}"></script>
 <script src="/static/import.js?v={{ asset_version }}"></script>
 <script src="/static/immich.js?v={{ asset_version }}"></script>
+<script src="/static/suggest.js?v={{ asset_version }}"></script>
 <script src="/static/account.js?v={{ asset_version }}"></script>
 </body>
 </html>

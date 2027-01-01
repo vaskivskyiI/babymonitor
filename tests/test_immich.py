@@ -135,6 +135,47 @@ def test_everybody_has_their_own_library(linked, immich):
     assert member(c, "joe")[0].get("/api/immich").json()["connected"] is False
 
 
+def test_suggestions(linked, immich):
+    c = linked
+    c.put("/api/profile", json={"birth_date": "2026-08-10"})
+    new = lambda **m: c.post("/api/moments", json=m).json()["id"]  # noqa: E731
+    party = new(title="Party", date="2026-10-05")
+    step = new(catalog_key=c.get("/api/milestones").json()["typical"][0]["key"], date="2026-10-04")
+    new(title="Nothing taken", date="2026-11-11")
+    new(title="Some time in October", date="2026-10-07", date_precision="month")
+    got = c.get("/api/immich/suggestions").json()
+    assert [(i["moment_id"], [p["id"] for p in i["photos"]]) for i in got["items"]] == [(party, [_id(200)]), (step, [_id(204)])]
+    assert got["next"] is None
+    assert [i["moment_id"] for i in c.get("/api/immich/suggestions?before=2026-10-05").json()["items"]] == [step]
+    assert c.get(f"/api/immich/suggestions?person={_id(800)}").json()["items"] == []  # not in those two
+    # days without a moment: since the birth, and only those
+    days = c.get("/api/immich/days").json()
+    shown = {i["taken_at"][:10] for i in days["items"]}
+    assert days["next"] is None and min(shown) >= "2026-08-10" and "2026-10-07" in shown
+    assert not shown & {"2026-10-05", "2026-10-04"}
+    # with a photo, or not wanting one, it is no longer suggested
+    f = c.post("/api/immich/link", json={"id": _id(200)}).json()
+    c.put(f"/api/moments/{party}", json={"media": [f["uid"]]})
+    assert c.post(f"/api/immich/suggestions/{step}/dismiss").status_code == 200
+    assert c.get("/api/immich/suggestions").json() == {"items": [], "next": None}
+    other = c.post("/api/children", json={"name": "Leo"}).json()["id"]
+    assert c.post(f"/api/immich/suggestions/{step}/dismiss", headers={"X-Child": str(other)}).status_code == 404
+    assert member(c)[0].get("/api/immich/suggestions").status_code == 409
+
+
+def test_suggestions_come_in_parts(linked, immich):
+    c = linked
+    ids = [c.post("/api/moments", json={"title": "x", "date": f"2026-{m:02}-{d:02}"}).json()["id"] for m in (11, 5) for d in range(1, 28)]
+    seen, before, calls = [], "", 0
+    while before is not None:
+        part = c.get(f"/api/immich/suggestions{before and '?before=' + before}").json()
+        seen += [i["moment_id"] for i in part["items"]]
+        before, calls = part["next"], calls + 1
+    with_photo = {a["localDateTime"][:10] for a in immich.assets}
+    assert seen == [i for i in reversed(ids[27:]) if c.get(f"/api/moments/{i}").json()["date"] in with_photo]
+    assert seen and 3 <= calls <= 8
+
+
 def test_backup_keeps_the_link_but_not_the_key(linked, immich, make_app):
     c = linked
     f = c.post("/api/immich/link", json={"id": _id(7)}).json()
