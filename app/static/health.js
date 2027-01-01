@@ -21,6 +21,14 @@ Object.assign(I18N.uk, {
     "Тут ще порожньо. Перепишіть зроблені з картки щеплень і додайте наступну дату, яку назвав лікар.",
   "The calendar is a guide. Your doctor decides what your child gets and when.": "Календар – лише орієнтир. Що й коли робити вашій дитині, вирішує лікар.",
   "Official calendar": "Офіційний календар",
+  "{n} recorded vaccinations look like doses of the calendar.": "Записаних щеплень, схожих на дози з календаря: {n}.",
+  "Check and link": "Перевірити",
+  "Are these the same?": "Це ті самі дози?",
+  "Found by name and date. Untick what is wrong; you won't be asked about it again.": "Знайдено за назвою та датою. Зніміть позначку з помилкових – про них більше не питатимемо.",
+  "Save answers": "Зберегти",
+  "Later": "Пізніше",
+  "This dose is already recorded": "Цю дозу вже записано",
+  "Unknown dose": "Невідома доза",
   "Calendar of": "Календар країни",
   "None": "Немає",
   "Time for these, not recorded yet": "Уже пора, але ще не записано",
@@ -243,6 +251,7 @@ function renderHealth() {
   });
   onAll(body, "[data-h-print]", openSummary);
   onAll(body, "[data-dose]", (b) => tapDose(b.dataset.dose));
+  onAll(body, "[data-h-match]", reviewMatches);
   $("h-country")?.addEventListener("change", (e) => hRun(() => api("/api/health/schedule", { method: "PUT", body: JSON.stringify({ country: e.target.value || null }) })));
   onAll(body, "[data-tooth]", (b) => tapTooth(Number(b.dataset.tooth)));
   bindHealth(body);
@@ -352,6 +361,28 @@ function calendarHtml() {
       <p class="field-help">${s ? `${fill("Taken from the {year} calendar:", { year: s.year })} <a href="${s.source.url}" target="_blank" rel="noopener">${esc(s.source.label)}</a>. ` : ""}${t("The calendar is a guide. Your doctor decides what your child gets and when.")}</p></div>`;
 }
 
+const matchNoticeHtml = (found) =>
+  found.length && canEdit()
+    ? `<div class="notice h-match"><span>${fill("{n} recorded vaccinations look like doses of the calendar.", { n: found.length })}</span> <button type="button" class="btn" data-h-match>${t("Check and link")}</button></div>`
+    : "";
+
+async function reviewMatches() {
+  const found = schedule().suggestions;
+  const rows = found.map(({ record_id, key }) => {
+    const r = hById(record_id);
+    const product = r.data.product ? ` (${r.data.product})` : "";
+    return `<label class="h-pair"><input type="checkbox" value="${record_id}" checked><span><b>${esc(vaccineTitle(r) + product)}</b> · ${esc(hDay(r.date))}<br>→ ${esc(doseTitle(schedule().doses.find((d) => d.key === key)))}</span></label>`;
+  });
+  const save = await askModal(t("Are these the same?"), `${t("Found by name and date. Untick what is wrong; you won't be asked about it again.")}${rows.join("")}`, [
+    { label: t("Save answers"), value: true, primary: true },
+    { label: t("Later"), value: false },
+  ]);
+  if (!save) return;
+  const yes = new Set([...document.querySelectorAll("#ask-modal-body .h-pair input:checked")].map((i) => Number(i.value)));
+  const links = Object.fromEntries(found.map(({ record_id, key }) => [record_id, yes.has(record_id) ? key : null]));
+  if (await hRun(() => api("/api/health/schedule/links", { method: "POST", body: JSON.stringify({ links }) }))) toast("Saved");
+}
+
 async function tapDose(key) {
   const d = schedule().doses.find((x) => x.key === key);
   const info = [
@@ -398,6 +429,7 @@ function vaccinesHtml() {
       )
     );
   return (
+    matchNoticeHtml(schedule()?.suggestions || []) +
     (html || (openDoses().length ? "" : hEmpty("💉", "Nothing here yet. Copy the past ones from the vaccination card, and add the next date your doctor gave you."))) +
     calendarHtml()
   );

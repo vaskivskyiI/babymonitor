@@ -332,6 +332,16 @@ button.h-open { cursor: pointer; }
 .sheet dd { margin: 0; font-weight: 600; }
 .sheet table { width: 100%; border-collapse: collapse; }
 .sheet th, .sheet td { padding: 0.3rem 0.5rem 0.3rem 0; border-bottom: 1px solid #ccc; text-align: left; vertical-align: top; }
+.sheet-charts { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 290px), 1fr)); gap: 1rem; }
+.sheet figure { margin: 0; break-inside: avoid; }
+.sheet figcaption { font-weight: 600; font-size: 0.85rem; }
+.sheet svg { display: block; width: 100%; height: auto; print-color-adjust: exact; -webkit-print-color-adjust: exact; }
+.sheet svg text { font-size: 10px; fill: #444; }
+.sheet svg .band { fill: #e4e4e4; }
+.sheet svg .grid { stroke: #bbb; stroke-width: 0.4; }
+.sheet svg .mid { fill: none; stroke: #777; stroke-dasharray: 4 3; }
+.sheet svg .line { fill: none; stroke: #111; stroke-width: 1.5; }
+.sheet svg circle { fill: #111; }
 @media print {
   body.sheet-open { overflow: visible; padding: 0; background: #fff; }
   body.sheet-open > :not(#print-sheet), .sheet-bar { display: none !important; }
@@ -341,3 +351,10 @@ button.h-open { cursor: pointer; }
   .sheet h2, .sheet h3 { break-after: avoid; }
 }
 .h-country { white-space: nowrap; }
+
+.h-match { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.6rem; }
+.h-pair { display: flex; align-items: flex-start; gap: 0.7rem; padding: 0.7rem 0; border-top: 1px solid var(--border); color: var(--text); text-align: left; cursor: pointer; }
+.h-pair:first-of-type { margin-top: 0.8rem; }
+.h-pair input { flex: 0 0 22px; width: 22px; height: 22px; min-height: 0; }
+.sheet th, .sheet td:first-child { white-space: nowrap; }
+.sheet th:last-child { white-space: normal; }

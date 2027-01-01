@@ -26,6 +26,7 @@ from app.children import child_key, current_child
 from app.db import get_db
 from app.models import Child, HealthRecord, Media, Person, Setting, as_utc, utcnow
 from app.vaccine_schedules import SCHEDULES, doses_for
+from app.vaccine_schedules.matching import suggest
 
 router = APIRouter(prefix="/api/health")
 
@@ -86,6 +87,7 @@ class VaccineData(_Data):
     place: Optional[str] = None
     planned: bool = False
     schedule_key: Optional[str] = None  # which dose of the official calendar this is
+    no_match: Optional[bool] = None  # the parents said it is none of them: don't ask again
 
 
 class IllnessData(_Data):
@@ -379,7 +381,54 @@ def _schedule(db: Session, rows: list[HealthRecord]) -> dict | None:
         "year": calendar["year"],
         "source": calendar["source"],
         "doses": doses,
+        "suggestions": [{"record_id": i, "key": key} for i, key in _suggestions(rows, doses).items()],
     }
+
+
+def _suggestions(rows: list[HealthRecord], doses: list[dict]) -> dict[int, str]:
+    """Vaccinations not linked to the calendar that look like one of its doses."""
+    keys = {d["key"] for d in doses}
+    records = []
+    for r in rows:
+        key = r.data.get("schedule_key")
+        if r.kind == "vaccine" and r.date and not r.data.get("no_match") and (not key or key in keys):
+            text = f"{r.name} {r.data.get('product') or ''}"
+            records.append({"id": r.id, "text": text, "date": r.date, "dose_no": r.data.get("dose_no"), "key": key})
+    return suggest(records, [d for d in doses if not d["skipped"]])
+
+
+class LinksIn(BaseModel):
+    links: dict[int, Optional[str]]  # record id -> dose key, null = none of them
+
+
+@router.post("/schedule/links")
+def link_doses(body: LinksIn, db: Session = Depends(get_db)):
+    """The answer to the suggestions, for several vaccinations at once."""
+    rows = [_get(db, i) for i in body.links]
+    doses = {d["key"]: d for d in (_schedule(db, _vaccines(db)) or {"doses": []})["doses"]}
+    chosen = [k for k in body.links.values() if k]
+    if any(r.kind != "vaccine" for r in rows) or any(k not in doses for k in chosen):
+        raise HTTPException(400, "Unknown dose")
+    if len(chosen) != len(set(chosen)) or any(doses[k]["record_id"] not in (None, *body.links) for k in chosen):
+        raise HTTPException(409, "This dose is already recorded")
+    for r in rows:
+        key = body.links[r.id]
+        data = {**r.data, "schedule_key": key, "no_match": True if key is None else None}
+        if key and not data.get("dose_no"):
+            data["dose_no"] = doses[key]["dose_no"]
+        r.data = data
+    db.commit()
+    return {"ok": True}
+
+
+def _vaccines(db: Session) -> list[HealthRecord]:
+    return list(
+        db.execute(
+            select(HealthRecord).where(
+                HealthRecord.child_id == current_child(db).id, HealthRecord.kind == "vaccine", HealthRecord.deleted_at.is_(None)
+            )
+        ).scalars()
+    )
 
 
 @router.put("/schedule")

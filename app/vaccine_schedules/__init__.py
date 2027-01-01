@@ -8,6 +8,7 @@ that page says. Ages:
   from_months / to_months   since birth; no `to` = the calendar gives a single age
   school_years [7, 8]       1 September of birth year + 7 to 30 June of birth year + 8
   after {dose, from, to}    months after that dose was actually given
+  protects                  the diseases, in the words of matching.py
   born_from / born_before   only for children born in that period (vaccine or dose)
 
 Which dose a record stands for is kept in the record (`data.schedule_key`,
@@ -71,6 +72,7 @@ def doses_for(country: str | None, birth: date | None, given: dict[str, date]) -
                 {
                     "key": f"{country}:{v['key']}:{d['key']}",
                     "name": v["name"],
+                    "protects": v["protects"],
                     "dose_no": d.get("dose_no"),
                     "mandatory": v["mandatory"],
                     "notes": [n for n in (v.get("note"), d.get("note")) if n],

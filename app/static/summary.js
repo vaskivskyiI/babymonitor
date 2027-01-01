@@ -14,6 +14,8 @@ Object.assign(I18N.uk, {
   "Made on": "Складено",
   "Illnesses and medicines": "Хвороби та ліки",
   "percentile": "перцентиль",
+  "Growth": "Ріст",
+  "Grey: -2 to +2 standard deviations for this age, dashed: median (WHO Child Growth Standards).": "Сіре: від -2 до +2 стандартних відхилень для цього віку, пунктир: медіана (стандарти росту дітей ВООЗ).",
   "Nothing recorded.": "Нічого не записано.",
   "Nothing recorded in this period.": "За цей період нічого не записано.",
   "By the calendar, not recorded yet": "За календарем, ще не записано",
@@ -24,15 +26,17 @@ Object.assign(I18N.uk, {
 });
 
 const PERIODS = [["30", "last 30 days"], ["90", "last 3 months"], ["365", "last year"], ["all", "everything"]];
-const summary = { period: "90", growth: null, from: null };
+const summary = { period: "90", growth: null, charts: [], from: null };
 
 async function openSummary() {
   summary.from = document.activeElement;
   summary.growth = [];
+  summary.charts = [];
   for (const key of ["weight", "height"]) {
     const ct = choreType(key);
     try {
-      const { latest } = await api(`/api/stats/${key}?all_time=true`);
+      const { latest, days } = await api(`/api/stats/${key}?all_time=true`);
+      for (const f of ct.fields.filter((x) => x.stat_agg === "last")) summary.charts.push({ ct, field: f, days });
       for (const [name, x] of Object.entries(latest)) {
         const p = x.percentile == null ? "" : ` (${t("percentile")} ${Math.round(x.percentile)})`;
         summary.growth.push([t(ct.label), `${fmtFieldValue(ct.fields.find((f) => f.name === name), x.value)}${p}, ${hDay(x.date)}`]);
@@ -56,6 +60,50 @@ function closeSummary() {
 
 const sheetFact = ([label, value]) => `<div><dt>${esc(label)}</dt><dd>${esc(value)}</dd></div>`;
 const sheetWhen = (iso) => new Date(iso).toLocaleString(locale(), { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+
+// Drawn for paper: black line, grey band, no colours to lose.
+function growthChartHtml({ ct, field, days }) {
+  const kg = field.unit === "g";
+  const scale = kg ? 1000 : 1;
+  const ref = (d, which) => d[`${field.name}_ref_${which}`];
+  const birth = state.profile.birth_date;
+  let points = days.filter((d) => d[field.name] != null).map((d) => ({ date: d.date, v: d[field.name] / scale }));
+  if (field.name === "weight_g" && state.profile.birth_weight_g && birth && points[0]?.date !== birth) points = [{ date: birth, v: state.profile.birth_weight_g / scale }, ...points];
+  if (points.length < 2) return "";
+  const x0 = parseDay(points[0].date).getTime();
+  const last = points[points.length - 1].date;
+  // a band point per week at most is plenty at this size
+  const inside = days.filter((d) => d.date >= points[0].date && d.date <= last && ref(d, "min") != null);
+  const step = Math.ceil(inside.length / 60);
+  const band = inside.filter((d, i) => i % step === 0 || i === inside.length - 1);
+  const values = [...points.map((p) => p.v), ...band.flatMap((d) => [ref(d, "min") / scale, ref(d, "max") / scale])];
+  const ticks = niceTicks(Math.min(...values), Math.max(...values), 5);
+  const [lo, hi] = [Math.min(ticks[0], ...values), Math.max(ticks[ticks.length - 1], ...values)];
+  const [W, H, L, R, T, B] = [360, 210, 34, 8, 8, 22];
+  const span = Math.max(1, parseDay(last) - x0);
+  const x = (iso) => (L + ((parseDay(iso) - x0) / span) * (W - L - R)).toFixed(1);
+  const y = (v) => (T + (1 - (v - lo) / (hi - lo || 1)) * (H - T - B)).toFixed(1);
+  const path = (list) => list.map(([a, b]) => `${a},${b}`).join(" ");
+  const edge = (which) => band.map((d) => [x(d.date), y(ref(d, which) / scale)]);
+  const marks = [0, 1 / 3, 2 / 3, 1].map((part) => {
+    const iso = isoDay(new Date(x0 + part * span));
+    const age = birth ? (exactMonths(birth, iso) < 24 ? `${Math.round(exactMonths(birth, iso))} ${t("mo")}` : `${round1(exactMonths(birth, iso) / 12)} ${t("years")}`) : fmtShortDate(iso);
+    return `<text x="${x(iso)}" y="${H - 6}" text-anchor="${part === 0 ? "start" : part === 1 ? "end" : "middle"}">${esc(age)}</text>`;
+  });
+  const label = `${t(ct.label)}, ${kg ? "kg" : field.unit}`;
+  return `<figure><figcaption>${esc(label)}</figcaption><svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(label)}">
+    ${band.length > 1 ? `<polygon class="band" points="${path([...edge("min"), ...edge("max").reverse()])}"/><polyline class="mid" points="${path(band.filter((d) => ref(d, "mid") != null).map((d) => [x(d.date), y(ref(d, "mid") / scale)]))}"/>` : ""}
+    ${ticks.map((v) => `<line class="grid" x1="${L}" x2="${W - R}" y1="${y(v)}" y2="${y(v)}"/><text x="${L - 5}" y="${y(v)}" dy="3" text-anchor="end">${round1(v)}</text>`).join("")}
+    <polyline class="line" points="${path(points.map((p) => [x(p.date), y(p.v)]))}"/>
+    ${points.length <= 60 ? points.map((p) => `<circle cx="${x(p.date)}" cy="${y(p.v)}" r="2"/>`).join("") : ""}${marks.join("")}</svg></figure>`;
+}
+
+function sheetGrowth() {
+  const charts = summary.charts.map(growthChartHtml).join("");
+  if (!charts) return "";
+  const note = charts.includes('class="band"') ? `<p class="sheet-sub">${t("Grey: -2 to +2 standard deviations for this age, dashed: median (WHO Child Growth Standards).")}</p>` : "";
+  return `<section><h2>${t("Growth")}</h2><div class="sheet-charts">${charts}</div>${note}</section>`;
+}
 
 function sheetVaccines() {
   const all = hRecords("vaccine");
@@ -135,7 +183,7 @@ function renderSummary() {
     <article class="sheet">
       <h1>${esc(p.name || t("Health summary"))}</h1><p class="sheet-sub">${p.name ? `${t("Health summary")} · ` : ""}${t("Made on")} ${esc(hDay(today))}</p>
       <dl>${facts.map(sheetFact).join("")}</dl>
-      ${sheetIllnesses(since)}${sheetVaccines()}${sheetTeeth()}
+      ${sheetGrowth()}${sheetIllnesses(since)}${sheetVaccines()}${sheetTeeth()}
       <p class="sheet-sub">${t("Recorded by the family in MyChild. Not a medical document.")}</p>
     </article>`;
   $("sheet-period").onchange = (e) => {

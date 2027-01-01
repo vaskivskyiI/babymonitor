@@ -9,14 +9,14 @@
   },
   "vaccines": [
     {
-      "key": "rsv", "mandatory": false,
+      "key": "rsv", "protects": ["rsv"], "mandatory": false,
       "name": {"en": "RSV antibody", "uk": "Антитіла проти РСВ", "local": "Zaščita proti RSV"},
       "doses": [
         {"key": "1", "from_months": 0, "to_months": 6, "note": {"en": "Protective antibodies rather than a vaccine. Babies born in the RSV season get them before leaving the maternity hospital, others from their paediatrician before their first season.", "uk": "Це захисні антитіла, а не вакцина. Діти, народжені в сезон РСВ, отримують їх ще в пологовому, інші – у педіатра перед першим сезоном."}}
       ]
     },
     {
-      "key": "hexa", "mandatory": true, "born_from": "2019-10-01",
+      "key": "hexa", "protects": ["diphtheria", "tetanus", "pertussis", "polio", "hib", "hepb"], "mandatory": true, "born_from": "2019-10-01",
       "name": {"en": "6-in-1 (diphtheria, tetanus, whooping cough, Hib, polio, hepatitis B)", "uk": "6-в-1 (дифтерія, правець, кашлюк, Hib, поліомієліт, гепатит B)", "local": "Davica, tetanus, oslovski kašelj, Hib, otroška paraliza, hepatitis B"},
       "doses": [
         {"key": "1", "dose_no": 1, "from_months": 3},
@@ -25,7 +25,7 @@
       ]
     },
     {
-      "key": "pcv", "mandatory": false,
+      "key": "pcv", "protects": ["pneumococcus"], "mandatory": false,
       "name": {"en": "Pneumococcal", "uk": "Пневмокок", "local": "Pnevmokokne okužbe"},
       "doses": [
         {"key": "1", "dose_no": 1, "from_months": 3},
@@ -35,14 +35,14 @@
       ]
     },
     {
-      "key": "flu", "mandatory": false,
+      "key": "flu", "protects": ["flu"], "mandatory": false,
       "name": {"en": "Flu", "uk": "Грип", "local": "Gripa"},
       "doses": [
         {"key": "season", "from_months": 6, "to_months": 23, "note": {"en": "1 or 2 doses each season. Free for everyone older than 6 months; add later seasons yourself.", "uk": "1 або 2 дози на сезон. Безкоштовно для всіх від 6 місяців; наступні сезони додавайте самі."}}
       ]
     },
     {
-      "key": "mmrv", "mandatory": true, "born_from": "2024-02-01",
+      "key": "mmrv", "protects": ["measles", "mumps", "rubella", "varicella"], "mandatory": true, "born_from": "2024-02-01",
       "name": {"en": "Measles, mumps, rubella, chickenpox", "uk": "Кір, паротит, краснуха, вітряна віспа", "local": "Ošpice, mumps, rdečke, norice"},
       "note": {"en": "The chickenpox part is recommended, the rest is mandatory.", "uk": "Щеплення від вітряної віспи рекомендоване, решта обовʼязкові."},
       "doses": [
@@ -51,7 +51,7 @@
       ]
     },
     {
-      "key": "mmr", "mandatory": true, "born_before": "2024-02-01",
+      "key": "mmr", "protects": ["measles", "mumps", "rubella"], "mandatory": true, "born_before": "2024-02-01",
       "name": {"en": "Measles, mumps, rubella", "uk": "Кір, паротит, краснуха", "local": "Ošpice, mumps, rdečke"},
       "doses": [
         {"key": "1", "dose_no": 1, "from_months": 11, "to_months": 18},
@@ -59,7 +59,7 @@
       ]
     },
     {
-      "key": "tbe", "mandatory": false, "born_from": "2016-01-01",
+      "key": "tbe", "protects": ["tbe"], "mandatory": false, "born_from": "2016-01-01",
       "name": {"en": "Tick-borne encephalitis", "uk": "Кліщовий енцефаліт", "local": "Klopni meningoencefalitis (KME)"},
       "note": {"en": "Three doses are free of charge.", "uk": "Три дози безкоштовні."},
       "doses": [
@@ -70,21 +70,21 @@
       ]
     },
     {
-      "key": "dtp_ipv", "mandatory": true, "born_from": "2019-10-01",
+      "key": "dtp_ipv", "protects": ["diphtheria", "tetanus", "pertussis", "polio"], "mandatory": true, "born_from": "2019-10-01",
       "name": {"en": "Diphtheria, tetanus, whooping cough, polio", "uk": "Дифтерія, правець, кашлюк, поліомієліт", "local": "Davica, tetanus, oslovski kašelj, otroška paraliza"},
       "doses": [
         {"key": "4", "dose_no": 4, "school_years": [7, 8], "note": {"en": "2nd grade", "uk": "2-й клас"}}
       ]
     },
     {
-      "key": "hepb", "mandatory": true, "born_before": "2019-10-01",
+      "key": "hepb", "protects": ["hepb"], "mandatory": true, "born_before": "2019-10-01",
       "name": {"en": "Hepatitis B", "uk": "Гепатит B", "local": "Hepatitis B"},
       "doses": [
         {"key": "3", "dose_no": 3, "school_years": [7, 8], "note": {"en": "2nd grade, unless already vaccinated with the 6-in-1", "uk": "2-й клас, якщо раніше не було вакцини 6-в-1"}}
       ]
     },
     {
-      "key": "dtp", "mandatory": true,
+      "key": "dtp", "protects": ["diphtheria", "tetanus", "pertussis"], "mandatory": true,
       "name": {"en": "Diphtheria, tetanus, whooping cough", "uk": "Дифтерія, правець, кашлюк", "local": "Davica, tetanus, oslovski kašelj"},
       "doses": [
         {"key": "5", "dose_no": 5, "born_before": "2019-10-01", "school_years": [7, 8], "note": {"en": "2nd grade", "uk": "2-й клас"}},
@@ -93,7 +93,7 @@
       ]
     },
     {
-      "key": "hpv", "mandatory": false,
+      "key": "hpv", "protects": ["hpv"], "mandatory": false,
       "name": {"en": "HPV", "uk": "ВПЛ", "local": "Humani papilomavirusi (HPV)"},
       "doses": [
         {"key": "1", "dose_no": 1, "school_years": [11, 12], "note": {"en": "6th grade, girls and boys", "uk": "6-й клас, дівчата й хлопці"}},

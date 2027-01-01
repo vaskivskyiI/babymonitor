@@ -46,9 +46,10 @@ that uploads the video; a format it can't play is stored without a preview.
   for this child. Slovenia (2026, from
   [NIJZ](https://nijz.si/nalezljive-bolezni/cepljenje/koledar-cepljenja-predsolskih-in-solskih-otrok-v-sloveniji/))
   is included; another country is one more file in
-  [app/vaccine_schedules](app/vaccine_schedules/__init__.py). Vaccinations
-  recorded before this version have to be linked to their dose once (edit the
-  record, *Counts as this dose*). It is a guide; your doctor decides.
+  [app/vaccine_schedules](app/vaccine_schedules/__init__.py). When
+  vaccinations you typed in yourself look like doses of the calendar (same
+  diseases, fitting date), the app suggests linking them and you confirm. It is
+  a guide; your doctor decides.
 - **Illnesses**: start and end, symptoms, doctor's notes, temperature readings
   and the medicines taken.
 - **Medicines**: one tap records a dose. Enter the minimum hours between doses
@@ -60,7 +61,7 @@ that uploads the video; a format it can't play is stored without a preview.
   next dose may be given. A planned vaccination is announced at 18:00 the day
   before. Both can be muted per device under Settings → Push notifications.
 - **Photos and PDFs** can be added to vaccinations, illnesses and medicines.
-- **Summary for the doctor** (🖨️): growth, illnesses, medicines, vaccinations
+- **Summary for the doctor** (🖨️): growth with WHO curves, illnesses, medicines, vaccinations
   and teeth on one page to print or save as PDF, for the period you choose.
 - **Teeth**: a chart of the 20 baby and 32 permanent teeth with the dates they
   came in and fell out. Typical ages are from the
@@ -749,6 +750,7 @@ Interactive OpenAPI docs are available at `/docs` (after signing in).
 | POST | `/api/health/records/{id}/restore` | Undo a delete |
 | PUT | `/api/health/schedule` | `{"country": "SI"}` - whose vaccination calendar `GET /api/health` returns (`null`: none) |
 | PUT | `/api/health/schedule/{key}` | `{"skipped": true}` - cross a dose out for this child |
+| POST | `/api/health/schedule/links` | `{"links": {"<record id>": "<dose key>"}}` - answer the `suggestions` of `GET /api/health`; `null` = none of them |
 
 Record a dose now with `{"kind": "dose", "parent_uid": "<uid of the medicine>"}`.
 It answers 409 if that is too early; add `"confirm": true` to record it anyway.
