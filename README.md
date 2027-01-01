@@ -15,22 +15,31 @@ so updating in place keeps working - see [Upgrading](#upgrading-from-baby-monito
 - **Milestones**: about 100 typical ones, newborn to school age, in seven
   categories. The list shows what is typical *around now*, what is coming up
   and what may have been missed while filling in the past. "Record" → Today /
-  Yesterday takes two taps; anything else opens the full form. Ones that don't
+  Yesterday takes two taps; anything else opens the full form. Don't remember
+  when it was? Choose *I don't remember*, or tick several past ones at once:
+  they count as reached, show "date unknown" and can get a date later. Ones that don't
   apply can be hidden, and you can add your own.
 - **Age chart**: the typical age window of each milestone as a bar, with your
   child's own age as a dot. Ranges come from the WHO motor study and the CDC
   checklists ([app/milestones.py](app/milestones.py)); they are approximate
   and not medical advice.
 - **Moments**: memories, quotes, celebrations, trips, creations, health notes
-  and letters, each with a date (exact day, or just month / year), time,
+  and letters, each with a date (exact day, just month / year, or unknown), time,
   place, author, a favorite mark, and any number of photos, videos and PDFs.
   The date is taken from the photo when it has one.
-- **Story** page with three views: a **timeline** in chapters per month of
+- **Story** page with these views: a **timeline** in chapters per month of
   age, **photos**, and a **calendar** where each day shows its moments and its
   diary entries. Filter by kind, favorites or text. Diary data becomes part of
   it: monthly totals, firsts, the longest sleep, birth weight doubled, ...
+- **Siblings** (with two or more children): pick an age and see everybody's
+  photos, weight, height and head size at that age side by side, the growth
+  curves by age, and when each did something for the first time.
+- **Photo book** (📕 on the Story page): a year of life or a calendar year with
+  a cover, the numbers, what was new and a chapter per month, to print or save
+  as PDF. Optionally only favorites. Health notes are left out, and so are
+  moments without a date; videos appear as their preview picture.
 - **Look back** on the Today page: this day one/three/six months or any number
-  of years ago.
+  of years ago. A push at 10:00 brings a photo from this day in earlier years.
 - Deleted moments can be restored for 30 days (Settings → Your data).
 
 Originals are stored untouched in `data/media`, next to the database. Uploads
@@ -52,6 +61,14 @@ that uploads the video; a format it can't play is stored without a preview.
   a guide; your doctor decides.
 - **Illnesses**: start and end, symptoms, doctor's notes, temperature readings
   and the medicines taken.
+- **Fever chart**: two or more temperatures of an illness are drawn as a curve,
+  with a mark for every dose given meanwhile.
+- **Visits**: doctor's appointments with a list of questions to ask; add one
+  whenever it comes to mind. Reminders come at 18:00 the day before and 2 hours
+  ahead. Afterwards, write down what the doctor said.
+- **Food and allergies**: each new food with how it went down and any reaction,
+  which of the common allergens have been tried, and allergies with severity
+  and what to do. A food with a reaction can be turned into an allergy in one tap.
 - **Medicines**: one tap records a dose. Enter the minimum hours between doses
   and / or the maximum in 24 hours from the label, and the app shows when the
   next one is allowed and asks before recording one that comes too early - also
@@ -59,10 +76,12 @@ that uploads the video; a format it can't play is stored without a preview.
   dose itself.
 - **Push reminders**: switch on *Remind me* on a medicine to be told when its
   next dose may be given. A planned vaccination is announced at 18:00 the day
-  before. Both can be muted per device under Settings → Push notifications.
-- **Photos and PDFs** can be added to vaccinations, illnesses and medicines.
-- **Summary for the doctor** (🖨️): growth with WHO curves, illnesses, medicines, vaccinations
-  and teeth on one page to print or save as PDF, for the period you choose.
+  before. Each can be muted per device under Settings → Push notifications.
+- **Photos and PDFs** can be added to vaccinations, illnesses, medicines, visits,
+  foods and allergies.
+- **Summary for the doctor** (🖨️): allergies, questions for the next visit, past visits,
+  growth with WHO curves, illnesses with their fever charts, medicines, food
+  reactions, vaccinations and teeth on one page to print or save as PDF, for the period you choose.
 - **Teeth**: a chart of the 20 baby and 32 permanent teeth with the dates they
   came in and fell out. Typical ages are from the
   [Cleveland Clinic](https://my.clevelandclinic.org/health/articles/11179-teething-teething-syndrome)
@@ -137,8 +156,26 @@ device.
 Home Assistant needs an API key from now on: update the integration to 2.0 and
 it asks for one, or add the header shown below to your own `rest` sensors.
 
+## Without a connection
+
+If the server can't be reached, the app keeps showing what it last knew and
+says so at the top. Diary entries, changes to them, medicine doses and
+temperatures are kept on the phone and sent by themselves once the server
+answers again, never twice. *Show* in the bar lists what is waiting. Anything
+else (photos, moments, settings) needs the connection. Before giving a medicine,
+remember that doses others gave meanwhile aren't shown.
+
+Opening the app while offline works only over **HTTPS** (or on localhost),
+because browsers allow it nowhere else. Over plain http on the home network an
+already open page still keeps and sends entries. Signing out clears what the
+phone remembered.
+
 ## Tracking features
 
+- **The week** on the Stats page: sleep, feeding, diapers and growth against the
+  week before, averaged over the days that were logged; a push brings the same
+  every Monday at 9:00.
+- **Head circumference**, with the WHO curves, next to weight and height.
 - **Diaper changes**: mark pee / poop / both, plus separate flags for
   "peed during the change" / "pooped during the change".
 - **Feeding**: a feeding is a *session* you build up as it happens. Add as
@@ -181,7 +218,7 @@ it asks for one, or add the header shown below to your own `rest` sensors.
 - **Sleep guard**: logging anything else (diaper, feeding, bath, ...) while the baby is asleep asks whether to end the sleep first (end it / keep sleeping / cancel).
 - **Weighted competition**: placings in the Competition are decided per day (each day is a round) and earn 3/2/1 points, summed over the selected period - so a wider period never has fewer points - *times the board's difficulty* - e.g. poop x2, pooped during the change x3, bath x3, feeding x2, breastfeedings x3, breast milk ml x2, water x0.5, others x1. The household can change any multiplier in the competition settings (shared on all devices).
 - **Diaper check on feeding**: starting a feeding when no diaper change was logged for 2+ hours asks whether it was changed (wet / dirty / both / dry) and logs it.
-- **Growth percentile chart**: the Weight and Height stats pages both start with one chart of the WHO percentile of weight and of height over time (needs the baby's sex and birth date in Settings).
+- **Growth percentile chart**: the Weight and Height stats pages both start with one chart of the WHO percentile of weight, height and head circumference over time (needs the baby's sex and birth date in Settings).
 - **One place per chore type**: Settings → Chore types shows one expandable card per type holding everything about it - shown on the dashboard and its order, reminder schedule and push, the "usually done about now" question (on/off and the window before/after the usual time), the session window, which competition categories count and their difficulty, and renaming / fields / quick actions / deleting.
 - **Configurable schedules (Settings → Reminders)**: every chore type, built-in or your own, has a schedule you set in the app, no config files: no reminder; every N minutes/hours after the last one; **aimed times of the day** (e.g. feeds at 06:30, 09:30, 13:00 ...; an aimed time counts as done by an event up to an hour before it; the card lists today's slots with ✓ / missed and still shows when the last one actually was); the same times **every N days** (once in 24 h / 48 h); or once per calendar day. Existing intervals and the probiotic "once a day" were carried over unchanged.
 - **"Usually done about now" nudges**: for items done once a day (schedule "once per calendar day", or a single aimed time every day - e.g. probiotic, bath), the app learns the usual time from the last two weeks. When you log anything else around that time (45 min before to 2.5 h after) and the item isn't logged today, it asks "Probiotic is usually done around 09:15 - log it now?" ("Not yet" silences it for 2 h). Needs at least 3 days of history.
@@ -715,7 +752,8 @@ and entries in the future are refused.
 - `POST /api/push/test` `{endpoint, delay_seconds?}` - send a test push now, or after up to 600 s; `POST /api/push/ack` `{sid, nid}` - the service worker's delivery receipt; `GET /api/push/status` - checker health, per-chore schedule (`notify_at`, `state`: scheduled / sent / missed / off, `received`) and the recent delivery log
 - `GET /api/profile` / `PUT /api/profile` (partial updates supported) - baby's name, birth date, birth weight, sex (`"boy"`/`"girl"`/null - selects the WHO growth curves), timezone (auto-synced from the browser; drives age display and day-bucketing)
 - `GET /api/people` / `POST /api/people` / `PUT /api/people/{id}` / `DELETE /api/people/{id}` - manage household members events can be attributed to; deleting one unassigns (not deletes) their past events
-- `POST /api/events` - log an event `{chore_type, timestamp?, data, notes?, person_id?}`
+- `POST /api/events` - log an event `{chore_type, timestamp?, data, notes?, person_id?, client_uid?}`; sending the same `client_uid` (32 hex digits, made up by you) again returns the first entry instead of adding another
+- `GET /api/week?monday=` - one week against the one before (default: the last complete week); `GET /api/siblings` - growth, milestones and photos of all children by age in days
 - `GET /api/events?chore_type=&since=&until=&limit=` - list events
 - `GET/PUT/DELETE /api/events/{id}` - fetch/edit/delete a single event
 - `GET /api/status` / `GET /api/status/{key}` - last event, next due time, active session id, `open_event_id` (for start/end types like sleep), and today's totals per numeric field
@@ -745,7 +783,7 @@ Interactive OpenAPI docs are available at `/docs` (after signing in).
 | Method | Path | Purpose |
 |---|---|---|
 | GET | `/api/health` | All records, plus the teeth with their typical ages (`deleted=true`: the restorable ones) |
-| POST | `/api/health/records` | `{kind, name?, date?, end_date?, at?, parent_uid?, data, notes?, person_id?, media?}`; `kind` is `vaccine`, `illness`, `medicine`, `dose`, `temperature` or `tooth` |
+| POST | `/api/health/records` | `{kind, name?, date?, end_date?, at?, parent_uid?, data, notes?, person_id?, media?}`; `kind` is `vaccine`, `illness`, `medicine`, `dose`, `temperature`, `tooth`, `appointment`, `allergy` or `food`. With a `uid` of your own, sending it again adds nothing |
 | PUT / DELETE | `/api/health/records/{id}` | Change the fields sent (`data` as a whole), delete |
 | POST | `/api/health/records/{id}/restore` | Undo a delete |
 | PUT | `/api/health/schedule` | `{"country": "SI"}` - whose vaccination calendar `GET /api/health` returns (`null`: none) |

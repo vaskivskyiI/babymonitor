@@ -164,6 +164,62 @@ Object.assign(I18N.uk, {
   "The end is before the start": "Кінець раніше за початок",
   "This tooth is already recorded": "Цей зуб уже записано",
   "Enter a name": "Введіть назву",
+  // visits
+  "Visits": "Візити",
+  "+ Visit": "+ Візит",
+  "Doctor's visit": "Візит до лікаря",
+  "What for": "Причина",
+  "e.g. 9-month check-up": "напр. огляд у 9 місяців",
+  "Doctor": "Лікар",
+  "Questions to ask, one per line": "Запитання, кожне з нового рядка",
+  "What the doctor said": "Що сказав лікар",
+  "It took place": "Візит відбувся",
+  "Coming up next": "Найближчі",
+  "How did it go?": "Як усе пройшло?",
+  "Past visits": "Минулі візити",
+  "+ Question": "+ Запитання",
+  "What do you want to ask?": "Що хочете запитати?",
+  "Write down how it went": "Записати, як пройшло",
+  "No visits yet. Add the next one and collect your questions as they come to mind. You get a reminder the evening before and 2 hours ahead.": "Візитів ще немає. Додайте наступний і записуйте запитання, щойно спаде на думку. Нагадування прийде ввечері напередодні та за 2 години.",
+  "at": "о",
+  // food and allergies
+  "Food": "Їжа",
+  "+ Food": "+ Їжа",
+  "+ Allergy": "+ Алергія",
+  "First food": "Новий продукт",
+  "Food or dish": "Продукт або страва",
+  "First tried on": "Уперше скуштовано",
+  "Common allergen": "Поширений алерген",
+  "Did they like it?": "Чи сподобалося?",
+  "Reaction, if any": "Реакція, якщо була",
+  "Leave empty if you noticed nothing.": "Залиште порожнім, якщо нічого не помітили.",
+  "loved it": "сподобалося",
+  "so-so": "так собі",
+  "didn't like it": "не сподобалося",
+  "milk": "молоко", "egg": "яйце", "peanut": "арахіс", "tree nuts": "горіхи", "wheat": "пшениця", "soy": "соя", "fish": "риба", "shellfish": "морепродукти", "sesame": "кунжут",
+  "Common allergens": "Поширені алергени",
+  "tried": "скуштовано",
+  "reaction": "реакція",
+  "not tried yet": "ще не пробували",
+  "Allergies": "Алергії",
+  "Allergy": "Алергія",
+  "Allergic to": "Алергія на",
+  "Severity": "Тяжкість",
+  "mild": "легка", "moderate": "помірна", "severe": "тяжка",
+  "What happens": "Як проявляється",
+  "What to do": "Що робити",
+  "Confirmed by a doctor": "Підтверджено лікарем",
+  "Noticed on": "Помічено",
+  "Outgrown on": "Минула",
+  "outgrown": "минула",
+  "Foods tried": "Скуштовані продукти",
+  "Nothing here yet. Write down each new food, and you'll see what was new if there is a reaction.": "Тут ще порожньо. Записуйте кожен новий продукт – і якщо буде реакція, ви знатимете, що було новим.",
+  "{food}: a reaction. Add it to the allergies?": "{food}: була реакція. Додати до алергій?",
+  "Add": "Додати",
+  // fever chart
+  "Temperature and medicines": "Температура та ліки",
+  "dashed: 38°": "пунктир: 38°",
+  "No connection: doses others gave since then may be missing.": "Немає зв'язку: дози, які відтоді дали інші, можуть не відображатися.",
 });
 
 const hl = {
@@ -189,12 +245,15 @@ const HEALTH_KINDS = {
   dose: { icon: "💊", label: "Dose" },
   temperature: { icon: "🌡️", label: "Temperature" },
   tooth: { icon: "🦷", label: "Teeth" },
+  appointment: { icon: "🩺", label: "Doctor's visit" },
+  allergy: { icon: "⚠️", label: "Allergy" },
+  food: { icon: "🥄", label: "First food" },
 };
 
 // ---------- data ----------
 
 const hRecords = (kind) => hl.data.records.filter((r) => r.kind === kind);
-const hById = (id) => hl.data.records.find((r) => r.id === Number(id));
+const hById = (id) => hl.data.records.find((r) => String(r.id) === String(id)); // one kept on this phone has no number yet
 // doses or temperatures of a medicine or illness, newest first
 const hChildren = (parent, kind) => hRecords(kind).filter((r) => r.parent_uid === parent.uid);
 const hDay = (iso) => dateText({ date: iso, date_precision: "day" });
@@ -232,14 +291,17 @@ async function hRun(fn) {
 
 function renderHealth() {
   const body = $("health-body");
-  const views = [["vaccine", "Vaccines"], ["illness", "Illnesses"], ["medicine", "Medicines"], ["tooth", "Teeth"]];
-  const add = { vaccine: "+ Vaccination", illness: "+ Illness", medicine: "+ Medicine" }[hl.view];
+  const views = [["vaccine", "Vaccines"], ["illness", "Illnesses"], ["medicine", "Medicines"], ["appointment", "Visits"], ["food", "Food"], ["tooth", "Teeth"]];
+  const add = { vaccine: "+ Vaccination", illness: "+ Illness", medicine: "+ Medicine", appointment: "+ Visit", food: "+ Food" }[hl.view];
   body.innerHTML = `
     <div class="ms-top"><h2 class="page-title">${t("Health")}</h2><button type="button" class="icon-btn h-print" data-h-print title="${t("Summary for the doctor")}" aria-label="${t("Summary for the doctor")}">🖨️</button>${add && canEdit() ? `<button type="button" class="btn" data-h-add="${hl.view}">${t(add)}</button>` : ""}</div>
     <div class="segmented h-views" role="group">${views
       .map(([v, l]) => `<button type="button" data-h-view="${v}" class="${hl.view === v ? "active" : ""}" aria-pressed="${hl.view === v}">${t(l)}</button>`)
       .join("")}</div>
-    ${{ vaccine: vaccinesHtml, illness: illnessesHtml, medicine: medicinesHtml, tooth: teethHtml }[hl.view]()}`;
+    ${{ vaccine: vaccinesHtml, illness: illnessesHtml, medicine: medicinesHtml, appointment: visitsHtml, food: foodHtml, tooth: teethHtml }[hl.view]()}`;
+  const views_ = body.querySelector(".h-views");
+  const on = views_.querySelector(".active");
+  views_.scrollLeft = on.offsetLeft - (views_.clientWidth - on.offsetWidth) / 2;
   onAll(body, "[data-h-view]", (b) => {
     hl.view = b.dataset.hView;
     setCookie("mc_health", hl.view);
@@ -262,6 +324,12 @@ function bindHealth(root) {
   onAll(root, "[data-h-add]", (b) => openHealthForm(b.dataset.hAdd, null, { parent_uid: b.dataset.parent || null }));
   onAll(root, "[data-h-edit]", (b) => openHealthForm(hById(b.dataset.hEdit).kind, hById(b.dataset.hEdit)));
   onAll(root, "[data-h-give]", (b) => giveDose(hById(b.dataset.hGive), b));
+  onAll(root, "[data-h-ask]", (b) => addQuestion(hById(b.dataset.hAsk)));
+  onAll(root, "[data-h-went]", (b) => {
+    const r = hById(b.dataset.hWent);
+    openHealthForm("appointment", { ...r, data: { ...r.data, done: true } });
+    $("hf-answers").focus();
+  });
   onAll(root, "[data-h-given]", (b) => {
     const r = hById(b.dataset.hGiven);
     // straight to the form: batch number and product are on the card right now
@@ -476,8 +544,110 @@ function illnessCardHtml(r) {
            <button type="button" class="btn secondary" data-h-end="${r.id}">${t("Recovered")}</button></div>`
         : ""
     }
+    ${feverChartHtml(r)}
     ${foldedRows(r.uid, "Temperature readings", temps, (x) => `<b>${celsius(x)}</b>`)}
   </article>`;
+}
+
+// Readings against time, with a mark for every dose given meanwhile - of the
+// medicines for this illness and of any other.
+function feverChartHtml(r) {
+  const temps = hChildren(r, "temperature").slice().reverse();
+  if (temps.length < 2) return "";
+  const ms = (x) => +new Date(x.at);
+  const own = hRecords("medicine").filter((m) => m.parent_uid === r.uid).map((m) => m.uid);
+  const [first, last] = [ms(temps[0]), ms(temps[temps.length - 1])];
+  const doses = hRecords("dose").filter((d) => (own.includes(d.parent_uid) ? ms(d) > first - 86400000 && ms(d) < last + 86400000 : ms(d) >= first && ms(d) <= last)).reverse();
+  const times = [...temps, ...doses].map(ms);
+  const [t0, t1] = [Math.min(...times), Math.max(...times, Math.min(...times) + 3600000)];
+  const values = temps.map((x) => x.data.celsius);
+  const [lo, hi] = [Math.floor(Math.min(36.5, ...values) * 2) / 2, Math.ceil(Math.max(39, ...values) * 2) / 2];
+  const [W, H, L, R, T, B] = [360, 190, 30, 12, 20, 20];
+  const x = (v) => (L + ((v - t0) / (t1 - t0)) * (W - L - R)).toFixed(1);
+  const y = (v) => (T + (1 - (v - lo) / (hi - lo)) * (H - T - B)).toFixed(1);
+  const meds = [...new Set(doses.map((d) => d.parent_uid))].map((uid) => hl.data.records.find((m) => m.uid === uid)).filter(Boolean);
+  const letter = (uid) => String.fromCharCode(65 + meds.findIndex((m) => m.uid === uid));
+  let grid = "";
+  for (let v = Math.ceil(lo); v <= hi; v++) grid += `<line class="${v === 38 ? "limit" : "grid"}" x1="${L}" x2="${W - R}" y1="${y(v)}" y2="${y(v)}"/><text x="${L - 5}" y="${y(v)}" dy="3" text-anchor="end">${v}°</text>`;
+  const days = t1 - t0 > 2 * 86400000;
+  const marks = [0, 1 / 3, 2 / 3, 1].map((p) => {
+    const d = new Date(t0 + p * (t1 - t0));
+    const text = days ? d.toLocaleDateString(locale(), { day: "numeric", month: "short" }) : fmtClockTime(d);
+    return `<text x="${x(+d)}" y="${H - 5}" text-anchor="${p === 0 ? "start" : p === 1 ? "end" : "middle"}">${esc(text)}</text>`;
+  });
+  const title = (o, text) => `<title>${esc(`${new Date(o.at).toLocaleString(locale(), { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}: ${text}`)}</title>`;
+  return `<figure class="fever"><figcaption>${t(doses.length ? "Temperature and medicines" : "Temperature")}</figcaption><svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${t("Temperature and medicines")}">${grid}
+    ${doses.map((d) => `<g class="dose"><line x1="${x(ms(d))}" x2="${x(ms(d))}" y1="${T - 4}" y2="${H - B}"/><text x="${x(ms(d))}" y="${T - 8}" text-anchor="middle">${letter(d.parent_uid)}</text>${title(d, hl.data.records.find((m) => m.uid === d.parent_uid)?.name || "")}</g>`).join("")}
+    <polyline class="line" points="${temps.map((p) => `${x(ms(p))},${y(p.data.celsius)}`).join(" ")}"/>
+    ${temps.map((p) => `<circle cx="${x(ms(p))}" cy="${y(p.data.celsius)}" r="3">${title(p, celsius(p))}</circle>`).join("")}${marks.join("")}</svg>
+    <small>${[...meds.map((m) => `<b>${letter(m.uid)}</b> ${esc([m.name, m.data.dose].filter(Boolean).join(" "))}`), t("dashed: 38°")].join(" · ")}</small></figure>`;
+}
+
+// ----- visits -----
+
+const visits = () => hRecords("appointment").sort((a, b) => ((a.date + (a.data.time || "")) < (b.date + (b.data.time || "")) ? -1 : 1));
+const openVisits = () => visits().filter((r) => !r.data.done && r.date >= hl.data.today);
+const unreportedVisits = () => visits().filter((r) => !r.data.done && r.date < hl.data.today);
+const visitWhen = (r) => `${hDay(r.date)}${r.data.time ? ` ${t("at")} ${r.data.time}` : ""}`;
+const linesOf = (text) => (text || "").split("\n").map((l) => l.trim()).filter(Boolean);
+const bullets = (lines) => (lines.length ? `<ul class="h-list">${lines.map((l) => `<li>${esc(l)}</li>`).join("")}</ul>` : "");
+
+function visitCardHtml(r) {
+  const days = daysBetween(hl.data.today, r.date);
+  const when = days === 0 ? t("Today") : days > 0 ? `${t("in")} ${nDays(days)}` : "";
+  return `<article class="h-card now"><div class="h-head"><div><h3>🩺 ${esc(r.name)}</h3><div class="muted-note">${esc([visitWhen(r), when].filter(Boolean).join(" · "))}</div></div>${editButton(r)}</div>
+    ${r.data.place || r.data.doctor ? `<p class="h-fact">${esc([r.data.doctor, r.data.place].filter(Boolean).join(" · "))}</p>` : ""}
+    ${bullets(linesOf(r.data.questions))}${r.notes ? `<p class="h-notes">${esc(r.notes)}</p>` : ""}${hFilesHtml(r)}
+    ${
+      canEdit()
+        ? `<div class="h-actions">${days >= 0 ? `<button type="button" class="btn" data-h-ask="${r.id}">${t("+ Question")}</button>` : ""}
+      ${days <= 0 ? `<button type="button" class="btn ${days < 0 ? "" : "secondary"}" data-h-went="${r.id}">${t("Write down how it went")}</button>` : ""}</div>`
+        : ""
+    }</article>`;
+}
+
+async function addQuestion(r) {
+  const q = prompt(t("What do you want to ask?"))?.trim();
+  if (q) await hRun(() => hSave(`/${r.id}`, "PUT", { data: { ...r.data, questions: [...linesOf(r.data.questions), q].join("\n") } }));
+}
+
+function visitsHtml() {
+  if (!visits().length) return hEmpty("🩺", "No visits yet. Add the next one and collect your questions as they come to mind. You get a reminder the evening before and 2 hours ahead.");
+  const part = (title, list) => (list.length ? `<h3 class="h-title">${t(title)}</h3>${list.map(visitCardHtml).join("")}` : "");
+  return (
+    part("How did it go?", unreportedVisits()) +
+    part("Coming up next", openVisits()) +
+    hSection("Past visits", visits().filter((r) => r.data.done).reverse().map((r) => hRowHtml(r, r.name, [[visitWhen(r), r.data.doctor, r.data.place].filter(Boolean).join(" · "), r.data.answers, r.notes], "🩺")))
+  );
+}
+
+// ----- food and allergies -----
+
+const ALLERGENS = [["milk", "milk"], ["egg", "egg"], ["peanut", "peanut"], ["nuts", "tree nuts"], ["wheat", "wheat"], ["soy", "soy"], ["fish", "fish"], ["shellfish", "shellfish"], ["sesame", "sesame"]];
+const LIKED = [["yes", "😋", "loved it"], ["so-so", "😐", "so-so"], ["no", "😖", "didn't like it"]];
+
+function allergyRowHtml(r) {
+  const facts = [r.data.severity && t(r.data.severity), r.data.confirmed && t("Confirmed by a doctor"), r.end_date && `${t("outgrown")} ${hDay(r.end_date)}`].filter(Boolean).join(" · ");
+  return hRowHtml(r, r.name, [facts, r.data.reaction, r.data.what_to_do && `${t("What to do")}: ${r.data.what_to_do}`, r.notes], r.end_date ? "✓" : "⚠️");
+}
+
+function foodHtml() {
+  const foods = hRecords("food");
+  const allergies = hRecords("allergy").sort((a, b) => !!a.end_date - !!b.end_date);
+  const chip = ([key, label]) => {
+    const mine = foods.filter((f) => f.data.allergen === key);
+    const [cls, mark, words] = mine.some((f) => f.data.reaction) ? ["bad", "⚠", "reaction"] : mine.length ? ["ok", "✓", "tried"] : ["", "", "not tried yet"];
+    return `<span class="${cls}" title="${t(words)}">${mark ? `${mark} ` : ""}${t(label)}</span>`;
+  };
+  const row = (f) => {
+    const liked = LIKED.find(([v]) => v === f.data.liked);
+    return hRowHtml(f, f.name, [[hDay(f.date), hAge(f.date), liked && t(liked[2])].filter(Boolean).join(" · "), f.data.reaction && `⚠ ${t("reaction")}: ${f.data.reaction}`, f.notes], liked ? liked[1] : "🥄");
+  };
+  return `${canEdit() ? `<div class="h-actions h-over"><button type="button" class="btn secondary" data-h-add="allergy">${t("+ Allergy")}</button></div>` : ""}
+    ${hSection("Allergies", allergies.map(allergyRowHtml))}
+    ${foods.length ? `<h3 class="h-title">${t("Common allergens")}</h3><div class="h-tags h-allergens">${ALLERGENS.map(chip).join("")}</div>` : ""}
+    ${hSection("Foods tried", foods.map(row))}
+    ${foods.length || allergies.length ? "" : hEmpty("🥄", "Nothing here yet. Write down each new food, and you'll see what was new if there is a reaction.")}`;
 }
 
 // ----- medicines -----
@@ -503,7 +673,8 @@ function doseLinesHtml(m, s = doseState(m)) {
     : s.limited
       ? `<p class="h-fact h-ok">✓ ${t("Can be given now")}</p>`
       : "";
-  return `${next}<p class="h-fact">${last}${m.data.max_24h ? ` · ${s.recent}/${m.data.max_24h} ${t("in 24 h")}` : ""}</p>`;
+  const unsure = typeof off !== "undefined" && off.down ? `<p class="h-fact h-wait">📴 ${t("No connection: doses others gave since then may be missing.")}</p>` : "";
+  return `${unsure}${next}<p class="h-fact">${last}${m.data.max_24h ? ` · ${s.recent}/${m.data.max_24h} ${t("in 24 h")}` : ""}</p>`;
 }
 
 function medicineCardHtml(m) {
@@ -717,6 +888,35 @@ const HEALTH_FORMS = {
     { f: "parent_uid", l: "For", type: "select", options: () => hRecords("illness").map((r) => [r.uid, `${r.name}, ${hDay(r.date)}`]) },
     { f: "notes", l: "Notes", type: "area" },
   ],
+  appointment: [
+    { f: "name", l: "What for", type: "text", required: true, placeholder: "e.g. 9-month check-up" },
+    { f: "date", l: "Date", type: "date", required: true },
+    { f: "time", l: "Time", type: "time", data: true },
+    { f: "doctor", l: "Doctor", type: "text", data: true },
+    { f: "place", l: "Where", type: "text", data: true },
+    { f: "questions", l: "Questions to ask, one per line", type: "area", rows: 4, max: 5000, data: true },
+    { f: "done", l: "It took place", type: "check", data: true },
+    { f: "answers", l: "What the doctor said", type: "area", rows: 4, max: 5000, data: true, when: "done" },
+    { f: "notes", l: "Notes", type: "area" },
+  ],
+  allergy: [
+    { f: "name", l: "Allergic to", type: "text", required: true },
+    { f: "severity", l: "Severity", type: "select", data: true, options: () => ["mild", "moderate", "severe"].map((v) => [v, t(v)]) },
+    { f: "reaction", l: "What happens", type: "text", data: true },
+    { f: "what_to_do", l: "What to do", type: "area", max: 2000, data: true },
+    { f: "confirmed", l: "Confirmed by a doctor", type: "check", data: true },
+    { f: "date", l: "Noticed on", type: "date", required: true },
+    { f: "end_date", l: "Outgrown on", type: "date" },
+    { f: "notes", l: "Notes", type: "area" },
+  ],
+  food: [
+    { f: "name", l: "Food or dish", type: "text", required: true },
+    { f: "date", l: "First tried on", type: "date", required: true },
+    { f: "allergen", l: "Common allergen", type: "select", data: true, options: () => ALLERGENS.map(([v, l]) => [v, t(l)]) },
+    { f: "liked", l: "Did they like it?", type: "select", data: true, options: () => LIKED.map(([v, icon, l]) => [v, `${icon} ${t(l)}`]) },
+    { f: "reaction", l: "Reaction, if any", type: "text", data: true, help: "Leave empty if you noticed nothing." },
+    { f: "notes", l: "Notes", type: "area" },
+  ],
   dose: [
     { f: "at", l: "Time", type: "datetime", required: true },
     { f: "amount", l: "How much", type: "text", data: true },
@@ -737,7 +937,7 @@ const HEALTH_FORMS = {
   ],
 };
 
-const FORMS_WITH_FILES = ["vaccine", "illness", "medicine"];
+const FORMS_WITH_FILES = ["vaccine", "illness", "medicine", "appointment", "allergy", "food"];
 
 // Doses nobody recorded yet, and the one this record already stands for.
 function calendarOptions(current) {
@@ -754,9 +954,10 @@ function healthFieldHtml(x, value) {
   const options = (items) => `<option value="">–</option>${items.map(([v, l]) => `<option value="${esc(v)}" ${String(v) === String(value ?? "") ? "selected" : ""}>${esc(l)}</option>`).join("")}`;
   const input = {
     text: () => `<input type="text" ${attrs} maxlength="300" value="${esc(value)}" ${x.placeholder ? `placeholder="${t(x.placeholder)}"` : ""} ${x.list ? `list="${id}-list"` : ""}>${x.list ? `<datalist id="${id}-list">${x.list().map((v) => `<option value="${esc(v)}">`).join("")}</datalist>` : ""}`,
-    area: () => `<textarea ${attrs} rows="2">${esc(value)}</textarea>`,
+    area: () => `<textarea ${attrs} rows="${x.rows || 2}" ${x.max ? `maxlength="${x.max}"` : ""}>${esc(value)}</textarea>`,
     number: () => `<input type="number" inputmode="decimal" ${attrs} min="${x.min}" max="${x.max}" step="${x.step}" value="${esc(value)}">`,
     date: () => `<input type="date" ${attrs} value="${esc(value)}">`,
+    time: () => `<input type="time" ${attrs} value="${esc(value)}">`,
     datetime: () => `<input type="datetime-local" ${attrs} value="${toLocalInputValue(value)}">`,
     select: () => `<select ${attrs}>${options(x.options(value))}</select>`,
     person: () => `<select ${attrs}>${options(state.people.map((p) => [p.id, p.name]))}</select>`,
@@ -851,6 +1052,8 @@ function openHealthForm(kind, rec = null, preset = {}) {
       if (kind === "medicine" && body.data.remind) await loadPushState();
       if (kind === "medicine" && body.data.remind && !state.push) return toast(t("In Settings, switch on notifications to get the reminders on this device."));
       if (kind === "tooth") toothSaved(saved);
+      else if (kind === "food" && saved.data.reaction && !hRecords("allergy").some((a) => a.name.toLowerCase() === saved.name.toLowerCase()))
+        actionToast(fill("{food}: a reaction. Add it to the allergies?", { food: saved.name }), t("Add"), () => openHealthForm("allergy", null, { name: saved.name, date: saved.date, data: { reaction: saved.data.reaction } }));
       else toast("Saved");
     } catch (err) {
       failed(err);
@@ -889,6 +1092,7 @@ function renderHomeHealth() {
   // from the calendar: what comes up soon or has just become possible. Older
   // ones may simply not be recorded here, so they don't nag on this page.
   const soon = openDoses().filter((d) => d.from && daysBetween(hl.data.today, d.from) <= PLAN_AHEAD_DAYS && daysBetween(d.from, hl.data.today) <= 60);
+  const soonVisits = [...unreportedVisits().filter((r) => daysBetween(r.date, hl.data.today) <= 7), ...openVisits().filter((r) => daysBetween(hl.data.today, r.date) <= PLAN_AHEAD_DAYS)];
   const go = (view, label) => `<button type="button" class="link-btn" data-h-go="${view}">${t(label)}</button>`;
   box.innerHTML =
     ill
@@ -907,9 +1111,10 @@ function renderHomeHealth() {
         }</div></div>`;
       })
       .join("") +
+    soonVisits.map(visitCardHtml).join("") +
     (due.length ? `<div class="ms-list">${due.map(plannedRowHtml).join("")}</div>` : "") +
     (soon.length ? `<p class="h-fact">💉 ${esc(fill("From the calendar: {names}", { names: soon.map(doseTitle).join("; ") }))}</p>` : "") +
-    (ill.length || meds.length || due.length || soon.length ? `<div class="h-more">${go(ill.length ? "illness" : meds.length ? "medicine" : "vaccine", "Health")}</div>` : "");
+    (ill.length || meds.length || due.length || soon.length || soonVisits.length ? `<div class="h-more">${go(ill.length ? "illness" : meds.length ? "medicine" : soonVisits.length ? "appointment" : "vaccine", "Health")}</div>` : "");
   bindHealth(box);
   onAll(box, "[data-h-go]", (b) => {
     hl.view = b.dataset.hGo;

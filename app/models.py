@@ -111,6 +111,7 @@ class Event(Base):
     person_id: Mapped[int | None] = mapped_column(
         ForeignKey("people.id", ondelete="SET NULL"), nullable=True, index=True
     )
+    client_uid: Mapped[str | None] = mapped_column(String(32), nullable=True, unique=True)
 
 
 class Setting(Base):
@@ -220,7 +221,7 @@ class Moment(Base):
     place: Mapped[str | None] = mapped_column(String(300), nullable=True)
     date: Mapped[date_type] = mapped_column(Date, index=True)
     time: Mapped[str | None] = mapped_column(String(5), nullable=True)  # "HH:MM"
-    date_precision: Mapped[str] = mapped_column(String(8), default="day")  # day | month | year
+    date_precision: Mapped[str] = mapped_column(String(8), default="day")  # day | month | year | unknown (then `date` says nothing)
     favorite: Mapped[bool] = mapped_column(Boolean, default=False)
     person_id: Mapped[int | None] = mapped_column(
         ForeignKey("people.id", ondelete="SET NULL"), nullable=True, index=True

@@ -1,6 +1,7 @@
 """
 Health records: vaccinations, illnesses with their temperature readings,
-medicines with every dose given, and the tooth chart.
+medicines with every dose given, doctor's appointments, allergies, the first
+foods, and the tooth chart.
 
 All of them are rows of one table (models.HealthRecord). What is specific to a
 kind lives in `data` and is checked by the model for that kind below. Doses
@@ -112,6 +113,30 @@ class TemperatureData(_Data):
     celsius: float = Field(ge=30, le=45)
 
 
+class AppointmentData(_Data):
+    time: Optional[str] = Field(default=None, pattern=r"^([01]\d|2[0-3]):[0-5]\d$")  # local, "HH:MM"
+    place: Optional[str] = None
+    doctor: Optional[str] = None
+    questions: Optional[str] = Field(default=None, max_length=5000)  # to ask, one per line
+    answers: Optional[str] = Field(default=None, max_length=5000)  # what the doctor said
+    done: bool = False
+
+
+class AllergyData(_Data):
+    severity: Optional[Literal["mild", "moderate", "severe"]] = None
+    reaction: Optional[str] = None
+    what_to_do: Optional[str] = Field(default=None, max_length=2000)
+    confirmed: bool = False  # by a doctor
+
+
+class FoodData(_Data):
+    allergen: Optional[
+        Literal["milk", "egg", "peanut", "nuts", "wheat", "soy", "fish", "shellfish", "sesame"]
+    ] = None
+    liked: Optional[Literal["yes", "so-so", "no"]] = None
+    reaction: Optional[str] = None  # empty = none noticed
+
+
 class ToothData(_Data):
     code: int
     lost: bool = False
@@ -124,12 +149,16 @@ DATA_MODELS: dict[str, type[_Data]] = {
     "dose": DoseData,
     "temperature": TemperatureData,
     "tooth": ToothData,
+    "appointment": AppointmentData,
+    "allergy": AllergyData,
+    "food": FoodData,
 }
 PARENT_KIND = {"dose": "medicine", "temperature": "illness", "medicine": "illness"}
 TIMED = ("dose", "temperature")  # an instant (`at`) instead of a calendar day
-NAMED = ("vaccine", "illness", "medicine")
+NAMED = ("vaccine", "illness", "medicine", "appointment", "allergy", "food")
+IN_THE_PAST = ("vaccine", "tooth", "illness", "allergy", "food")  # unless planned
 
-KindName = Literal["vaccine", "illness", "medicine", "dose", "temperature", "tooth"]
+KindName = Literal["vaccine", "illness", "medicine", "dose", "temperature", "tooth", "appointment", "allergy", "food"]
 
 
 class RecordIn(BaseModel):
@@ -139,6 +168,8 @@ class RecordIn(BaseModel):
     end_date: Optional[date_type] = None
     at: Optional[datetime] = None
     parent_uid: Optional[str] = Field(default=None, max_length=32)
+    # made up by the sender; sending the same one again doesn't add a second record
+    uid: Optional[str] = Field(default=None, pattern="^[0-9a-f]{32}$")
     data: dict[str, Any] = {}
     notes: Optional[str] = None
     person_id: Optional[int] = None
@@ -253,13 +284,13 @@ def _validate(db: Session, r: HealthRecord) -> None:
         r.date = today
     if birth and r.date and r.date < birth:
         raise HTTPException(400, "The date is before the birth")
-    if r.kind in ("vaccine", "tooth", "illness") and not r.data.get("planned") and r.date and r.date > today:
+    if r.kind in IN_THE_PAST and not r.data.get("planned") and r.date and r.date > today:
         raise HTTPException(400, "The date is in the future")
-    if r.kind in ("tooth", "illness") and r.end_date and r.end_date > today:
+    if r.kind in ("tooth", "illness", "allergy") and r.end_date and r.end_date > today:
         raise HTTPException(400, "The date is in the future")
     if r.date and r.end_date and r.end_date < r.date:
         raise HTTPException(400, "The end is before the start")
-    if r.kind == "vaccine":
+    if r.kind in ("vaccine", "appointment", "food"):
         r.end_date = None
 
 
@@ -456,7 +487,13 @@ def skip_dose(key: str, body: SkipIn, db: Session = Depends(get_db)):
 
 @router.post("/records")
 def create_record(body: RecordIn, db: Session = Depends(get_db)):
-    r = HealthRecord(child_id=current_child(db).id, **body.model_dump(exclude={"confirm", "media"}))
+    if body.uid:
+        known = db.execute(select(HealthRecord).where(HealthRecord.uid == body.uid)).scalars().first()
+        if known:
+            return _outs(db, [known])[0]
+    r = HealthRecord(
+        child_id=current_child(db).id, **body.model_dump(exclude={"confirm", "media"} | (set() if body.uid else {"uid"}))
+    )
     _validate(db, r)
     if r.kind == "tooth":
         _check_tooth_free(db, r)
@@ -519,15 +556,19 @@ def next_dose_at(med: HealthRecord, given: list[datetime]) -> datetime | None:
     return due
 
 
+SOON = timedelta(hours=2)
+
+
 def due_reminders(db: Session, tz) -> list[dict]:
-    """For the current child: medicines with a reminder, and planned
-    vaccinations, announced at 18:00 the day before."""
+    """For the current child: medicines with a reminder; planned vaccinations
+    and appointments, announced at 18:00 the day before; and appointments with
+    a time once more two hours ahead."""
     rows = list(
         db.execute(
             select(HealthRecord).where(
                 HealthRecord.child_id == current_child(db).id,
                 HealthRecord.deleted_at.is_(None),
-                HealthRecord.kind.in_(("medicine", "dose", "vaccine")),
+                HealthRecord.kind.in_(("medicine", "dose", "vaccine", "appointment")),
             )
         ).scalars()
     )
@@ -541,10 +582,14 @@ def due_reminders(db: Session, tz) -> list[dict]:
             due = next_dose_at(r, given.get(r.uid, []))
             if due and not (r.end_date and due.astimezone(tz).date() > r.end_date):
                 out.append({"record": r, "due": due, "last": max(given[r.uid])})
-        elif r.kind == "vaccine" and r.data.get("planned") and r.date:
+        elif r.date and (r.data.get("planned") if r.kind == "vaccine" else r.kind == "appointment" and not r.data.get("done")):
             eve = datetime.combine(r.date - timedelta(days=1), time(18), tzinfo=tz).astimezone(timezone.utc)
             if r.updated_at < eve:  # planned or moved later than that: they know
                 out.append({"record": r, "due": eve, "last": None})
+            if r.data.get("time"):
+                start = datetime.combine(r.date, time.fromisoformat(r.data["time"]), tzinfo=tz).astimezone(timezone.utc)
+                if r.updated_at < start - SOON:
+                    out.append({"record": r, "due": start - SOON, "last": None, "soon": True})
     return out
 
 

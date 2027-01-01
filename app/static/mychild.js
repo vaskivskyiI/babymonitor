@@ -117,6 +117,14 @@ Object.assign(I18N.uk, {
   "3–8 years": "3–8 років",
   "Add the birth date to see which milestones are typical right now.": "Додайте дату народження, щоб бачити, які досягнення типові зараз.",
   "Ages are approximate and every child has their own pace; being outside a range is often perfectly normal. If something worries you, ask your pediatrician.": "Вік орієнтовний, і кожна дитина має свій темп; вихід за межі часто цілком нормальний. Якщо щось непокоїть, зверніться до педіатра.",
+  // no date
+  "I don't remember": "Не пам'ятаю",
+  "Date unknown": "Дата невідома",
+  "date unknown": "дата невідома",
+  "Fill in the ones you remember. An approximate month is fine, and so is no date at all.": "Заповніть те, що пам'ятаєте. Підійде й приблизний місяць, і зовсім без дати.",
+  "Tick several at once": "Позначити кілька одразу",
+  "Which ones already happened?": "Що вже відбулося?",
+  "They are saved without a date. You can add one later, if you find it.": "Їх буде збережено без дати. Її можна додати пізніше.",
   // home
   "Look back": "Озирнімося",
   "{x} ago today": "{x} тому, цього ж дня",
@@ -224,7 +232,7 @@ function monthsText(months) {
 }
 
 function ageText(birthIso, onIso, precision = "day") {
-  if (!birthIso || precision === "year") return "";
+  if (!birthIso || precision === "year" || precision === "unknown") return "";
   const a = ageParts(birthIso, onIso);
   if (a.total < 0) return "";
   if (precision === "month") return a.months ? monthsText(a.months) : "";
@@ -234,6 +242,7 @@ function ageText(birthIso, onIso, precision = "day") {
 }
 
 function dateText(m) {
+  if (m.date_precision === "unknown") return t("date unknown");
   const d = parseDay(m.date);
   if (m.date_precision === "year") return String(d.getFullYear());
   if (m.date_precision === "month") return d.toLocaleDateString(locale(), { month: "long", year: "numeric" });
@@ -389,6 +398,7 @@ function renderStory() {
   const sub = [birth ? ageText(birth, todayIso()) : "", nMoments(mc.moments.length), photos ? nFiles(photos) : ""].filter(Boolean).join(" · ");
   $("story-head").innerHTML = `
     <div class="story-hero">
+      <button type="button" class="btn secondary story-book" id="story-book">📕 ${t("Photo book")}</button>
       <h2>${esc(name ? t("{name}'s story").replace("{name}", name) : t("Our story"))}</h2>
       <p>${esc(sub)}</p>
     </div>
@@ -396,11 +406,12 @@ function renderStory() {
       ["timeline", "Timeline"],
       ["photos", "Photos"],
       ["calendar", "Calendar"],
+      ...(state.children.length > 1 ? [["siblings", "Siblings"]] : []),
     ]
       .map(([v, l]) => `<button type="button" data-view="${v}" class="${mc.view === v ? "active" : ""}" aria-pressed="${mc.view === v}">${t(l)}</button>`)
       .join("")}</div>
     ${
-      mc.view === "calendar"
+      ["calendar", "siblings"].includes(mc.view)
         ? ""
         : `<div class="story-filters">
       ${chipsHtml(
@@ -421,6 +432,7 @@ function renderStory() {
     </div>`
     }`;
   const head = $("story-head");
+  $("story-book").onclick = openBook;
   onAll(head, "[data-view]", (b) => {
     mc.view = b.dataset.view;
     setCookie("mc_view", mc.view);
@@ -458,7 +470,9 @@ function filteredMoments() {
 }
 
 function renderStoryBody() {
+  if (mc.view === "siblings" && state.children.length < 2) mc.view = "timeline";
   if (mc.view === "calendar") renderCalendar();
+  else if (mc.view === "siblings") renderSiblings();
   else if (mc.view === "photos") renderPhotos();
   else renderTimeline();
 }
@@ -500,6 +514,8 @@ function chapterTitle(n) {
   return monthsText(n);
 }
 
+const UNDATED = -100000;
+
 function buildChapters() {
   const moments = filteredMoments();
   const filtering = !!(mc.kind || mc.query.trim());
@@ -511,7 +527,11 @@ function buildChapters() {
     const o = { day: "numeric", month: "short" };
     return `${parseDay(a).toLocaleDateString(locale(), o)} – ${parseDay(b).toLocaleDateString(locale(), { ...o, year: "numeric" })}`;
   };
-  const chapterFor = (iso) => {
+  const chapterFor = (iso, precision) => {
+    if (precision === "unknown") {
+      if (!chapters.has(UNDATED)) chapters.set(UNDATED, { key: UNDATED, title: t("Date unknown"), sub: "", tracking: null, items: [] });
+      return chapters.get(UNDATED);
+    }
     const d = parseDay(iso);
     let key, title, sub = "", tracking = null;
     const n = birth ? ageParts(birth, iso).months : null;
@@ -528,14 +548,14 @@ function buildChapters() {
     return chapters.get(key);
   };
   if (birth && !filtering) mc.story.chapters.forEach((c) => c.tracking && chapterFor(c.start));
-  moments.forEach((m) => chapterFor(m.date).items.push({ date: m.date, order: m.time || "", moment: m }));
+  moments.forEach((m) => chapterFor(m.date, m.date_precision).items.push({ date: m.date, order: m.time || "", moment: m }));
   highlights.forEach((h) => chapterFor(h.date).items.push({ date: h.date, order: "", highlight: h }));
   if (birth && !filtering) {
     const w = mc.story.birth_weight_g;
     chapterFor(birth).items.push({ date: birth, order: "!", born: `${t("Born")}${w ? ` · ${(w / 1000).toFixed(2)} ${state.lang === "uk" ? "кг" : "kg"}` : ""}` });
   }
   const dir = mc.oldestFirst ? 1 : -1;
-  const list = [...chapters.values()].sort((a, b) => dir * (a.key - b.key));
+  const list = [...chapters.values()].sort((a, b) => (a.key === UNDATED) - (b.key === UNDATED) || dir * (a.key - b.key)); // undated: always last
   list.forEach((c) => c.items.sort((a, b) => dir * ((a.date + a.order).localeCompare(b.date + b.order))));
   return list;
 }
@@ -600,13 +620,13 @@ function renderPhotos() {
   }
   const groups = new Map();
   items.forEach((i) => {
-    const key = i.moment.date.slice(0, 7);
+    const key = i.moment.date_precision === "unknown" ? "" : i.moment.date.slice(0, 7);
     if (!groups.has(key)) groups.set(key, []);
     groups.get(key).push(i);
   });
   body.innerHTML = [...groups]
     .map(
-      ([key, list]) => `<section class="photo-month"><h2>${esc(parseDay(`${key}-01`).toLocaleDateString(locale(), { month: "long", year: "numeric" }))}</h2>
+      ([key, list]) => `<section class="photo-month"><h2>${esc(key ? parseDay(`${key}-01`).toLocaleDateString(locale(), { month: "long", year: "numeric" }) : t("Date unknown"))}</h2>
       <div class="photo-grid">${list.map((i) => tileHtml(i.file, momentTitle(i.moment))).join("")}</div></section>`
     )
     .join("");
@@ -684,7 +704,7 @@ async function renderDay() {
   }
   const box = $("cal-detail");
   if (day !== mc.day || !box) return;
-  const moments = mc.moments.filter((m) => m.date === day);
+  const moments = mc.moments.filter((m) => m.date === day && m.date_precision !== "unknown");
   const age = ageText(birthIso(), day);
   events.sort((a, b) => new Date(a.timestamp) - new Date(b.timestamp));
   box.innerHTML = `<header class="chapter-head"><h2>${esc(from.toLocaleDateString(locale(), { weekday: "long", day: "numeric", month: "long" }))}</h2><span>${esc(age)}</span></header>
@@ -780,14 +800,15 @@ function renderMilestones() {
   const soonest = (a, b) => (a.to_m ?? a.from_m) - (b.to_m ?? b.from_m) || a.from_m - b.from_m;
   ["now", "soon", "later"].forEach((g) => groups[g].sort(soonest));
   groups.earlier.sort((a, b) => soonest(b, a));
-  const recorded = mc.moments.filter((m) => m.kind === "milestone" && inCat(m)); // newest first
+  const undated = (m) => m.date_precision === "unknown";
+  const recorded = mc.moments.filter((m) => m.kind === "milestone" && inCat(m)).sort((a, b) => undated(a) - undated(b)); // newest first, without a date last
   const total = mc.moments.filter((m) => m.kind === "milestone").length;
 
-  const section = (key, title, rows, { open = true, note = "" } = {}) => {
+  const section = (key, title, rows, { open = true, note = "", extra = "" } = {}) => {
     if (!rows.length) return "";
     const isOpen = mc.openGroups.has(key) ? true : mc.openGroups.has(`-${key}`) ? false : open;
     return `<details class="ms-group" data-group="${key}" ${isOpen ? "open" : ""}><summary><h2>${t(title)}</h2><span>${rows.length}</span></summary>
-      ${note ? `<p class="field-help">${t(note)}</p>` : ""}<div class="ms-list">${rows.join("")}</div></details>`;
+      ${note ? `<p class="field-help">${t(note)}</p>` : ""}${extra}<div class="ms-list">${rows.join("")}</div></details>`;
   };
   const list = () =>
     section("now", "Around now", groups.now.map(milestoneRowHtml)) +
@@ -796,7 +817,8 @@ function renderMilestones() {
     section("soon", "Coming up", groups.soon.map(milestoneRowHtml), { open: age == null }) +
     section("earlier", "Earlier - did these already happen?", groups.earlier.map(milestoneRowHtml), {
       open: false,
-      note: "Fill in the ones you remember; an approximate month is fine.",
+      note: "Fill in the ones you remember. An approximate month is fine, and so is no date at all.",
+      extra: canEdit() && groups.earlier.length > 1 ? `<button type="button" class="btn secondary ms-several" id="ms-several">${t("Tick several at once")}</button>` : "",
     }) +
     section("later", "Later on", groups.later.map(milestoneRowHtml), { open: false }) +
     section("hidden", "Not for us", groups.hidden.map(milestoneRowHtml), { open: false });
@@ -831,6 +853,7 @@ function renderMilestones() {
     mc.mRange = Number(b.dataset.range);
     renderMilestones();
   });
+  if ($("ms-several")) $("ms-several").onclick = () => recordSeveral([...groups.earlier].sort((a, b) => a.from_m - b.from_m));
   $("ms-custom").onclick = () => openMomentForm(null, { kind: "milestone", category: mc.mCategory });
   body.querySelectorAll("[data-group]").forEach((d) =>
     d.addEventListener("toggle", () => {
@@ -869,21 +892,40 @@ async function quickRecord(x) {
     { label: t("Today"), value: 0, primary: true },
     { label: t("Yesterday"), value: 1 },
     { label: t("Another day, photos…"), value: "form" },
+    { label: t("I don't remember"), value: "unknown" },
   ]);
   if (choice == null) return;
   if (choice === "form") return openMomentForm(null, { kind: "milestone", catalog_key: x.key });
   const d = new Date();
-  d.setDate(d.getDate() - choice);
+  d.setDate(d.getDate() - (choice === "unknown" ? 0 : choice));
   try {
     const m = await api("/api/moments", {
       method: "POST",
-      body: JSON.stringify({ catalog_key: x.key, date: isoDay(d), person_id: currentPersonId() }),
+      body: JSON.stringify({ catalog_key: x.key, date: isoDay(d), date_precision: choice === "unknown" ? "unknown" : "day", person_id: currentPersonId() }),
     });
     await momentsChanged();
     actionToast(`${x.icon} ${t("Recorded!")}`, t("Add photo or details"), () => openMomentForm(mc.moments.find((o) => o.id === m.id)));
   } catch (err) {
     failed(err);
   }
+}
+
+// Filling in the past: everything that did happen, in one go and without dates.
+async function recordSeveral(items) {
+  const rows = items.map((x) => `<label class="h-pair"><input type="checkbox" value="${x.key}"><span><b>${x.icon} ${esc(typicalTitle(x))}</b><br>${esc(windowText(x))}</span></label>`);
+  const save = await askModal(t("Which ones already happened?"), `${t("They are saved without a date. You can add one later, if you find it.")}${rows.join("")}`, [
+    { label: t("Save"), value: true, primary: true },
+    { label: t("Cancel"), value: false },
+  ]);
+  const keys = [...document.querySelectorAll("#ask-modal-body .h-pair input:checked")].map((i) => i.value);
+  if (!save || !keys.length) return;
+  try {
+    for (const key of keys) await api("/api/moments", { method: "POST", body: JSON.stringify({ catalog_key: key, date: todayIso(), date_precision: "unknown", person_id: currentPersonId() }) });
+    toast("Saved");
+  } catch (err) {
+    failed(err);
+  }
+  await momentsChanged().catch(failed);
 }
 
 // ----- age chart: typical window as a bar, the child's own age as a dot -----
@@ -898,7 +940,7 @@ function ageChartHtml(items, birth, age) {
   if (mc.mRange == null) mc.mRange = age == null || age < 13 ? 0 : age < 36 ? 1 : 2;
   const r = CHART_RANGES[mc.mRange];
   const pos = (m) => Math.min(100, Math.max(0, ((m - r.a) / (r.b - r.a)) * 100));
-  const at = (x) => (x.moment && birth && x.moment.date_precision !== "year" ? exactMonths(birth, x.moment.date) : null);
+  const at = (x) => (x.moment && birth && ["day", "month"].includes(x.moment.date_precision) ? exactMonths(birth, x.moment.date) : null);
   const rows = items
     .filter((x) => !x.hidden && (x.to_m != null ? x.from_m < r.b && x.to_m > r.a : at(x) != null && at(x) >= r.a && at(x) <= r.b))
     .sort((x, y) => (x.to_m == null) - (y.to_m == null) || (x.to_m ?? at(x)) - (y.to_m ?? at(y)));
@@ -992,6 +1034,7 @@ function openMomentForm(moment = null, preset = {}) {
         ["day", "Exact day"],
         ["month", "Month only"],
         ["year", "Year only"],
+        ["unknown", "I don't remember"],
       ]
         .map(([v, l]) => `<option value="${v}" ${m.date_precision === v ? "selected" : ""}>${t(l)}</option>`)
         .join("")}</select></div>
@@ -1025,6 +1068,12 @@ function openMomentForm(moment = null, preset = {}) {
     draft.dateTouched = true;
     $("mf-date-note").textContent = "";
   });
+  const syncDate = () => $("mf-date").classList.toggle("hidden", $("mf-precision").value === "unknown");
+  $("mf-precision").addEventListener("change", () => {
+    if ($("mf-precision").value === "unknown") draft.dateTouched = true; // a photo's date isn't asked for either
+    syncDate();
+  });
+  syncDate();
   $("mf-cancel").onclick = () => closeMomentForm();
   $("mf-delete")?.addEventListener("click", deleteDraftMoment);
   form.onsubmit = (e) => {

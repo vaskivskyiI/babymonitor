@@ -1,15 +1,20 @@
 // Minimal service worker: caches the static app shell for installability
 // and faster repeat loads. API requests always go to the network - this
-// app's data must stay live, never served stale.
-const CACHE_NAME = "mychild-shell-v5";
+// app's data must stay live (offline.js remembers it for when there is no
+// connection).
+const CACHE_NAME = "mychild-shell-v6";
+const KEPT = "mychild-data"; // what offline.js remembers for when there is no connection
 const SHELL_ASSETS = [
   "/",
   "/static/style.css",
   "/static/app.js",
   "/static/mychild.css",
+  "/static/offline.js",
   "/static/mychild.js",
   "/static/health.js",
   "/static/summary.js",
+  "/static/look.js",
+  "/static/book.js",
   "/static/account.js",
   "/static/manifest.webmanifest",
   "/static/icon.svg",
@@ -30,10 +35,31 @@ self.addEventListener("activate", (event) => {
   event.waitUntil(
     caches
       .keys()
-      .then((keys) => Promise.all(keys.filter((k) => k !== CACHE_NAME).map((k) => caches.delete(k))))
+      .then((keys) => Promise.all(keys.filter((k) => k !== CACHE_NAME && k !== KEPT).map((k) => caches.delete(k))))
       .then(() => self.clients.claim())
   );
 });
+
+// The browser would fetch the picture without this device's sign-in, so it is
+// handed over as data. Without it (or after 5 seconds) the text goes alone.
+async function photo(url) {
+  if (!url) return undefined;
+  try {
+    const stop = new AbortController();
+    setTimeout(() => stop.abort(), 5000);
+    const res = await fetch(url, { signal: stop.signal });
+    if (!res.ok) return undefined;
+    const blob = await res.blob();
+    return await new Promise((resolve) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(reader.result);
+      reader.onerror = () => resolve(undefined);
+      reader.readAsDataURL(blob);
+    });
+  } catch (e) {
+    return undefined;
+  }
+}
 
 // Web Push: the server sends {title, body, tag, url, nid, sid, renotify}. The
 // tag names the child and chore, so a newer reminder for the same thing replaces the
@@ -48,17 +74,18 @@ self.addEventListener("push", (event) => {
     data = { body: event.data ? event.data.text() : "" };
   }
 
-  const show = self.registration.showNotification(data.title || "MyChild", {
+  const show = photo(data.image).then((image) => self.registration.showNotification(data.title || "MyChild", {
+    image,
     body: data.body || "",
     tag: data.tag || undefined,
     renotify: !!data.tag && data.renotify !== false,
     // a reminder should be noticed in a pocket, and stay until dealt with
     vibrate: [200, 100, 200],
-    requireInteraction: true,
+    requireInteraction: !data.quiet,
     icon: "/static/icon-192.png",
     badge: "/static/icon-192.png",
     data: { url: data.url || "/" },
-  });
+  }));
 
   // Tell the server this push really reached the device: it stops the
   // automatic re-send and lets Settings show "received". Best-effort - the

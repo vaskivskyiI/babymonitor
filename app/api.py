@@ -7,6 +7,7 @@ from zoneinfo import ZoneInfo
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel
 from sqlalchemy import func, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.chore_types.base import REGISTRY, ChoreType, FieldDef, FieldOption
@@ -173,7 +174,7 @@ def _update_reminder_setting(db: Session, key: str, **changes) -> None:
 
 
 def _last_event(db: Session, key: str) -> Event | None:
-    stmt = select(Event).where(Event.chore_type == key, child_events(db)).order_by(Event.timestamp.desc()).limit(1)
+    stmt = select(Event).where(Event.chore_type == key, child_events(db)).order_by(Event.timestamp.desc(), Event.id.desc()).limit(1)
     return db.execute(stmt).scalars().first()
 
 
@@ -458,7 +459,7 @@ def calculator_feeding(
     if age_days is None:
         age_days = _age_days(profile, _now().astimezone(tz))
     if weight_g is None:
-        stmt = select(Event).where(Event.chore_type == "weight", child_events(db)).order_by(Event.timestamp.desc()).limit(1)
+        stmt = select(Event).where(Event.chore_type == "weight", child_events(db)).order_by(Event.timestamp.desc(), Event.id.desc()).limit(1)
         last_weight = db.execute(stmt).scalars().first()
         if last_weight:
             weight_g = last_weight.data.get("weight_g")
@@ -887,9 +888,17 @@ def _event_child(db: Session, ct, wanted: int | None) -> int | None:
     return get_child(db, wanted).id if wanted is not None else current_child(db).id
 
 
+def _sent_before(db: Session, client_uid: str) -> Event | None:
+    """A phone with a bad connection can't tell whether an entry arrived, so
+    it sends it again. The id it gave the entry makes that harmless."""
+    return db.execute(select(Event).where(Event.client_uid == client_uid)).scalars().first()
+
+
 @router.post("/events", response_model=EventOut)
 def create_event(body: EventCreate, db: Session = Depends(get_db)):
     ct = _get_chore_type(body.chore_type, db)
+    if body.client_uid and (known := _sent_before(db, body.client_uid)):
+        return _event_out(_get_chore_type(known.chore_type, db), known, db)
     tz = _profile_timezone(_get_profile_dict(db))
     timestamp = _with_zone(body.timestamp, tz) if body.timestamp else _now()
     data = ct.compute_derived(_localize_data(ct, body.data, tz), timestamp)
@@ -902,9 +911,16 @@ def create_event(body: EventCreate, db: Session = Depends(get_db)):
         data=data,
         notes=body.notes,
         person_id=body.person_id,
+        client_uid=body.client_uid,
     )
     db.add(event)
-    db.commit()
+    try:
+        db.commit()
+    except IntegrityError:  # the same entry, sent twice at the same moment
+        db.rollback()
+        event = _sent_before(db, body.client_uid)
+        if event is None:
+            raise
     db.refresh(event)
     return _event_out(ct, event, db)
 
@@ -917,7 +933,7 @@ def list_events(
     limit: int = Query(100, le=20000),
     db: Session = Depends(get_db),
 ):
-    stmt = select(Event).where(child_events(db)).order_by(Event.timestamp.desc()).limit(limit)
+    stmt = select(Event).where(child_events(db)).order_by(Event.timestamp.desc(), Event.id.desc()).limit(limit)
     if chore_type:
         stmt = stmt.where(Event.chore_type == chore_type)
     if since:
@@ -997,7 +1013,7 @@ def _last_true(ct, db: Session) -> dict:
         return {}
     remaining = set(ct.last_true_groups)
     found: dict = {}
-    stmt = select(Event).where(Event.chore_type == ct.key, child_events(db)).order_by(Event.timestamp.desc()).limit(500)
+    stmt = select(Event).where(Event.chore_type == ct.key, child_events(db)).order_by(Event.timestamp.desc(), Event.id.desc()).limit(500)
     for e in db.execute(stmt).scalars():
         for group in list(remaining):
             if any(e.data.get(f) for f in ct.last_true_groups[group]):
@@ -1077,7 +1093,7 @@ def _status_for(ct, db: Session, tz: ZoneInfo) -> StatusOut:
     extra: dict = {}
     if ct.wants_status_extra:
         recent = db.execute(
-            select(Event).where(Event.chore_type == ct.key, child_events(db)).order_by(Event.timestamp.desc()).limit(8)
+            select(Event).where(Event.chore_type == ct.key, child_events(db)).order_by(Event.timestamp.desc(), Event.id.desc()).limit(8)
         ).scalars().all()
         extra = ct.status_extra(recent, _now())
 
@@ -1356,12 +1372,15 @@ def _growth_forecast(
     return points
 
 
+GROWTH_FIELDS = (("weight", "weight_g"), ("height", "height_cm"), ("head", "head_cm"))
+
+
 def _growth_percentiles(db: Session, profile: dict, sex: str, tz: ZoneInfo, since_date: date) -> dict:
-    """WHO percentile of every weight and height reading (one per day, the
-    last of the day) from `since_date` on, keyed by field - so the weight and
-    the height page can both draw the two on one chart."""
+    """WHO percentile of every weight, height and head reading (one per day, the
+    last of the day) from `since_date` on, keyed by field - so each of
+    their pages can draw them on one chart."""
     out: dict[str, list[dict]] = {}
-    for key, field in (("weight", "weight_g"), ("height", "height_cm")):
+    for key, field in GROWTH_FIELDS:
         growth = growth_field(key, field)
         if not growth:
             continue
@@ -1574,7 +1593,7 @@ def stats(
     day_dicts = [e for e in entries if e["date"] >= since_date.isoformat()]
 
     growth_percentiles: dict[str, list[dict]] = {}
-    if ct.key in ("weight", "height") and sex in ("boy", "girl"):
+    if ct.key in dict(GROWTH_FIELDS) and sex in ("boy", "girl"):
         growth_percentiles = _growth_percentiles(db, profile, sex, tz, since_date)
 
     extra = ct.stats_extra(in_range, tz, profile)

@@ -124,8 +124,8 @@ def _validate(m: Moment) -> None:
         raise HTTPException(400, f"Unknown milestone '{m.catalog_key}'")
     if m.category and m.category not in CATEGORY_KEYS:
         raise HTTPException(400, f"Unknown category '{m.category}'")
-    if m.date_precision not in ("day", "month", "year"):
-        raise HTTPException(400, "date_precision must be day, month or year")
+    if m.date_precision not in ("day", "month", "year", "unknown"):
+        raise HTTPException(400, "date_precision must be day, month, year or unknown")
     if m.time and not TIME_RE.match(m.time):
         raise HTTPException(400, "time must be HH:MM")
     if m.kind == "milestone" and not m.catalog_key and not m.title:

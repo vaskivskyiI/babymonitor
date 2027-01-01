@@ -14,6 +14,7 @@ Covered (chore type, field):
   sleep    duration_minutes      total sleep per day (naps included), by age
   weight   weight_g              WHO weight-for-age, -2..+2 SD (~3rd-97th pct)
   height   height_cm             WHO length/height-for-age, -2..+2 SD
+  head     head_cm               WHO head-circumference-for-age, -2..+2 SD
   weight   gain_g_per_day        weight gain rate, by age
 
 Every range is a function of the baby's age in days (and, for the WHO growth
@@ -54,6 +55,10 @@ _SOURCES = {
     "who_length": {
         "source_label": "WHO Child Growth Standards, length/height-for-age (-2 to +2 SD)",
         "source_url": "https://www.who.int/tools/child-growth-standards/standards/length-height-for-age",
+    },
+    "who_head": {
+        "source_label": "WHO Child Growth Standards, head-circumference-for-age (-2 to +2 SD)",
+        "source_url": "https://www.who.int/tools/child-growth-standards/standards/head-circumference-for-age",
     },
 }
 
@@ -96,6 +101,7 @@ _SOURCE_KEY = {
     ("sleep", "duration_minutes"): "sleep",
     ("weight", "weight_g"): "who_weight",
     ("height", "height_cm"): "who_length",
+    ("head", "head_cm"): "who_head",
 }
 
 
@@ -106,12 +112,15 @@ _GROWTH_TABLES = {
     ("weight", "girl"): growth_data.WFA_GIRLS,
     ("height", "boy"): growth_data.LFA_BOYS,
     ("height", "girl"): growth_data.LFA_GIRLS,
+    ("head", "boy"): growth_data.HCFA_BOYS,
+    ("head", "girl"): growth_data.HCFA_GIRLS,
 }
 _GROWTH_DAYS = {k: [row[0] for row in v] for k, v in _GROWTH_TABLES.items()}
 # (chore, field) -> (growth metric, unit factor, decimals)
 _GROWTH_FIELDS = {
     ("weight", "weight_g"): ("weight", 1000.0, 0),  # table is kg, app stores g
     ("height", "height_cm"): ("height", 1.0, 1),
+    ("head", "head_cm"): ("head", 1.0, 1),
 }
 
 

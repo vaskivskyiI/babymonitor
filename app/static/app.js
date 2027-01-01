@@ -85,6 +85,7 @@ const I18N = {
     "Diaper Change": "Зміна підгузка",
     "Feeding": "Годування",
     "Height": "Зріст",
+    "Head circumference": "Обвід голови",
     "Probiotic": "Пробіотик",
     "Pumping": "Зціджування",
     "Sleep": "Сон",
@@ -473,6 +474,7 @@ function applyStaticTranslations() {
   document.querySelectorAll("[data-i18n-placeholder]").forEach((el) => {
     el.placeholder = t(el.dataset.i18nPlaceholder);
   });
+  document.querySelectorAll("[data-i18n-label]").forEach((el) => el.setAttribute("aria-label", t(el.dataset.i18nLabel)));
 }
 
 const state = {
@@ -525,16 +527,34 @@ function errorText(status, body) {
   return `${status}: ${body}`;
 }
 
-async function api(path, opts = {}) {
+// The request itself; `api()` in offline.js wraps it for when there is no
+// connection. Errors say with `offline` that the server wasn't reached at all.
+async function apiFetch(path, { timeout, child, ...opts } = {}) {
+  const stop = new AbortController();
+  const timer = timeout && setTimeout(() => stop.abort(), timeout);
+  const unreachable = () => Object.assign(new Error(t("Could not reach the server.")), { offline: true });
+  try {
+    return await apiAnswer(path, { ...opts, signal: stop.signal }, child ?? state.child?.id, unreachable);
+  } catch (err) {
+    // a broken connection or our own time limit, also in the middle of the answer
+    throw err.name === "AbortError" || err instanceof TypeError ? unreachable() : err;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function apiAnswer(path, opts, child, unreachable) {
   const res = await fetch(path, {
     // the server refuses changes without X-Requested-With (see app/auth.py)
-    headers: { "Content-Type": "application/json", "X-Requested-With": "MyChild", ...(state.child ? { "X-Child": state.child.id } : {}) },
+    headers: { "Content-Type": "application/json", "X-Requested-With": "MyChild", ...(child ? { "X-Child": child } : {}) },
     ...opts,
   });
+  if ([502, 503, 504].includes(res.status) && !/json/.test(res.headers.get("Content-Type") || "")) throw unreachable(); // the proxy is up, the app isn't
   if (res.status === 401) sessionEnded();
   if (!res.ok) {
     const body = await res.text();
     const err = new Error(errorText(res.status, body));
+    err.status = res.status;
     try {
       err.detail = JSON.parse(body).detail; // some answers carry more than a sentence
     } catch (e) {
@@ -607,9 +627,9 @@ function fromLocalInputValue(str) {
 
 // ---------- tabs ----------
 
-// History, Stats and Competition live together under "Tracking" in the main
-// navigation, with their own switcher.
-const TRACKING_TABS = ["history", "stats", "competition"];
+// History and Stats live together under "Tracking" in the main navigation,
+// with their own switcher.
+const TRACKING_TABS = ["history", "stats"];
 
 function loadTab(name) {
   if (name === "story") loadStory();
@@ -639,7 +659,7 @@ function showTab(name) {
     else b.removeAttribute("aria-current");
   });
   document.getElementById("tracking-nav").classList.toggle("hidden", !tracking);
-  document.getElementById("add-moment-btn").classList.toggle("hidden", tracking || name === "settings" || name === "health");
+  document.getElementById("add-moment-btn").classList.toggle("hidden", tracking || ["settings", "health", "competition"].includes(name));
   history.replaceState(null, "", name === "dashboard" ? location.pathname : `#${name}`);
   if (!again) window.scrollTo(0, 0);
   if (name === "stats") showStatsOverview();
@@ -1957,7 +1977,7 @@ async function deleteEvent(id) {
 
 function refreshCurrentView() {
   // chore types carry the usage-ranked quick-action amounts (e.g. water)
-  loadChoreTypes().then(loadDashboard);
+  loadChoreTypes().then(loadDashboard).catch(() => {});
   if (state.tab !== "settings" && state.tab !== "competition") loadTab(state.tab);
 }
 
@@ -3200,18 +3220,21 @@ function flagGlyph(status) {
 
 async function showStatsOverview() {
   document.getElementById("stats-overview").classList.remove("hidden");
+  document.getElementById("week-box").classList.remove("hidden");
   document.getElementById("stats-detail").classList.add("hidden");
   await loadStatsOverview();
 }
 
 function showStatsDetail(key) {
   document.getElementById("stats-overview").classList.add("hidden");
+  document.getElementById("week-box").classList.add("hidden");
   document.getElementById("stats-detail").classList.remove("hidden");
   loadStats(key);
 }
 
 async function loadStatsOverview() {
   const box = document.getElementById("stats-overview");
+  loadWeek();
   box.innerHTML = `<p class="muted-note">${t("Loading…")}</p>`;
   const results = await Promise.all(
     state.choreTypes.map((ct) => {
@@ -3552,12 +3575,13 @@ function sleepAnalysisBlocks(data) {
   return out;
 }
 
-// Weight and height WHO percentiles over time on one chart (shown on both pages).
+// Weight, height and head WHO percentiles over time on one chart (shown on each page).
 function percentileChartEl(data) {
   const gp = data.growth_percentiles || {};
   const series = [
     { key: "weight_g", label: t("Weight"), color: "var(--primary)" },
     { key: "height_cm", label: t("Height"), color: "var(--ok)" },
+    { key: "head_cm", label: t("Head circumference"), color: "var(--warn)" },
   ].filter((s) => gp[s.key] && gp[s.key].length);
   if (!series.length) return null;
 
@@ -3796,6 +3820,9 @@ Object.assign(I18N.uk, {
   "This child already has records, so it can't be removed": "У цієї дитини вже є записи, тож її не можна прибрати",
   "💊 Medicines with a reminder": "💊 Ліки з нагадуванням",
   "💉 Vaccinations, the evening before": "💉 Щеплення, ввечері напередодні",
+  "🩺 Doctor's visits, the evening before and 2 hours ahead": "🩺 Візити до лікаря, ввечері напередодні та за 2 години",
+  "💭 A memory from this day in earlier years": "💭 Спогад про цей день у минулі роки",
+  "📊 The week in numbers, Mondays at 9:00": "📊 Тиждень у цифрах, щопонеділка о 9:00",
   "The time is in the future": "Час у майбутньому",
   "The end is before the start": "Кінець раніше за початок",
 });
@@ -4382,7 +4409,7 @@ function tp(key, en) {
 
 function pushLogLine(e) {
   const ct = e.key && choreType(e.key);
-  const what = ct ? `${esc(ct.icon)} ` : e.key && e.key.startsWith("health") ? "🩺 " : "";
+  const what = ct ? `${esc(ct.icon)} ` : e.key && e.key.startsWith("health") ? "🩺 " : { memories: "💭 ", weekly_summary: "📊 " }[e.key] || "";
   const kind = tp(`push log: ${e.kind}`, PUSH_LOG_EN[e.kind] || e.kind);
   const detail = e.detail && !/^due /.test(e.detail) ? ` (${esc(e.detail)})` : "";
   return `<div class="push-log-row ${e.kind === "error" || e.kind === "gone" ? "bad" : e.kind === "received" ? "good" : ""}">
@@ -4393,6 +4420,9 @@ function pushLogLine(e) {
 const HEALTH_PUSH = [
   ["health_medicine", "💊 Medicines with a reminder"],
   ["health_vaccine", "💉 Vaccinations, the evening before"],
+  ["health_appointment", "🩺 Doctor's visits, the evening before and 2 hours ahead"],
+  ["memories", "💭 A memory from this day in earlier years"],
+  ["weekly_summary", "📊 The week in numbers, Mondays at 9:00"],
 ];
 
 async function savePushMuted(keys) {

@@ -39,6 +39,22 @@ def test_record_typical_and_custom(client):
     assert next(x for x in c.get("/api/milestones").json()["typical"] if x["key"] == "first_flight")["hidden"]
 
 
+def test_milestone_without_a_date(client):
+    c = client
+    c.put("/api/profile", json={"birth_date": "2026-01-10"})
+    r = c.post("/api/moments", json={"catalog_key": "walks", "date_precision": "unknown"})
+    assert r.status_code == 200 and r.json()["date_precision"] == "unknown"
+    walk = next(x for x in c.get("/api/milestones").json()["typical"] if x["key"] == "walks")
+    assert walk["moment"]["id"] == r.json()["id"]
+    # the day it was typed in counts for nothing
+    assert c.get("/api/week").json()["moments"] == 0
+    assert c.get("/api/siblings").json()["children"][0]["milestones"] == {}
+    # a date can still be added later
+    r = c.put(f"/api/moments/{r.json()['id']}", json={"date": "2026-11-01", "date_precision": "month"})
+    assert r.json()["date_precision"] == "month"
+    assert "walks" in c.get("/api/siblings").json()["children"][0]["milestones"]
+
+
 def test_empty_or_invalid_moment_rejected(client):
     for bad in ({}, {"title": "  "}, {"title": "x", "time": "25:00"}, {"title": "x", "date_precision": "week"},
                 {"catalog_key": "nope"}, {"title": "x", "kind": "nope"}, {"title": "x", "media": ["nope"]}):

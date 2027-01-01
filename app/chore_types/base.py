@@ -230,6 +230,7 @@ def load_builtin_types() -> None:
     from app.chore_types import (  # noqa: F401
         diaper,
         feeding,
+        head,
         height,
         bath,
         probiotic,

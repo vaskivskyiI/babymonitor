@@ -6,10 +6,11 @@ Two halves:
     subscription, choose which chore types they want notifications for, and
     see what the server has done on their behalf;
   * a background loop (`reminder_loop`) that sends a notification when a
-    child's medicine dose or planned vaccination (app/health.py) or a chore
+    child's medicine dose, vaccination or appointment (app/health.py) or a chore
     type's reminder comes due - the same due time the dashboard shows,
     incl. a reminder switched off or a one-off override - optionally a few
-    minutes early (the chore's "push lead time").
+    minutes early (the chore's "push lead time"). It also sends a memory of this
+    day in earlier years and the weekly summary (app/looking_back.py).
 
 Delivery is meant to survive a sleeping phone:
   * messages go out with `Urgency: high` (Android wakes the device for them
@@ -61,6 +62,7 @@ from app.api import (
 from app.auth import current
 from app.children import all_children, as_child, current_child
 from app.db import SessionLocal, get_db
+from app import looking_back
 from app.health import due_reminders
 from app.models import PushSubscription, Setting, as_utc
 from app.schemas import PushAck, PushEndpoint, PushPreferences, PushResubscribe, PushSubscribe, PushTest
@@ -157,6 +159,7 @@ _TITLE_UK = {
     "Bath": "Купання",
     "Water": "Вода",
     "Height": "Зріст",
+    "Head circumference": "Обвід голови",
     "Probiotic": "Пробіотик",
     "Pumping": "Зціджування",
     "Sleep": "Сон",
@@ -241,6 +244,8 @@ class Reminder:
     text: Callable[[str, datetime], tuple[str, str]]  # (language, now) -> title, body
     url: str = "/"
     max_late: timedelta = MAX_LATE
+    image: str | None = None
+    quiet: bool = False  # nice to know: doesn't have to stay on the screen
 
     @property
     def nid(self) -> str:
@@ -294,20 +299,39 @@ def _health_reminder(item: dict, child, several: bool) -> Reminder:
             title, body = f"💊 {name}", "Можна дати наступну дозу" if uk else "The next dose can be given"
             ago = _fmt_ago((now - item["last"]).total_seconds() / 60, lang)
             tail = f"востаннє {ago} тому" if uk else f"last {ago} ago"
+        elif r.kind == "appointment":
+            title = f"🩺 {name}"
+            body = ("Сьогодні" if uk else "Today") if item.get("soon") else ("Завтра" if uk else "Tomorrow")
+            if r.data.get("time"):
+                body += f" {'о' if uk else 'at'} {r.data['time']}"
+            n = len([q for q in (r.data.get("questions") or "").splitlines() if q.strip()])
+            tail = (f"питань до лікаря: {n}" if uk else f"{n} question{'s' if n != 1 else ''} to ask") if n else None
         else:
             title, body = f"💉 {name}", "Щеплення завтра" if uk else "Vaccination tomorrow"
             tail = (f"доза {dose_no}" if uk else f"dose {dose_no}") if dose_no else None
         return _for_child(title, child, several), " · ".join(x for x in (body, extra, tail) if x)
 
     return Reminder(
-        id=f"{child.id}:health_{r.id}",
+        id=f"{child.id}:health_{r.id}{'_soon' if item.get('soon') else ''}",
         mute=f"health_{r.kind}",
         due=due,
         notify_at=due,
         text=text,
         url=f"/?child={child.id}#health",
         # an evening's notice is still useful a few hours late
-        max_late=timedelta(hours=4) if r.kind == "vaccine" else MAX_LATE,
+        max_late=timedelta(hours=1 if item.get("soon") else 4) if r.kind in ("vaccine", "appointment") else MAX_LATE,
+    )
+
+
+def _looking_back_reminder(x: dict, child, several: bool) -> Reminder:
+    def text(lang: str, now: datetime) -> tuple[str, str]:
+        title, body = x["text"](lang)
+        return _for_child(title, child, several), body
+
+    due = x["at"].astimezone(timezone.utc)
+    return Reminder(
+        id=f"{child.id}:{x['kind']}", mute=x["kind"], due=due, notify_at=due, text=text,
+        url=f"/?child={child.id}{x['page']}", max_late=x["late"], image=x.get("image"), quiet=True,
     )
 
 
@@ -325,6 +349,8 @@ def _all_reminders(db: Session, now: datetime) -> list[Reminder]:
             for item in due_reminders(db, tz):
                 r = _health_reminder(item, child, len(children) > 1)
                 out[r.id] = r
+            for x in looking_back.notices(db, child, now.astimezone(tz)):
+                out[f"{child.id}:{x['kind']}"] = _looking_back_reminder(x, child, len(children) > 1)
     return list(out.values())
 
 
@@ -382,7 +408,10 @@ def _deliver(db: Session, reminder: Reminder, now: datetime) -> None:
             # late - with the same tag it replaces it quietly - while a
             # first send should always alert, even over an old one
             "renotify": kind != "resend",
+            "quiet": reminder.quiet,
         }
+        if reminder.image:
+            payload["image"] = reminder.image
         outcome, detail = _send(sub, payload, ttl)
         if outcome == "gone":
             _record("gone", reminder.mute, sub.id, "push service dropped this device - removed")

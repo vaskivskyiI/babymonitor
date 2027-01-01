@@ -47,6 +47,10 @@ def _migrate_add_columns():
         if "person_id" not in columns:
             conn.execute(text("ALTER TABLE events ADD COLUMN person_id INTEGER REFERENCES people(id)"))
             conn.commit()
+        if "client_uid" not in columns:
+            conn.execute(text("ALTER TABLE events ADD COLUMN client_uid VARCHAR(32)"))
+            conn.execute(text("CREATE UNIQUE INDEX IF NOT EXISTS ux_events_client_uid ON events (client_uid)"))
+            conn.commit()
         if "push_subscriptions" in existing_tables:
             push_cols = {row[1] for row in conn.execute(text("PRAGMA table_info(push_subscriptions)"))}
             if "token_id" not in push_cols:

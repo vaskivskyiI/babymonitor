@@ -20,21 +20,24 @@
 <div id="auth-screen" class="auth-screen"></div>
 <header class="topbar">
   <h1><span>👶 MyChild</span> <select id="child-switch" class="child-switch hidden"></select></h1>
+  <button type="button" class="icon-btn top-settings" data-tab="settings" data-i18n-label="Settings" aria-label="Settings">⚙️</button>
   <nav class="tabs" aria-label="Main">
     <button class="tab-btn active" data-tab="dashboard"><span class="tab-ico" aria-hidden="true">🏠</span><span class="tab-label" data-i18n="Today">Today</span></button>
     <button class="tab-btn" data-tab="story"><span class="tab-ico" aria-hidden="true">📖</span><span class="tab-label" data-i18n="Story">Story</span></button>
     <button class="tab-btn" data-tab="milestones"><span class="tab-ico" aria-hidden="true">⭐</span><span class="tab-label" data-i18n="Milestones">Milestones</span></button>
     <button class="tab-btn" data-tab="health"><span class="tab-ico" aria-hidden="true">🩺</span><span class="tab-label" data-i18n="Health">Health</span></button>
     <button class="tab-btn" data-tab="tracking"><span class="tab-ico" aria-hidden="true">📈</span><span class="tab-label" data-i18n="Tracking">Tracking</span></button>
-    <button class="tab-btn" data-tab="settings"><span class="tab-ico" aria-hidden="true">⚙️</span><span class="tab-label" data-i18n="Settings">Settings</span></button>
+    <button class="tab-btn" data-tab="competition"><span class="tab-ico" aria-hidden="true">🏆</span><span class="tab-label" data-i18n="Competition">Competition</span></button>
+    <button class="tab-btn nav-settings" data-tab="settings"><span class="tab-ico" aria-hidden="true">⚙️</span><span class="tab-label" data-i18n="Settings">Settings</span></button>
   </nav>
 </header>
+
+<div id="offline-bar" class="offline-bar hidden" role="status"></div>
 
 <main id="app">
   <nav id="tracking-nav" class="segmented hidden" aria-label="Tracking">
     <button data-tab="history" data-i18n="History">History</button>
     <button data-tab="stats" data-i18n="Stats">Stats</button>
-    <button data-tab="competition" data-i18n="Competition">Competition</button>
   </nav>
 
   <section id="tab-dashboard" class="tab-panel active">
@@ -66,6 +69,7 @@
   </section>
 
   <section id="tab-stats" class="tab-panel">
+    <div id="week-box"></div>
     <div id="stats-overview"></div>
     <div id="stats-detail" class="hidden">
       <div class="stats-toolbar">
@@ -198,9 +202,12 @@
 <div id="toast" class="toast hidden"></div>
 
 <script src="/static/app.js?v={{ asset_version }}"></script>
+<script src="/static/offline.js?v={{ asset_version }}"></script>
 <script src="/static/mychild.js?v={{ asset_version }}"></script>
 <script src="/static/health.js?v={{ asset_version }}"></script>
 <script src="/static/summary.js?v={{ asset_version }}"></script>
+<script src="/static/look.js?v={{ asset_version }}"></script>
+<script src="/static/book.js?v={{ asset_version }}"></script>
 <script src="/static/account.js?v={{ asset_version }}"></script>
 </body>
 </html>

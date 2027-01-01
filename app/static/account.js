@@ -201,6 +201,7 @@ async function loadAccountSettings() {
   $("sign-out-btn").onclick = async () => {
     try {
       await api("/api/auth/logout", { method: "POST" });
+      forgetKept();
       location.replace(location.pathname);
     } catch (err) {
       failed(err);

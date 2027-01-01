@@ -11,6 +11,8 @@ class EventCreate(BaseModel):
     notes: Optional[str] = None
     person_id: Optional[int] = None
     child_id: Optional[int] = None  # default: the child the request is about
+    # made up by the sender; sending the same one again doesn't add a second entry
+    client_uid: Optional[str] = Field(default=None, pattern="^[0-9a-f]{32}$")
 
 
 class EventUpdate(BaseModel):

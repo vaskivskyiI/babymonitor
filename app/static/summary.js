@@ -14,6 +14,8 @@ Object.assign(I18N.uk, {
   "Made on": "Складено",
   "Illnesses and medicines": "Хвороби та ліки",
   "percentile": "перцентиль",
+  "Questions to ask": "Запитання до лікаря",
+  "Reactions to food": "Реакції на їжу",
   "Growth": "Ріст",
   "Grey: -2 to +2 standard deviations for this age, dashed: median (WHO Child Growth Standards).": "Сіре: від -2 до +2 стандартних відхилень для цього віку, пунктир: медіана (стандарти росту дітей ВООЗ).",
   "Nothing recorded.": "Нічого не записано.",
@@ -32,7 +34,7 @@ async function openSummary() {
   summary.from = document.activeElement;
   summary.growth = [];
   summary.charts = [];
-  for (const key of ["weight", "height"]) {
+  for (const key of ["weight", "height", "head"]) {
     const ct = choreType(key);
     try {
       const { latest, days } = await api(`/api/stats/${key}?all_time=true`);
@@ -147,10 +149,31 @@ function sheetIllnesses(since) {
       r.notes,
     ].filter(Boolean);
     return `<section><h3>${esc(r.name)} · ${esc(hDay(r.date))} – ${esc(r.end_date ? hDay(r.end_date) : t("ongoing"))}</h3>
-      ${lines.map((l) => `<p>${esc(l)}</p>`).join("")}${meds.length ? `<ul>${meds.map(sheetMedicine).join("")}</ul>` : ""}</section>`;
+      ${lines.map((l) => `<p>${esc(l)}</p>`).join("")}${feverChartHtml(r)}${meds.length ? `<ul>${meds.map(sheetMedicine).join("")}</ul>` : ""}</section>`;
   });
   return `<h2>${t("Illnesses and medicines")}</h2>${html.join("")}${own.length ? `${ill.length ? `<h3>${t("Medicines")}</h3>` : ""}<ul>${own.map(sheetMedicine).join("")}</ul>` : ""}
     ${html.length || own.length ? "" : `<p>${t("Nothing recorded in this period.")}</p>`}`;
+}
+
+function sheetAllergies() {
+  const now = hRecords("allergy").filter((r) => !r.end_date);
+  if (!now.length) return "";
+  return `<h2>${t("Allergies")}</h2><ul>${now
+    .map((r) => `<li><b>${esc(r.name)}</b> ${esc([r.data.severity && t(r.data.severity), r.data.reaction, r.data.confirmed && t("Confirmed by a doctor")].filter(Boolean).join(" · "))}</li>`)
+    .join("")}</ul>`;
+}
+
+function sheetVisits(since) {
+  const next = openVisits()[0];
+  const ask = next ? linesOf(next.data.questions) : [];
+  const past = visits().filter((r) => r.data.done && r.date >= since).reverse();
+  return `${ask.length ? `<section><h2>${t("Questions to ask")}</h2><p class="sheet-sub">${esc(`${next.name}, ${visitWhen(next)}`)}</p><ul>${ask.map((q) => `<li>${esc(q)}</li>`).join("")}</ul></section>` : ""}
+    ${past.length ? `<h2>${t("Past visits")}</h2>${past.map((r) => `<section><h3>${esc([r.name, hDay(r.date), r.data.doctor].filter(Boolean).join(" · "))}</h3>${[r.data.answers, r.notes].filter(Boolean).map((x) => `<p>${esc(x)}</p>`).join("")}</section>`).join("")}` : ""}`;
+}
+
+function sheetFoods() {
+  const bad = hRecords("food").filter((f) => f.data.reaction);
+  return bad.length ? `<h2>${t("Reactions to food")}</h2><ul>${bad.map((f) => `<li><b>${esc(f.name)}</b> (${esc(hDay(f.date))}): ${esc(f.data.reaction)}</li>`).join("")}</ul>` : "";
 }
 
 function sheetTeeth() {
@@ -183,7 +206,7 @@ function renderSummary() {
     <article class="sheet">
       <h1>${esc(p.name || t("Health summary"))}</h1><p class="sheet-sub">${p.name ? `${t("Health summary")} · ` : ""}${t("Made on")} ${esc(hDay(today))}</p>
       <dl>${facts.map(sheetFact).join("")}</dl>
-      ${sheetGrowth()}${sheetIllnesses(since)}${sheetVaccines()}${sheetTeeth()}
+      ${sheetAllergies()}${sheetVisits(since)}${sheetGrowth()}${sheetIllnesses(since)}${sheetFoods()}${sheetVaccines()}${sheetTeeth()}
       <p class="sheet-sub">${t("Recorded by the family in MyChild. Not a medical document.")}</p>
     </article>`;
   $("sheet-period").onchange = (e) => {
