@@ -160,6 +160,18 @@ async function startImport(files, linked = []) {
       groups.get(key).files.push({ uid: newUid(), ...f });
     };
     for (const x of linked) {
+      if (x.occasion) {
+        // all of one occasion together, on its main day if there is a photo of it
+        const { key, year, date, milestone } = x.occasion;
+        const id = `${key}:${year}`;
+        if (!groups.has(id)) {
+          const same = linked.filter((y) => y.occasion === x.occasion).map((y) => y.taken_at.slice(0, 10));
+          const what = milestone ? { catalog_key: milestone } : { kind: "celebration", occasion: key };
+          groups.set(id, { uid: newUid(), day: same.includes(date) ? date : same[0], sure: true, label: occasionTitle(x.occasion), title: milestone ? "" : `${inLang(x.occasion)} ${year}`, what, on: true, files: [] });
+        }
+        groups.get(id).files.push({ uid: newUid(), immich: x.id, name: x.filename || "", kind: x.kind });
+        continue;
+      }
       const day = (x.taken_at || "").slice(0, 10);
       put(day <= todayIso() ? day : "", !!day && day <= todayIso(), { immich: x.id, name: x.filename || "", kind: x.kind });
     }
@@ -210,6 +222,7 @@ function importGroupHtml(g) {
   return `<section class="imp-day ${g.on ? "" : "off"}" data-group="${g.uid}">
     <div class="imp-head"><input type="checkbox" ${g.on ? "checked" : ""} aria-label="${t("Include this day")}">
       <input type="date" value="${g.day}" max="${todayIso()}" aria-label="${t("Date")}"><small class="imp-age">${esc(importAge(g))}</small></div>
+    ${g.label ? `<p class="imp-label">${esc(g.label)}</p>` : ""}
     ${hint ? `<p class="field-help">⚠ ${t(hint)}</p>` : ""}
     <input type="text" maxlength="300" value="${esc(g.title)}" placeholder="${t("Title (optional)")}" aria-label="${t("Title (optional)")}">
     <div class="mf-files">${shownFiles
@@ -338,7 +351,7 @@ async function runImport() {
         method: "POST",
         child: imp.child.id,
         timeout: 30000,
-        body: JSON.stringify({ uid: g.uid, title: g.title.trim() || null, date: g.day || todayIso(), date_precision: g.day ? "day" : "unknown", person_id: currentPersonId(), media }),
+        body: JSON.stringify({ uid: g.uid, title: g.title.trim() || null, date: g.day || todayIso(), date_precision: g.day ? "day" : "unknown", person_id: currentPersonId(), media, ...g.what }),
       });
       g.saved = true;
       imp.saved++;

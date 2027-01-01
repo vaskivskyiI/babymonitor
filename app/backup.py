@@ -319,6 +319,7 @@ def _merge(src: sqlite3.Connection, zf: zipfile.ZipFile | None, db: Session, new
         db.add(
             Tradition(
                 **{k: r[k] for k in ("uid", "name", "icon", "day")},
+                photo_idea=r.get("photo_idea"),
                 child_id=child_map.get(r["child_id"]),
                 created_at=_dt(r["created_at"]),
                 updated_at=_dt(r["updated_at"]),

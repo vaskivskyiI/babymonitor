@@ -9,6 +9,9 @@ Object.assign(I18N.uk, {
   "Moments without a photo": "Моменти без фото",
   "Days without a moment": "Дні без моменту",
   "Choose your child here, or you'll see everything that was photographed that day.": "Виберіть тут свою дитину, інакше побачите все, що знято того дня.",
+  "Special days": "Особливі дні",
+  "Not needed": "Не потрібно",
+  "No suggestions: birthdays, holidays and traditions with photos in Immich are all recorded.": "Пропозицій немає: усі дні народження, свята й традиції, з яких є фото в Immich, уже записано.",
   "No photo needed": "Фото не потрібне",
   "Add photos: {n}": "Додати фото: {n}",
   "Next: dates and titles ({n})": "Далі: дати й назви ({n})",
@@ -60,7 +63,7 @@ async function openSuggestions() {
 function renderSuggestFilters() {
   const s = sug;
   const people = immich.people || [];
-  $("suggest-filters").innerHTML = `<div class="segmented" role="group">${[["moments", "Moments without a photo"], ["days", "Days without a moment"]]
+  $("suggest-filters").innerHTML = `<div class="segmented" role="group">${[["moments", "Moments without a photo"], ["days", "Days without a moment"], ["occasions", "Special days"]]
     .map(([v, l]) => `<button type="button" data-mode="${v}" class="${s.mode === v ? "active" : ""}" aria-pressed="${s.mode === v}">${t(l)}</button>`)
     .join("")}</div>
     ${people.length ? `<div class="imm-row"><select id="sug-person" aria-label="${t("Person")}"><option value="">${t("Everyone")}</option>${people.map((p) => `<option value="${p.id}" ${p.id === s.person ? "selected" : ""}>${esc(p.name)}</option>`).join("")}</select></div>` : ""}
@@ -105,8 +108,8 @@ async function loadSuggestions(fresh) {
     for (let i = 0; i < 10 && (i === 0 || (s.next && count() === before)); i++) {
       const query = new URLSearchParams();
       if (s.person) query.set("person", s.person);
-      if (s.next) query.set(s.mode === "moments" ? "before" : "page", s.next);
-      const found = await api(`/api/immich/${s.mode === "moments" ? "suggestions" : "days"}?${query}`);
+      if (s.next) query.set(s.mode === "days" ? "page" : "before", s.next);
+      const found = await api(`/api/immich/${s.mode === "moments" ? "suggestions" : s.mode}?${query}`);
       if (gone()) return;
       s.next = found.next;
       if (s.mode === "moments") {
@@ -114,7 +117,8 @@ async function loadSuggestions(fresh) {
           const m = momentById(x.moment_id);
           if (m) s.rows.push({ key: String(m.id), moment: m, day: m.date, photos: x.photos });
         }
-      } else
+      } else if (s.mode === "occasions") for (const x of found.items) s.rows.push({ key: `${x.key}:${x.year}`, occasion: x, day: x.date, photos: x.photos });
+      else
         for (const p of found.items) {
           const day = p.taken_at.slice(0, 10);
           let row = s.rows.find((r) => r.key === day);
@@ -133,17 +137,19 @@ async function loadSuggestions(fresh) {
 
 const SUG_SHOWN = 8;
 
+const occasionTitle = (x) => `${x.icon} ${x.milestone ? typicalTitle(typicalByKey()[x.milestone]) : inLang(x)} ${x.year}`;
+
 function suggestRowHtml(r) {
   const age = ageText(birthIso(), r.day);
   const title = r.moment && momentTitle(r.moment);
   const when = parseDay(r.day).toLocaleDateString(locale(), { day: "numeric", month: "long", year: "numeric" });
   const shown = sug.all.has(r.key) ? r.photos : r.photos.slice(0, SUG_SHOWN);
   return `<section class="sug-row" data-row="${r.key}"><div class="sug-head">
-      <div><strong>${r.moment ? `${momentIcon(r.moment)} ${esc(title || (r.moment.story || "").slice(0, 80))}` : esc(when)}</strong><small>${esc([r.moment && when, age].filter(Boolean).join(" · "))}</small></div>
-      ${r.moment ? `<button type="button" class="link-btn" data-dismiss>${t("No photo needed")}</button>` : ""}</div>
+      <div><strong>${r.occasion ? esc(occasionTitle(r.occasion)) : r.moment ? `${momentIcon(r.moment)} ${esc(title || (r.moment.story || "").slice(0, 80))}` : esc(when)}</strong><small>${esc([(r.moment || r.occasion) && when, age, r.occasion?.idea].filter(Boolean).join(" · "))}</small></div>
+      ${r.moment || r.occasion ? `<button type="button" class="link-btn" data-dismiss>${t(r.moment ? "No photo needed" : "Not needed")}</button>` : ""}</div>
     <div class="imm-grid">${shown
       .map((p, i) => {
-        const label = [t(p.kind === "video" ? "Video" : "Photo"), p.filename, p.taken_at?.slice(11)].filter(Boolean).join(", ");
+        const label = [t(p.kind === "video" ? "Video" : "Photo"), p.filename, r.occasion ? p.taken_at?.replace("T", " ") : p.taken_at?.slice(11)].filter(Boolean).join(", ");
         return `<button type="button" class="imm-tile" data-i="${i}" aria-pressed="${sug.chosen.has(`${r.key}/${p.id}`)}" aria-label="${esc(label)}" title="${esc(label)}"><img src="${immichThumb(p.id)}" alt="" loading="lazy" decoding="async">${videoMark(p)}</button>`;
       })
       .join("")}${r.photos.length > shown.length ? `<button type="button" class="sug-more">+${r.photos.length - shown.length}</button>` : ""}</div></section>`;
@@ -169,7 +175,8 @@ function bindSuggestRow(el) {
     if (s.saving) return;
     b.disabled = true;
     try {
-      await api(`/api/immich/suggestions/${r.moment.id}/dismiss`, { method: "POST" });
+      if (r.moment) await api(`/api/immich/suggestions/${r.moment.id}/dismiss`, { method: "POST" });
+      else await api("/api/immich/occasions/dismiss", { method: "POST", body: JSON.stringify({ key: r.occasion.key, year: r.occasion.year }) });
     } catch (err) {
       b.disabled = false;
       return failed(err);
@@ -193,7 +200,7 @@ function renderSuggestions() {
   const scroll = box.scrollTop;
   box.innerHTML =
     s.rows.map(suggestRowHtml).join("") ||
-    (s.next ? "" : `<p class="muted-note">${t(s.mode === "moments" ? "No suggestions: there are no photos in Immich from days of moments without one." : "No suggestions: every day with photos already has a moment.")}</p>`);
+    (s.next ? "" : `<p class="muted-note">${t(s.mode === "moments" ? "No suggestions: there are no photos in Immich from days of moments without one." : s.mode === "occasions" ? "No suggestions: birthdays, holidays and traditions with photos in Immich are all recorded." : "No suggestions: every day with photos already has a moment.")}</p>`);
   if (s.next) {
     box.insertAdjacentHTML("beforeend", `<button type="button" class="btn secondary" id="sug-next">${t("Load more")}</button>`);
     $("sug-next").onclick = (e) => {
@@ -214,10 +221,10 @@ function syncSuggest() {
 
 async function saveSuggestions() {
   const s = sug;
-  if (s.mode === "days") {
-    const chosen = [...s.chosen.values()].map((c) => c.photo).sort((a, b) => a.taken_at.localeCompare(b.taken_at));
+  if (s.mode !== "moments") {
+    const chosen = [...s.chosen.values()].map((c) => (c.row.occasion ? { ...c.photo, occasion: c.row.occasion } : c.photo)).sort((a, b) => a.taken_at.localeCompare(b.taken_at));
     hideSuggestions();
-    return startImport([], chosen); // one moment per day, to check and name
+    return startImport([], chosen); // one moment per day or occasion, to check and name
   }
   s.saving = true;
   syncSuggest();

@@ -41,6 +41,9 @@ from app import media as media_store
 from app.auth import Identity, admin, signed_in
 from app.children import child_key, current_child
 from app.db import get_db
+from app.moments import _hidden
+from app.occasions import OCCASION_PATTERN, OCCASIONS
+from app.traditions import all_years
 from app.models import HealthRecord, Media, Moment, Setting, new_uid
 
 log = logging.getLogger("babymonitor.immich")
@@ -486,7 +489,19 @@ def _dated(db: Session):
     )
 
 
+def _not_wanted(db: Session, what: str) -> None:
+    key = child_key(db, NO_PHOTO_KEY)
+    uids = [u for u in _no_photo(db) if u != what] + [what]
+    row = db.get(Setting, key)
+    if row is None:
+        db.add(Setting(key=key, value={"uids": uids}))
+    else:
+        row.value = {"uids": uids}
+    db.commit()
+
+
 def _no_photo(db: Session) -> list[str]:
+    """Moments (uid) and occasions ("easter:2026") that are fine without."""
     row = db.get(Setting, child_key(db, NO_PHOTO_KEY))
     return list((row.value or {}).get("uids", [])) if row else []
 
@@ -528,14 +543,60 @@ def dismiss(moment_id: int, _: Immich = Depends(own_library), db: Session = Depe
     m = db.get(Moment, moment_id)
     if m is None or m.child_id != current_child(db).id:
         raise HTTPException(404, "Moment not found")
-    key = child_key(db, NO_PHOTO_KEY)
-    uids = [u for u in _no_photo(db) if u != m.uid] + [m.uid]
-    row = db.get(Setting, key)
-    if row is None:
-        db.add(Setting(key=key, value={"uids": uids}))
-    else:
-        row.value = {"uids": uids}
-    db.commit()
+    _not_wanted(db, m.uid)
+    return {"ok": True}
+
+
+class OccasionIn(BaseModel):
+    key: str = Field(pattern=OCCASION_PATTERN)
+    year: int = Field(ge=1900, le=2200)
+
+
+@router.get("/occasions")
+def occasions(
+    before: str | None = None,
+    person: uuid.UUID | None = None,
+    immich: Immich = Depends(own_library),
+    db: Session = Depends(get_db),
+):
+    """Birthdays, holidays and traditions of which nothing is recorded in some
+    year, newest first, with what was taken on those days. `next` is the
+    `before` to go on with."""
+    hidden, unwanted = set(_hidden(db)), set(_no_photo(db))
+    first_time = {key: milestone for key, milestone, *_ in OCCASIONS}
+    birth = current_child(db).birth_date
+    empty = {}
+    for x in all_years(db):
+        if first_time.get(x["key"]) in hidden:
+            continue  # "not for us"
+        for y in x["years"]:
+            born = x["key"] == "birthday" and y["date"] == birth
+            if y["spans"] and not y["moments"] and not born and f"{x['key']}:{y['year']}" not in unwanted:
+                empty[f"{y['date']}~{x['key']}"] = (x, y)
+    order = sorted((k for k in empty if not before or k < before), reverse=True)
+    found, looked, done = [], 0, 0
+    for mark in order:
+        if looked >= DAYS_PER_CALL or len(found) >= ENOUGH:
+            break
+        x, y = empty[mark]
+        done += 1
+        photos = []
+        for since, until in y["spans"]:
+            looked += 1
+            photos += _search(immich, db, person=person, since=since, until=until)[0]
+        # the best for a yearly photo may well be in another moment of that day
+        photos = [p for p in photos if x["idea"] or not p["here"]]
+        if photos:
+            photos.sort(key=lambda p: p["taken_at"])
+            what = {k: x[k] for k in ("key", "icon", "en", "uk", "idea")}
+            first = x["milestone"] if x.get("milestone_year") == y["year"] else None
+            found.append({**what, "year": y["year"], "date": y["date"], "milestone": first, "photos": photos})
+    return {"items": found, "next": order[done - 1] if done < len(order) and done else None}
+
+
+@router.post("/occasions/dismiss")
+def dismiss_occasion(body: OccasionIn, _: Immich = Depends(own_library), db: Session = Depends(get_db)):
+    _not_wanted(db, f"{body.key}:{body.year}")
     return {"ok": True}
 
 

@@ -5,6 +5,7 @@ family's own traditions (app/traditions.py). Only dates here, no database.
 A moment can name the occasion it belongs to (`Moment.occasion`): a key from
 OCCASIONS, or "t:<uid>" for a tradition.
 """
+import re
 from datetime import date, timedelta
 
 from app.milestones import _easters, season
@@ -25,13 +26,32 @@ BY_MILESTONE = {milestone: key for key, milestone, *_ in OCCASIONS}
 WIDE = 7  # a party is often on the weekend before or after
 
 
-def yearly(month_day: str, year: int) -> date:
-    """29 February is the 28th in other years."""
-    month, day = (int(x) for x in month_day.split("-"))
-    try:
-        return date(year, month, day)
-    except ValueError:
-        return date(year, month, 28)
+# When a tradition is:
+#   05-14       every 14 May
+#   05-2-7      the second Sunday of May (1 = Monday; 05-5-7: the last Sunday)
+#   easter+39   days from Easter, by the Western or ("pascha") Orthodox date
+#   birthday    the child's own
+RULE = re.compile(r"(?P<m>\d\d)-(?P<d>\d\d)|(?P<nm>\d\d)-(?P<n>[1-5])-(?P<w>[1-7])|(?P<e>easter|pascha)(?P<off>[+-]\d{1,2})|birthday")
+
+
+def day_in(rule: str, year: int, birth: date | None = None) -> date | None:
+    """ValueError for a rule that makes no sense; None for the birthday of a
+    child whose birth date isn't known."""
+    r = RULE.fullmatch(rule)
+    if r is None:
+        raise ValueError(rule)
+    if rule == "birthday":
+        return add_months(birth, 12 * (year - birth.year)) if birth else None
+    if r["e"]:
+        return _easters(year)[r["e"] == "pascha"] + timedelta(days=int(r["off"]))
+    if r["n"]:
+        first = date(year, int(r["nm"]), 1)
+        days = [first + timedelta(days=i) for i in range((add_months(first, 1) - first).days)]
+        fitting = [d for d in days if d.isoweekday() == int(r["w"])]
+        return fitting[-1] if r["n"] == "5" else fitting[int(r["n"]) - 1]
+    month, day = int(r["m"]), int(r["d"])
+    date(2024, month, day)  # a leap year
+    return date(year, month, 28 if (month, day) == (2, 29) and add_months(date(year, 2, 1), 1) - date(year, 2, 1) == timedelta(days=28) else day)
 
 
 def days_of(key: str, year: int, birth: date | None = None) -> list[tuple[date, int, int]]:

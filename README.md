@@ -24,8 +24,13 @@ so updating in place keeps working - see [Upgrading](#upgrading-from-baby-monito
   apply can be hidden, and you can add your own.
 - **Our traditions** (at the end of the Milestones page): your own yearly days,
   such as a name day or the day you moved in, for one child or the whole family.
+  The day can be a fixed date, a weekday ("second Sunday in May"), counted from
+  Easter (Western or Orthodox), or the child's birthday.
   Each is suggested from 3 days before until 10 days after, every year, until
   that year's is recorded.
+- **Yearly photo**: a tradition with a photo idea ("on the blue chair"). When you
+  add the next one, the last one is shown as a guide, and the *Yearly* view lines
+  them up as a series. Only moments recorded for it count, not others of that day.
 - **Notifications a week ahead** (11:00) for the child's first holidays and for
   traditions; they can be muted per device.
 - **Age chart**: the typical age window of each milestone as a bar, with your
@@ -57,7 +62,8 @@ so updating in place keeps working - see [Upgrading](#upgrading-from-baby-monito
   moment, under *More details*.
 - **Photo book** (📕 on the Story page): a year of life or a calendar year with
   a cover, the numbers, what was new and a chapter per month, to print or save
-  as PDF. Optionally only favorites. Health notes are left out, and so are
+  as PDF. Birthdays, holidays and traditions with photos from two years or more
+  are compared on extra pages at the end (can be switched off). Optionally only favorites. Health notes are left out, and so are
   moments without a date; videos appear as their preview picture.
 - **Look back** on the Today page: this day one/three/six months or any number
   of years ago. A push at 10:00 brings a photo from this day in earlier years.
@@ -109,6 +115,10 @@ missing:
   the suggestion. Moments without an exact day are left out.
 - *Days without a moment*: photos since the birth from days for which nothing is
   recorded. What you select becomes one moment per day.
+- *Special days*: birthdays, holidays, traditions and yearly photos of which
+  nothing is recorded in some year. What you select becomes one moment per
+  occasion, and the first time of a holiday becomes its milestone. *Not needed*
+  stops a suggestion.
 
 Choose your child in the list of people to see only photos they are in; a
 person in Immich with the same name is chosen by itself. Nothing is added
@@ -868,7 +878,7 @@ Interactive OpenAPI docs are available at `/docs` (after signing in).
 | GET | `/api/media/{uid}/info` | Has an upload arrived? |
 | POST | `/api/media/known` | `{"files": [{"name", "size"}]}` - positions of those that are in a saved entry already |
 | GET | `/api/media/{uid}`, `/view`, `/thumb` | Original, screen-sized copy, thumbnail |
-| GET / POST | `/api/traditions` | Yearly days; add `{"name", "icon", "day": "MM-DD", "child_id"}` (`null`: the family) |
+| GET / POST | `/api/traditions` | Yearly days; add `{"name", "icon", "day", "child_id", "photo_idea"}` (`child_id` `null`: the family). `day`: `05-14`, `05-2-7` (2nd Sunday of May; 5 = last), `easter+39`, `pascha-7` or `birthday` |
 | PUT / DELETE | `/api/traditions/{id}` | Change or remove one |
 | GET | `/api/years` | Each occasion with its years and the ids of their moments |
 | GET | `/api/story`, `/api/calendar?year=&month=` | Monthly chapters and highlights; entries per day |
@@ -879,8 +889,9 @@ Interactive OpenAPI docs are available at `/docs` (after signing in).
 For people who are signed in, not for API keys: `GET /api/immich` (address,
 connected or not), `PUT /api/immich/url`, `PUT /api/immich/key`,
 `GET /api/immich/assets?page=&album=&person=&since=&until=&kind=`, `/assets/{id}/thumb`, `/preview`, `/video`, `/albums`,
-`/people`, `/suggestions?before=&person=`, `/days?page=&person=`,
-`POST /api/immich/suggestions/{moment_id}/dismiss`, and `POST /api/immich/link` `{"id", "uid"?}`, which returns a file
+`/people`, `/suggestions?before=&person=`, `/occasions?before=&person=`, `/days?page=&person=`,
+`POST /api/immich/suggestions/{moment_id}/dismiss`, `POST /api/immich/occasions/dismiss`
+`{"key", "year"}`, and `POST /api/immich/link` `{"id", "uid"?}`, which returns a file
 like `POST /api/media` does.
 
 ### Health

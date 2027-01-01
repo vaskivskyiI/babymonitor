@@ -1061,6 +1061,7 @@ function openMomentForm(moment = null, preset = {}) {
   const details = m.place || m.time || (moment && m.occasion) || (moment && m.person_id != null);
   $("moment-form").innerHTML = `
     ${typical ? "" : chipsHtml(KINDS.map((k) => ({ v: k.key, l: `${k.icon} ${t(k.label)}` })), draft.kind, "mkind", t("Category"))}
+    <div id="mf-guide">${photoGuideHtml(m)}</div>
     ${filesFieldHtml("mf")}
     <div class="field"><label for="mf-title" id="mf-title-label"></label><input type="text" id="mf-title" maxlength="300" value="${esc(m.title || "")}"></div>
     <div class="field" id="mf-cat-field"><label for="mf-category">${t("Category")}</label><select id="mf-category"><option value="">–</option>${(mc.miles?.categories || [])
@@ -1104,6 +1105,7 @@ function openMomentForm(moment = null, preset = {}) {
     syncFormLabels();
   });
   form.oninput = () => (draft.dirty = true);
+  $("mf-occasion")?.addEventListener("change", (e) => ($("mf-guide").innerHTML = photoGuideHtml({ ...m, occasion: e.target.value, date: $("mf-date").value })));
   $("mf-date").addEventListener("input", () => {
     draft.dateTouched = true;
     $("mf-date-note").textContent = "";

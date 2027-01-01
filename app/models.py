@@ -208,7 +208,9 @@ class Tradition(Base):
     child_id: Mapped[int | None] = mapped_column(ForeignKey("children.id"), nullable=True, index=True)
     name: Mapped[str] = mapped_column(String(100))
     icon: Mapped[str] = mapped_column(String(16))
-    day: Mapped[str] = mapped_column(String(5))  # "MM-DD"
+    day: Mapped[str] = mapped_column(String(16))  # a rule, see occasions.day_in
+    # a photo taken the same way every year: what it should show
+    photo_idea: Mapped[str | None] = mapped_column(String(300), nullable=True)
     created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow, onupdate=utcnow)
 

@@ -120,7 +120,7 @@ def test_backup_and_old_database(make_app):
     c = make_app("one")
     c.put("/api/profile", json={"name": "Mia", "birth_date": "2024-02-10"})
     child = c.get("/api/children").json()[0]["id"]
-    t = c.post("/api/traditions", json={"name": "Name day", "day": "03-01", "child_id": child}).json()
+    t = c.post("/api/traditions", json={"name": "Name day", "day": "03-01", "child_id": child, "photo_idea": "by the tree"}).json()
     moment(c, title="Cake", occasion=t["occasion"], date="2026-03-01")
     data = c.get("/api/backup").content
     c2 = make_app("two")
@@ -128,8 +128,22 @@ def test_backup_and_old_database(make_app):
         r = c2.post("/api/import", content=data, headers={"X-Filename": "b.zip"})
         assert r.status_code == 200, r.text
     (again,) = c2.get("/api/traditions").json()["traditions"]
+    assert again["photo_idea"] == "by the tree"
     assert again["occasion"] == t["occasion"] and c2.get("/api/moments").json()[0]["occasion"] == t["occasion"]
     c2.__exit__(None, None, None)
+
+    def before_photos(db):
+        src, dest = sqlite3.connect(c2.folder / "babymonitor.db"), sqlite3.connect(db)
+        src.backup(dest)
+        src.close()
+        dest.execute("ALTER TABLE traditions DROP COLUMN photo_idea")
+        dest.close()
+
+    c4 = make_app("four", prepare=before_photos, sign_in=False)
+    c4.post("/api/auth/login", json={"username": "tester", "password": "test-pass-1"})
+    (kept,) = c4.get("/api/traditions").json()["traditions"]
+    assert kept["name"] == "Name day" and kept["photo_idea"] is None
+    c4.__exit__(None, None, None)
 
     def old(db):
         src, dest = sqlite3.connect(c2.folder / "babymonitor.db"), sqlite3.connect(db)
@@ -141,3 +155,40 @@ def test_backup_and_old_database(make_app):
     c3 = make_app("three", prepare=old, sign_in=False)
     c3.post("/api/auth/login", json={"username": "tester", "password": "test-pass-1"})
     assert c3.get("/api/moments").json()[0]["title"] == "Cake" and c3.get("/api/traditions").json()["traditions"] == []
+
+
+def test_moving_dates(make_app):
+    make_app(sign_in=False)
+    import pytest
+
+    from app.occasions import day_in
+
+    for rule, year, day in (
+        ("05-2-7", 2026, "2026-05-10"), ("05-2-7", 2027, "2027-05-09"), ("05-5-1", 2027, "2027-05-31"), ("02-5-7", 2027, "2027-02-28"),
+        ("easter+39", 2026, "2026-05-14"), ("pascha-7", 2027, "2027-04-25"), ("02-29", 2027, "2027-02-28"), ("02-29", 2028, "2028-02-29"),
+    ):
+        assert str(day_in(rule, year)) == day, rule
+    assert day_in("birthday", 2027) is None and str(day_in("birthday", 2027, date(2024, 2, 29))) == "2027-02-28"
+    for bad in ("13-01", "02-30", "00-2-7", "05-6-1", "05-1-8", "easter39", "xmas"):
+        with pytest.raises(ValueError):
+            day_in(bad, 2026)
+
+
+def test_yearly_photo(phone):  # noqa: F811
+    c = phone
+    c.put("/api/profile", json={"name": "Ann", "birth_date": "2023-06-10", "timezone": "UTC"})
+    ben = c.post("/api/children", json={"name": "Ben"}).json()["id"]  # no birth date
+    t = c.post("/api/traditions", json={"name": "Chair photo", "icon": "📸", "day": "birthday", "photo_idea": " On the blue chair "}).json()
+    assert t["photo_idea"] == "On the blue chair" and t["date"][5:] == "06-10"
+    assert c.get("/api/traditions", headers={"X-Child": str(ben)}).json()["traditions"][0]["date"] is None
+    assert t["occasion"] not in {x["key"] for x in c.get("/api/years", headers={"X-Child": str(ben)}).json()}
+    cake = moment(c, title="Cake", date="2025-06-10")
+    chair = moment(c, title="Chair", date="2025-06-10", occasion=t["occasion"])
+    got = {x["key"]: x for x in c.get("/api/years").json()}
+    series = {y["year"]: y["moments"] for y in got[t["occasion"]]["years"]}
+    assert series[2025] == [chair] and series[2024] == [] and got[t["occasion"]]["idea"]  # only what is meant for it
+    assert next(y for y in got["birthday"]["years"] if y["year"] == 2025)["moments"] == [cake, chair]
+    (sent,) = c.run(datetime(2027, 6, 3, 11, 1, tzinfo=UTC))
+    assert sent == ("📸 Chair photo · Ann", "In a week: Thursday, June 10 · 📸 On the blue chair")
+    names = [x for x in unfold(c.get(c.post("/api/auth/calendar").json()["path"])) if "Chair photo" in x]
+    assert names and set(names) == {"SUMMARY:📸 Ann: Chair photo"}

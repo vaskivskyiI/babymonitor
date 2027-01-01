@@ -16,7 +16,7 @@ from app.db import get_db
 from app.milestones import BY_KEY
 from app.models import Moment, Tradition
 from app.moments import _birth, _clean, _hidden, _today
-from app.occasions import BY_MILESTONE, OCCASIONS, WIDE, days_of, first_holidays, yearly
+from app.occasions import BY_MILESTONE, OCCASIONS, WIDE, days_of, first_holidays, day_in
 from app.vaccine_schedules import add_months
 
 router = APIRouter(prefix="/api")
@@ -28,7 +28,8 @@ NOTICE_DAYS = 7
 class TraditionIn(BaseModel):
     name: str = Field(min_length=1, max_length=100)
     icon: str = Field(default="🎉", min_length=1, max_length=16)
-    day: str = Field(pattern=r"^\d{2}-\d{2}$")  # MM-DD
+    day: str = Field(pattern=r"^[a-z0-9+-]{5,10}$")  # a rule, see occasions.day_in
+    photo_idea: Optional[str] = Field(default=None, max_length=300)
     child_id: Optional[int] = None  # empty: the whole family
 
 
@@ -37,12 +38,13 @@ def _apply(db: Session, row: Tradition, body: TraditionIn) -> None:
     if not name:
         raise HTTPException(400, "Enter a name")
     try:
-        date.fromisoformat(f"2024-{body.day}")  # a leap year
+        day_in(body.day, 2024)
     except ValueError:
         raise HTTPException(400, "There is no such day")
     if body.child_id is not None:
         get_child(db, body.child_id)
     row.name, row.icon, row.day, row.child_id = name, body.icon, body.day, body.child_id
+    row.photo_idea = _clean(body.photo_idea)
 
 
 def _get(db: Session, tradition_id: int) -> Tradition:
@@ -78,25 +80,28 @@ def _year_of(m: Moment, main_day) -> int:
     return m.date.year if m.date_precision == "year" else _nearest_year(m.date, main_day)
 
 
-def _out(row: Tradition, moments: list[Moment], today: date) -> dict:
+def _out(row: Tradition, moments: list[Moment], today: date, birth: date | None) -> dict:
     """With its next time: this year's until it is recorded or over."""
-    main = lambda y: yearly(row.day, y)  # noqa: E731
+    main = lambda y: day_in(row.day, y, birth)  # noqa: E731
+    out = {
+        "id": row.id, "occasion": f"t:{row.uid}", "name": row.name, "icon": row.icon, "day": row.day,
+        "child_id": row.child_id, "photo_idea": row.photo_idea,
+    }
+    if main(today.year) is None:
+        return {**out, "date": None, "start": None, "end": None}
     done = {_year_of(m, main) for m in moments if m.occasion == f"t:{row.uid}"}
-    year = today.year - 1
+    year = today.year - 1 if row.day != "birthday" else max(today.year - 1, birth.year + 1)
     while year in done or main(year) + timedelta(days=AFTER) < today:
         year += 1
     day = main(year)
-    return {
-        "id": row.id, "occasion": f"t:{row.uid}", "name": row.name, "icon": row.icon, "day": row.day, "child_id": row.child_id,
-        "date": day, "start": day - timedelta(days=BEFORE), "end": day + timedelta(days=AFTER),
-    }
+    return {**out, "date": day, "start": day - timedelta(days=BEFORE), "end": day + timedelta(days=AFTER)}
 
 
 @router.get("/traditions")
 def list_traditions(db: Session = Depends(get_db)):
-    moments, today = _moments(db), _today(db)
+    moments, today, birth = _moments(db), _today(db), _birth(db)
     return {
-        "traditions": [_out(x, moments, today) for x in _traditions(db)],
+        "traditions": [_out(x, moments, today, birth) for x in _traditions(db)],
         "occasions": [{"key": key, "icon": icon, "en": en, "uk": uk} for key, _, icon, en, uk in OCCASIONS],
     }
 
@@ -107,7 +112,7 @@ def create_tradition(body: TraditionIn, db: Session = Depends(get_db)):
     _apply(db, row, body)
     db.add(row)
     db.commit()
-    return _out(row, _moments(db), _today(db))
+    return _out(row, _moments(db), _today(db), _birth(db))
 
 
 @router.put("/traditions/{tradition_id}")
@@ -115,7 +120,7 @@ def update_tradition(tradition_id: int, body: TraditionIn, db: Session = Depends
     row = _get(db, tradition_id)
     _apply(db, row, body)
     db.commit()
-    return _out(row, _moments(db), _today(db))
+    return _out(row, _moments(db), _today(db), _birth(db))
 
 
 @router.delete("/traditions/{tradition_id}")
@@ -132,34 +137,46 @@ def delete_tradition(tradition_id: int, db: Session = Depends(get_db)):
 @router.get("/years")
 def years(db: Session = Depends(get_db)):
     """For every occasion the years so far, and the moments of each: those
-    that say so, and those dated on its days."""
+    that say so, and those dated on its days. In a yearly photo (`idea`) only
+    the former."""
+    return [{**x, "years": [{k: v for k, v in y.items() if k != "spans"} for y in x["years"]]} for x in all_years(db)]
+
+
+def all_years(db: Session) -> list[dict]:
+    """Also with the `spans` of days that belong to each year."""
     birth, today = _birth(db), _today(db)
     moments = [m for m in _moments(db) if m.kind != "health"]
     told = {m.id: m.occasion or BY_MILESTONE.get(m.catalog_key) for m in moments}
     since = birth or (moments[0].date if moments else today)
     recorded = {m.catalog_key for m in moments if m.catalog_key}
     kinds = [
-        {"key": key, "milestone": milestone, "icon": icon, "en": en, "uk": uk, "days": lambda y, key=key: days_of(key, y, birth)}
+        {"key": key, "milestone": milestone, "icon": icon, "en": en, "uk": uk, "idea": None, "days": lambda y, key=key: days_of(key, y, birth)}
         for key, milestone, icon, en, uk in OCCASIONS
         if key != "birthday" or birth
     ] + [
-        {"key": f"t:{x.uid}", "milestone": None, "icon": x.icon, "en": x.name, "uk": x.name, "days": lambda y, x=x: [(yearly(x.day, y), 1, 1)]}
+        {"key": f"t:{x.uid}", "milestone": None, "icon": x.icon, "en": x.name, "uk": x.name, "idea": x.photo_idea,
+         "days": lambda y, x=x: [(day_in(x.day, y, birth), 1, 1)]}
         for x in _traditions(db)
+        if birth or x.day != "birthday"
     ]
     out = []
     for kind in kinds:
         key, days = kind["key"], kind.pop("days")
         party = key == "birthday" or key.startswith("t:")
         found: dict[int, list[int]] = {}
+        spans_of = {}
         for year in range(since.year - 1, today.year + 1):
             spans = [(d - timedelta(days=a), d + timedelta(days=z)) for d, a, z in days(year)]
             if any(a <= today and z >= since for a, z in spans):
                 found[year] = []
+                spans_of[year] = [(max(a, since), min(z, today)) for a, z in spans if a <= today and z >= since]
         for m in moments:
             if told[m.id] == key:
                 found.setdefault(_year_of(m, lambda y: days(y)[0][0]), []).append(m.id)
-            elif not told[m.id] and m.date_precision == "day":
-                wide = WIDE if party and m.kind == "celebration" else 0
+            elif kind["idea"] or m.date_precision != "day":
+                continue
+            elif not told[m.id] or (told[m.id].startswith("t:") and not key.startswith("t:")):
+                wide = WIDE if party and m.kind == "celebration" and not told[m.id] else 0
                 # the years around it: a window may reach across New Year
                 for year in (m.date.year - 1, m.date.year, m.date.year + 1):
                     if any(-max(a, wide) <= (m.date - d).days <= max(z, wide) for d, a, z in days(year)):
@@ -171,7 +188,7 @@ def years(db: Session = Depends(get_db)):
         elif found and first:
             # only the very first time can still be recorded as a milestone
             kind["milestone_year"] = birth.year + 1 if key == "birthday" else min(found)
-        out.append({**kind, "years": [{"year": y, "date": days(y)[0][0], "moments": ids} for y, ids in sorted(found.items())]})
+        out.append({**kind, "years": [{"year": y, "date": days(y)[0][0], "moments": ids, "spans": spans_of.get(y, [])} for y, ids in sorted(found.items())]})
     return out
 
 
@@ -206,9 +223,8 @@ def special_days(db: Session, since: date, until: date) -> list[dict]:
         if since <= day <= until:
             out.append({"uid": uid, "date": day, "stamp": stamp, "icon": icon, "en": en, "uk": uk, "child": child})
 
-    names = {}
-    for child in all_children(db):
-        names[child.id] = child.name
+    children = {c.id: c for c in all_children(db)}
+    for child in children.values():
         birth = child.birth_date
         if birth is None:
             continue
@@ -222,10 +238,15 @@ def special_days(db: Session, since: date, until: date) -> list[dict]:
             for x in _firsts(db, birth):
                 add(f"{child.uid}-{x['milestone']}-{x['date']}", x["date"], child.created_at, x["icon"], x["en"], x["uk"], child.name)
     for x in db.execute(select(Tradition)).scalars():
-        for year in range(max(since, x.created_at.date()).year, until.year + 1):
-            day = yearly(x.day, year)
-            if day >= x.created_at.date():
-                add(f"{x.uid}-{year}", day, x.updated_at, x.icon, x.name, x.name, names.get(x.child_id))
+        # on the birthday: of each child, unless it is one child's
+        whose = [children.get(x.child_id)] if x.child_id or x.day != "birthday" else list(children.values())
+        for child in whose:
+            birth = child.birth_date if child else None
+            for year in range(max(since, x.created_at.date()).year, until.year + 1):
+                day = day_in(x.day, year, birth)
+                if day and day >= x.created_at.date() and (x.day != "birthday" or day > birth):
+                    uid = f"{x.uid}-{year}" + (f"-{child.uid}" if child and not x.child_id else "")
+                    add(uid, day, x.updated_at, x.icon, x.name, x.name, child.name if child else None)
     return sorted(out, key=lambda x: (x["date"], x["uid"]))
 
 
@@ -242,15 +263,21 @@ def week_ahead(db: Session, child, today: date) -> list[dict]:
         mine = [x for x in _firsts(db, child.birth_date) if x["date"] == day and x["milestone"] not in recorded]
     family = []
     for x in db.execute(select(Tradition).order_by(Tradition.id)).scalars():
-        if yearly(x.day, day.year) == day and x.child_id in (None, child.id):
-            (family if x.child_id is None else mine).append({"icon": x.icon, "en": x.name, "uk": x.name})
+        if x.child_id not in (None, child.id) or day_in(x.day, day.year, child.birth_date) != day:
+            continue
+        item = {"icon": x.icon, "en": x.name, "uk": x.name, "idea": x.photo_idea}
+        if x.day != "birthday":
+            (family if x.child_id is None else mine).append(item)
+        elif day > child.birth_date:
+            mine.append(item)
 
     def text_of(items: list[dict]):
         def text(lang: str) -> tuple[str, str]:
             uk = lang == "uk"
             names = ", ".join(x["uk" if uk else "en"] for x in items)
             when = f"{_DAYS_UK[day.weekday()]}, {day.day} {_MONTHS_UK[day.month - 1]}" if uk else f"{day:%A}, {day:%B} {day.day}"
-            return f"{items[0]['icon']} {names}", f"{'За тиждень' if uk else 'In a week'}: {when}"
+            ideas = "".join(f" · 📸 {x['idea']}" for x in items if x.get("idea"))
+            return f"{items[0]['icon']} {names}", f"{'За тиждень' if uk else 'In a week'}: {when}{ideas}"
 
         return text
 

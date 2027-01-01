@@ -11,6 +11,8 @@ Object.assign(I18N.uk, {
   "Other cover photo": "Інша обкладинка",
   "Preparing the photos…": "Готуємо фото…",
   "{n} photos could not be loaded and are missing in the book.": "Не вдалося завантажити фото: {n}. У книзі їх немає.",
+  "Year by year": "Рік за роком",
+  "Year by year pages": "Сторінки «Рік за роком»",
   "The year in numbers": "Рік у цифрах",
   "What was new": "Що було нового",
   "Nothing recorded in this year yet.": "За цей рік ще нічого не записано.",
@@ -18,7 +20,7 @@ Object.assign(I18N.uk, {
   "In the print window choose \"Save as PDF\". Health notes are left out.": "У вікні друку виберіть «Зберегти як PDF». Записи про здоров'я не входять.",
 });
 
-const book = { year: null, favorites: false, cover: 0 };
+const book = { year: null, favorites: false, cover: 0, compare: true, occasions: [] };
 
 // Years of life when the birth date is known, and calendar years.
 function bookYears() {
@@ -46,7 +48,7 @@ function addYears(iso, n) {
 async function openBook() {
   summary.from = document.activeElement;
   try {
-    await fetchMoments();
+    [book.occasions] = await Promise.all([api("/api/years").catch(() => []), fetchMoments()]); // without a connection: no comparison
   } catch (err) {
     return failed(err);
   }
@@ -93,6 +95,37 @@ function bookNumbersHtml(y) {
   return line ? `<section class="bk-numbers"><h2>${t("The year in numbers")}</h2>${line}</section>` : "";
 }
 
+// Occasions that fall into this year and have a photo in at least one other
+// year before it: one picture per year, up to the year of the book.
+function bookCompared(y) {
+  const from = y.from || birthIso();
+  const series = new Set(book.occasions.filter((x) => x.idea).map((x) => x.key)); // have a row of their own
+  return book.occasions
+    .map((x) => {
+      const years = x.years
+        .filter((z) => z.date <= y.to)
+        .map((z) => {
+          const moments = z.moments.map(momentById).filter((m) => m && (x.idea || !series.has(m.occasion)) && (!book.favorites || m.favorite) && bookPhotos(m).length);
+          const best = x.idea ? moments[0] : [...moments].sort((a, b) => b.favorite - a.favorite)[0];
+          return best && { ...z, photo: bookPhotos(best).find((f) => f.kind === "image") || bookPhotos(best)[0] };
+        })
+        .filter(Boolean);
+      return { ...x, years };
+    })
+    .filter((x) => x.years.length > 1 && x.years.at(-1).date >= from);
+}
+
+function bookComparedHtml(list) {
+  if (!list.length) return "";
+  const age = (z) => (birthIso() && z.date > birthIso() ? ageText(birthIso(), z.date) : "");
+  return `<section class="bk-chapter bk-years"><h2>${t("Year by year")}</h2>${list
+    .map(
+      (x) => `<div class="bk-occasion"><h3>${esc(x.icon)} ${esc(inLang(x))}</h3>${x.idea ? `<p class="bk-meta">${esc(x.idea)}</p>` : ""}
+      <div class="bk-row">${x.years.map((z) => `<figure>${bookPhotoHtml(z.photo, true)}<figcaption>${z.year}<small>${esc(age(z))}</small></figcaption></figure>`).join("")}</div></div>`
+    )
+    .join("")}</section>`;
+}
+
 function renderBook() {
   const years = bookYears();
   const y = years.find((x) => x.v === book.year);
@@ -114,6 +147,7 @@ function renderBook() {
     chapters.get(key).items.push(m);
   }
   const ordered = [...chapters].sort((a, b) => (a[0] === "z") - (b[0] === "z")).map(([, c]) => c);
+  const compared = bookCompared(y);
   const milestones = moments.filter((m) => m.kind === "milestone");
   const range = `${hDay(y.from || birth)} – ${hDay(y.to < todayIso() ? y.to : todayIso())}`;
   const box = $("print-sheet");
@@ -121,6 +155,7 @@ function renderBook() {
   box.innerHTML = `<div class="sheet-bar">
       <label>${t("Book of")} <select id="book-year">${years.map((x) => `<option value="${x.v}" ${x.v === book.year ? "selected" : ""}>${esc(x.l)}</option>`).join("")}</select></label>
       <label class="switch-label"><input type="checkbox" id="book-fav" ${book.favorites ? "checked" : ""}> ♥ ${t("Only favorites")}</label>
+      ${compared.length ? `<label class="switch-label"><input type="checkbox" id="book-compare" ${book.compare ? "checked" : ""}> ${t("Year by year pages")}</label>` : ""}
       ${covers.length > 1 ? `<button type="button" class="btn secondary" id="book-cover">${t("Other cover photo")}</button>` : ""}
       <button type="button" class="btn" id="book-print">${t("Print or save as PDF")}</button>
       <button type="button" class="btn secondary" id="sheet-close">${t("Close")}</button>
@@ -131,6 +166,7 @@ function renderBook() {
       ${bookNumbersHtml(y)}
       ${milestones.length ? `<section class="bk-list"><h2>${t("What was new")}</h2><ul>${milestones.map((m) => `<li><span>${momentIcon(m)} ${esc(momentTitle(m))}</span><time>${esc(dateText({ ...m, time: "" }))}</time></li>`).join("")}</ul></section>` : ""}
       ${ordered.map((c) => `<section class="bk-chapter"><h2>${esc(c.title)}</h2><div class="bk-grid">${c.items.map(bookMomentHtml).join("")}</div></section>`).join("")}
+      ${book.compare ? bookComparedHtml(compared) : ""}
     </article>`;
   const again = (id, change) => (e) => {
     change(e);
@@ -139,6 +175,7 @@ function renderBook() {
   };
   $("book-year").onchange = again("book-year", (e) => ((book.year = e.target.value), (book.cover = 0)));
   $("book-fav").onchange = again("book-fav", (e) => ((book.favorites = e.target.checked), (book.cover = 0)));
+  if ($("book-compare")) $("book-compare").onchange = again("book-compare", (e) => (book.compare = e.target.checked));
   if ($("book-cover")) $("book-cover").onclick = again("book-cover", () => book.cover++);
   $("sheet-close").onclick = closeSummary;
   $("book-print").onclick = printBook;

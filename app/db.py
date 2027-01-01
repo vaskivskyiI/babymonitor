@@ -60,6 +60,10 @@ def _migrate_add_columns():
             if "occasion" not in {row[1] for row in conn.execute(text("PRAGMA table_info(moments)"))}:
                 conn.execute(text("ALTER TABLE moments ADD COLUMN occasion VARCHAR(40)"))
                 conn.commit()
+        if "traditions" in existing_tables:
+            if "photo_idea" not in {row[1] for row in conn.execute(text("PRAGMA table_info(traditions)"))}:
+                conn.execute(text("ALTER TABLE traditions ADD COLUMN photo_idea VARCHAR(300)"))
+                conn.commit()
         if "media" in existing_tables:
             media_cols = {row[1] for row in conn.execute(text("PRAGMA table_info(media)"))}
             if "immich_id" not in media_cols:

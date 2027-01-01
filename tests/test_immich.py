@@ -253,6 +253,45 @@ def test_suggestions(linked, immich):
     assert member(c)[0].get("/api/immich/suggestions").status_code == 409
 
 
+def test_special_days_with_nothing_recorded(linked, immich):
+    from fake_immich import _asset
+
+    c = linked
+    c.put("/api/profile", json={"birth_date": "2023-02-10", "timezone": "UTC"})
+    day = lambda n, d: immich.assets.append(_asset(n, d)) or _id(n)  # noqa: E731
+    ours = [day(301, "2023-12-24"), day(302, "2023-12-26"), day(303, "2024-12-25"), day(304, "2025-01-07"), day(305, "2024-02-10"), day(306, "2024-10-31")]
+    day(307, "2023-12-28")
+
+    def items():  # comes in parts
+        out, before = [], ""
+        while before is not None:
+            part = c.get("/api/immich/occasions", params={"before": before} if before else {}).json()
+            out += part["items"]
+            before = part["next"]
+        return out
+
+    rows = lambda: {(x["key"], x["year"]): [p["id"] for p in x["photos"]] for x in items()}  # noqa: E731
+    got = rows()
+    assert got[("christmas", 2023)] == ours[:2] and got[("christmas", 2024)] == ours[2:4] and got[("birthday", 2024)] == [ours[4]]
+    firsts = {(x["key"], x["year"]): x["milestone"] for x in items()}
+    assert firsts[("christmas", 2023)] == "first_christmas" and firsts[("christmas", 2024)] is None and firsts[("birthday", 2024)] == "first_birthday"
+    dates = [x["date"] for x in items()]
+    assert dates == sorted(dates, reverse=True)
+    c.post("/api/moments", json={"title": "Tree", "date": "2023-12-25"})
+    c.post("/api/immich/occasions/dismiss", json={"key": "christmas", "year": 2024})
+    c.put("/api/milestones/first_halloween/hidden", json={"hidden": True})
+    assert not {("christmas", 2023), ("christmas", 2024), ("halloween", 2024)} & set(rows())
+    assert c.post("/api/immich/occasions/dismiss", json={"key": "x", "year": 2024}).status_code == 422
+    # a yearly photo may use one that is in another moment
+    f = c.post("/api/immich/link", json={"id": ours[4]}).json()
+    c.post("/api/moments", json={"title": "Cake", "date": "2024-02-10", "media": [f["uid"]]})
+    t = c.post("/api/traditions", json={"name": "Chair", "day": "birthday", "photo_idea": "chair"}).json()
+    got = rows()
+    assert got[(t["occasion"], 2024)] == [ours[4]] and ("birthday", 2024) not in got
+    seen = [(x["key"], x["year"]) for x in items()]
+    assert len(seen) == len(set(seen))
+
+
 def test_suggestions_come_in_parts(linked, immich):
     c = linked
     ids = [c.post("/api/moments", json={"title": "x", "date": f"2026-{m:02}-{d:02}"}).json()["id"] for m in (11, 5) for d in range(1, 28)]
