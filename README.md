@@ -12,9 +12,12 @@ so updating in place keeps working - see [Upgrading](#upgrading-from-baby-monito
 
 ## Milestones, photos and the story
 
-- **Milestones**: about 100 typical ones, newborn to school age, in seven
+- **Milestones**: almost 190 typical ones, newborn to school age, in seven
   categories. The list shows what is typical *around now*, what is coming up
-  and what may have been missed while filling in the past. "Record" → Today /
+  and what may have been missed while filling in the past. Seasonal ones go by
+  today's date instead of the age: the first New Year, Easter or Halloween
+  once, in the child's first year; snowmen, berries or autumn leaves every year
+  in season (northern hemisphere) until recorded. "Record" → Today /
   Yesterday takes two taps; anything else opens the full form. Don't remember
   when it was? Choose *I don't remember*, or tick several past ones at once:
   they count as reached, show "date unknown" and can get a date later. Ones that don't

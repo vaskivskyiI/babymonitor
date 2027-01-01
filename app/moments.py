@@ -20,7 +20,7 @@ from app import media as media_store
 from app.api import _effective_chore_types, _get_profile_dict, _profile_timezone, _set_setting
 from app.children import child_events, child_key, current_child, get_child
 from app.db import get_db
-from app.milestones import BY_KEY, CATALOG, CATEGORIES, CATEGORY_KEYS, SOURCES
+from app.milestones import BY_KEY, CATALOG, CATEGORIES, CATEGORY_KEYS, SOURCES, season
 from app.vaccine_schedules import add_months
 from app.models import Event, Media, Moment, Person, Setting, as_utc, utcnow
 
@@ -306,13 +306,13 @@ def milestones(db: Session = Depends(get_db)):
     outs = _outs(db, rows)
     by_key = {o["catalog_key"]: o for o in outs if o["catalog_key"]}
     hidden = set(_hidden(db))
-    birth = _birth(db)
+    birth, today = _birth(db), _today(db)
     return {
         "birth_date": birth,
-        "today": _today(db),
+        "today": today,
         "categories": CATEGORIES,
         "sources": SOURCES,
-        "typical": [{**m, "hidden": m["key"] in hidden, "moment": by_key.get(m["key"])} for m in CATALOG],
+        "typical": [{**m, "season": season(m["key"], today, birth), "hidden": m["key"] in hidden, "moment": by_key.get(m["key"])} for m in CATALOG],
         "custom": [o for o in outs if not o["catalog_key"]],
     }
 

@@ -744,7 +744,10 @@ const fmtMonths = (m) => {
   return `${Number.isInteger(y) ? y : `${Math.floor(y)}½`} ${state.lang === "uk" ? "р." : "y"}`;
 };
 
+const shortDay = (iso) => parseDay(iso).toLocaleDateString(locale(), { day: "numeric", month: "short" });
+
 function windowText(x) {
+  if (x.season) return `🗓️ ${shortDay(x.season.start)} – ${shortDay(x.season.end)}`;
   if (x.to_m == null) return t("any time");
   const text = x.source === "cdc" ? "most children by {b}" : x.source === "who" ? "usually {a}–{b}" : "roughly {a}–{b}";
   // "4–9 mo", not "4 mo–9 mo"
@@ -754,10 +757,20 @@ function windowText(x) {
 
 const exactMonths = (birth, iso) => ageParts(birth, iso).total / 30.4375;
 
+// Holidays first, they come only once; then what is over soonest.
+const bySeason = (a, b) => b.season.holiday - a.season.holiday || a.season.end.localeCompare(b.season.end);
+
 // Which list a typical milestone belongs to right now.
 function milestoneGroup(x, age) {
   if (x.hidden) return "hidden";
   if (x.moment) return "recorded";
+  if (x.season) {
+    // a time of the year, not an age
+    const today = mc.miles.today;
+    if (today > x.season.end) return "earlier"; // a holiday whose first time has passed
+    if (today >= x.season.start) return "now";
+    return daysBetween(today, x.season.start) <= 30 ? "soon" : "later";
+  }
   if (age == null) return x.to_m == null ? "keepsake" : x.from_m < 24 ? "soon" : "later";
   if (x.from_m > age + 3) return "later";
   if (x.from_m > age) return "soon";
@@ -804,8 +817,10 @@ function renderMilestones() {
   const inCat = (x) => !mc.mCategory || x.category === mc.mCategory;
   const groups = { now: [], keepsake: [], soon: [], earlier: [], later: [], hidden: [], recorded: [] };
   data.typical.filter(inCat).forEach((x) => groups[milestoneGroup(x, age)].push(x));
-  const soonest = (a, b) => (a.to_m ?? a.from_m) - (b.to_m ?? b.from_m) || a.from_m - b.from_m;
+  const inSeason = (a, b) => !!b.season - !!a.season || (a.season ? a.season.start.localeCompare(b.season.start) || a.season.end.localeCompare(b.season.end) : 0);
+  const soonest = (a, b) => inSeason(a, b) || (a.to_m ?? a.from_m) - (b.to_m ?? b.from_m) || a.from_m - b.from_m;
   ["now", "soon", "later"].forEach((g) => groups[g].sort(soonest));
+  groups.now.sort((a, b) => !!b.season - !!a.season || (a.season ? bySeason(a, b) : 0));
   groups.earlier.sort((a, b) => soonest(b, a));
   const undated = (m) => m.date_precision === "unknown";
   const recorded = mc.moments.filter((m) => m.kind === "milestone" && inCat(m)).sort((a, b) => undated(a) - undated(b)); // newest first, without a date last
@@ -1529,13 +1544,11 @@ function renderHomeExtras() {
   const birth = birthIso();
   const age = birth ? exactMonths(birth, todayIso()) : null;
   const back = lookBack().slice(0, 4);
-  const now =
-    age == null
-      ? []
-      : mc.miles.typical
-          .filter((x) => milestoneGroup(x, age) === "now")
-          .sort((a, b) => a.to_m - b.to_m)
-          .slice(0, 4);
+  const current = mc.miles.typical.filter((x) => milestoneGroup(x, age) === "now");
+  // at most two of the season, so they don't push out everything else
+  const seasonal = current.filter((x) => x.season).sort(bySeason).slice(0, 2);
+  const byAge = current.filter((x) => !x.season).sort((a, b) => a.to_m - b.to_m);
+  const now = age == null ? [] : [...seasonal, ...byAge.slice(0, 4 - seasonal.length)];
   box.innerHTML =
     (back.length
       ? `<div class="section-heading"><h2>${t("Look back")}</h2></div><div class="look-back">${back
