@@ -22,6 +22,17 @@ Object.assign(I18N.uk, {
   "albums": "альбоми",
   "people in photos": "люди на фото",
   "Disconnect? Photos already added keep their preview, but the original opens only if someone else's key can reach it.": "Від'єднати? Додані фото збережуть перегляд, але оригінал відкриється, лише якщо до нього має доступ чийсь інший ключ.",
+  "Self-signed certificate": "Самопідписаний сертифікат",
+  "The certificate has changed": "Сертифікат змінився",
+  "Trust this certificate": "Довіряти цьому сертифікату",
+  "No known authority vouches for the certificate of this server. That is normal for one you made yourself.": "Жоден відомий центр не підтверджує сертифікат цього сервера. Це нормально, якщо ви створили його самі.",
+  "Immich now shows another certificate than the one confirmed before. That is normal if it was renewed; if nobody did, don't continue.": "Immich тепер показує інший сертифікат, ніж підтверджений раніше. Це нормально, якщо його оновили; якщо ні, не продовжуйте.",
+  "Compare its SHA-256 fingerprint with the one your browser shows for Immich (click the lock or warning next to the address):": "Порівняйте його відбиток SHA-256 з тим, який показує браузер для Immich (натисніть замок або попередження біля адреси):",
+  "From then on, MyChild accepts only this certificate.": "Після цього MyChild прийматиме лише цей сертифікат.",
+  "Confirmed certificate (SHA-256):": "Підтверджений сертифікат (SHA-256):",
+  "The certificate changed just now. Nothing was saved.": "Сертифікат щойно змінився. Нічого не збережено.",
+  "The certificate of Immich is not trusted or has changed. An admin has to check it: press Save in Settings → Immich.": "Сертифікат Immich не є довіреним або змінився. Адміністратор має перевірити його: Налаштування → Immich → Зберегти.",
+  "No secure connection is possible at this address. Does it start with http:// instead?": "За цією адресою немає захищеного з'єднання. Можливо, вона починається з http://?",
   "All albums": "Усі альбоми",
   "Everyone": "Усі люди",
   "Album": "Альбом",
@@ -72,6 +83,7 @@ async function loadImmichSettings() {
       admin
         ? `<form class="account-form" id="immich-url-form"><label>${t("Address of Immich")}<input type="text" inputmode="url" autocapitalize="none" spellcheck="false" maxlength="300" name="url" value="${esc(immich.url || "")}" placeholder="http://192.168.1.10:2283"></label>
       <div class="field-help">${t('The address you open Immich with. "localhost" won\'t work from inside a container: use the server\'s network address.')}</div>
+      ${immich.certificate ? `<div class="field-help">🔒 ${t("Confirmed certificate (SHA-256):")} <code class="imm-cert">${fingerprint(immich.certificate)}</code></div>` : ""}
       <button type="submit" class="btn secondary">${t("Save")}</button></form>`
         : immich.url
           ? ""
@@ -106,7 +118,16 @@ async function loadImmichSettings() {
   submit("immich-url-form", async (form) => {
     const url = form.url.value.trim();
     if (immich.url && url !== immich.url && !confirm(t("Changing the address disconnects everybody. Continue?"))) return;
-    await put("url", { url });
+    const { untrusted, changed } = await put("url", { url });
+    if (untrusted) {
+      const yes = await askModal(t(changed ? "The certificate has changed" : "Self-signed certificate"), certificateText(untrusted, changed), [
+        { label: t("Trust this certificate"), value: true },
+        { label: t("Cancel"), value: false, primary: true },
+      ]);
+      if (!yes) return;
+      const again = await put("url", { url, fingerprint: untrusted });
+      if (again.untrusted) throw new Error(t("The certificate changed just now. Nothing was saved."));
+    }
     toast("Saved");
     await loadImmichSettings();
   });
@@ -124,6 +145,12 @@ async function loadImmichSettings() {
       await loadImmichSettings();
     };
 }
+
+const fingerprint = (hex) => hex.toUpperCase().match(/../g).join(":");
+const certificateText = (hex, changed) =>
+  `${t(changed ? "Immich now shows another certificate than the one confirmed before. That is normal if it was renewed; if nobody did, don't continue." : "No known authority vouches for the certificate of this server. That is normal for one you made yourself.")}<br><br>
+   ${t("Compare its SHA-256 fingerprint with the one your browser shows for Immich (click the lock or warning next to the address):")}<br><code class="imm-cert">${fingerprint(hex)}</code><br><br>
+   ${t("From then on, MyChild accepts only this certificate.")}`;
 
 // ---------- the picker ----------
 

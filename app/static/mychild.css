@@ -508,3 +508,4 @@ button.h-open { cursor: pointer; }
 .sug-head small { display: block; color: var(--muted); }
 .sug-row .imm-grid { overflow: visible; }
 .sug-more { aspect-ratio: 1; border: 1px dashed var(--border); border-radius: 8px; background: none; color: var(--text); font: inherit; cursor: pointer; }
+.imm-cert { font-size: 0.78rem; overflow-wrap: anywhere; }

@@ -312,7 +312,7 @@ function renderHealth() {
     renderHealth();
   });
   onAll(body, "[data-h-print]", openSummary);
-  onAll(body, "[data-dose]", (b) => tapDose(b.dataset.dose));
+  bindDoses(body);
   onAll(body, "[data-h-match]", reviewMatches);
   $("h-country")?.addEventListener("change", (e) => hRun(() => api("/api/health/schedule", { method: "PUT", body: JSON.stringify({ country: e.target.value || null }) })));
   onAll(body, "[data-tooth]", (b) => tapTooth(Number(b.dataset.tooth)));
@@ -401,7 +401,9 @@ function doseWhen(d) {
 
 function doseRowHtml(d) {
   return `<div class="ms-row h-row"><button type="button" class="h-open" data-dose="${d.key}"><span class="ms-ico" aria-hidden="true">${d.skipped ? "➖" : isTime(d) ? "⏳" : "💉"}</span>
-    <span class="ms-main"><strong>${esc(doseTitle(d))}</strong><small>${esc(doseWhen(d))} · ${t(d.mandatory ? "mandatory" : "recommended")}</small></span></button></div>`;
+    <span class="ms-main"><strong>${esc(doseTitle(d))}</strong><small>${esc(doseWhen(d))} · ${t(d.mandatory ? "mandatory" : "recommended")}</small></span></button>${
+      d.skipped || !canEdit() ? "" : `<button type="button" class="btn secondary" data-dose-plan="${d.key}" aria-label="${t("Plan a date")}: ${esc(doseTitle(d))}">${t("Plan a date")}</button>`
+    }</div>`;
 }
 
 // The first few rows; the rest is a tap away.
@@ -451,6 +453,11 @@ async function reviewMatches() {
   if (await hRun(() => api("/api/health/schedule/links", { method: "POST", body: JSON.stringify({ links }) }))) toast("Saved");
 }
 
+function bindDoses(root) {
+  onAll(root, "[data-dose]", (b) => tapDose(b.dataset.dose));
+  onAll(root, "[data-dose-plan]", (b) => recordDose(schedule().doses.find((d) => d.key === b.dataset.dosePlan), true));
+}
+
 async function tapDose(key) {
   const d = schedule().doses.find((x) => x.key === key);
   const info = [
@@ -472,7 +479,10 @@ async function tapDose(key) {
     if ((await skip(choice === "skip")) && choice === "skip") actionToast(`${doseTitle(d)}: ${t("Not for my child")}`, t("Undo"), () => skip(false));
     return;
   }
-  const planned = choice === "plan";
+  recordDose(d, choice === "plan");
+}
+
+function recordDose(d, planned) {
   openHealthForm("vaccine", null, {
     name: inLang(d.name),
     date: planned && d.from > hl.data.today ? d.from : hl.data.today,
@@ -1118,7 +1128,7 @@ function renderHomeHealth() {
       : "") +
     (ill.length || meds.length || due.length || soon.length || soonVisits.length ? `<div class="h-more">${go(ill.length ? "illness" : meds.length ? "medicine" : soonVisits.length ? "appointment" : "vaccine", "Health")}</div>` : "");
   bindHealth(box);
-  onAll(box, "[data-dose]", (b) => tapDose(b.dataset.dose));
+  bindDoses(box);
   onAll(box, "[data-h-go]", (b) => {
     hl.view = b.dataset.hGo;
     showTab("health");

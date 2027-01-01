@@ -64,6 +64,9 @@ working when Immich is off) and fetches the original when somebody opens it.
    browser, e.g. `http://192.168.1.10:2283`. MyChild runs in a container, so
    `localhost` means the container itself: use the server's network address, or
    `http://host.containers.internal:2283` when Immich runs on the same host.
+   A self-signed certificate (`https://…`) works too: MyChild shows its SHA-256
+   fingerprint, and once you confirm it, accepts that certificate and no other.
+   After renewing it, press Save there again and confirm the new one.
 2. Everybody who wants to add photos creates an API key in Immich (Account
    settings → API keys) with the permissions `asset.read`, `asset.view`,
    `asset.download`, `album.read` and `person.read`, and enters it in the same

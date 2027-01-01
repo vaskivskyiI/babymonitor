@@ -15,9 +15,12 @@ Only requests that exist since Immich 1.136 and still work in 4.0 are used
 (later versions mark some search fields as deprecated, in favor of a newer
 form that older servers don't know).
 """
+import hashlib
 import io
 import logging
 import re
+import socket
+import ssl
 import uuid
 from datetime import date, timedelta
 from typing import Optional
@@ -28,6 +31,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import Response, StreamingResponse
 from PIL import Image
 from pydantic import BaseModel, Field
+from requests.adapters import HTTPAdapter
 from sqlalchemy import or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -42,6 +46,7 @@ log = logging.getLogger("babymonitor.immich")
 router = APIRouter(prefix="/api/immich")
 
 URL_KEY = "immich_url"
+CERT_KEY = "immich_cert"  # SHA-256 of a certificate an admin has confirmed, if it is not publicly trusted
 KEY_PREFIX = "immich_key:"  # + account id
 PAGE = 100
 TIMEOUT = (5, 30)
@@ -58,6 +63,7 @@ OPTIONAL = ("asset.download", "album.read", "person.read")
 
 class UrlIn(BaseModel):
     url: str = Field(default="", max_length=300)
+    fingerprint: Optional[str] = Field(default=None, pattern="^[0-9a-f]{64}$")  # "yes, this certificate"
 
 
 class KeyIn(BaseModel):
@@ -111,9 +117,47 @@ def _clean_url(raw: str) -> str:
 # ---------- talking to Immich ----------
 
 
+class Untrusted(HTTPException):
+    def __init__(self):
+        super().__init__(
+            502, "The certificate of Immich is not trusted or has changed. An admin has to check it: press Save in Settings → Immich."
+        )
+
+
+class _Pinned(HTTPAdapter):
+    """Accepts exactly one certificate, whoever issued it and whatever name is
+    in it. That is as safe as a trusted one, once somebody has confirmed it;
+    just switching the check off would hand the API key to any impostor."""
+
+    def __init__(self, fingerprint: str):
+        self.fingerprint = fingerprint
+        super().__init__()
+
+    def init_poolmanager(self, *args, **kwargs):
+        super().init_poolmanager(*args, assert_fingerprint=self.fingerprint, **kwargs)
+
+
+def _certificate(url: str) -> str:
+    """Fingerprint of what the server shows, without trusting it. Nothing is
+    sent to it."""
+    parts = urlsplit(url)
+    context = ssl._create_unverified_context()
+    try:
+        with socket.create_connection((parts.hostname, parts.port or 443), timeout=TIMEOUT[0]) as plain:
+            with context.wrap_socket(plain, server_hostname=parts.hostname) as secure:
+                return hashlib.sha256(secure.getpeercert(binary_form=True)).hexdigest()
+    except (OSError, ValueError) as err:
+        raise HTTPException(502, "No secure connection is possible at this address. Does it start with http:// instead?") from err
+
+
 class Immich:
-    def __init__(self, url: str, key: str | None = None):
+    def __init__(self, url: str, key: str | None = None, fingerprint: str | None = None):
         self.url, self.key = url, key
+        self.http = requests.Session()
+        if fingerprint:
+            self.http.trust_env = False  # a proxy or CA setting would bypass the adapter
+            self.http.verify = False  # instead, the adapter compares the fingerprint
+            self.http.mount("https://", _Pinned(fingerprint))
 
     def call(self, method: str, path: str, permission: str = "", **options) -> requests.Response:
         """Always a successful response; anything else becomes an error that says
@@ -122,9 +166,12 @@ class Immich:
         if self.key:
             headers["x-api-key"] = self.key
         try:
-            res = requests.request(
+            res = self.http.request(
                 method, f"{self.url}/api{path}", headers=headers, timeout=TIMEOUT, allow_redirects=False, **options
             )
+        except requests.exceptions.SSLError as err:
+            log.warning("Immich: %s %s: certificate not accepted", method, path)
+            raise Untrusted() from err
         except requests.RequestException as err:
             log.warning("Immich: %s %s: %s", method, path, type(err).__name__)
             raise HTTPException(502, "Immich can't be reached") from err
@@ -166,12 +213,16 @@ class Immich:
         return data, kind
 
 
+def _connect(db: Session, key: str) -> Immich:
+    return Immich(_value(db, URL_KEY), key, _value(db, CERT_KEY))
+
+
 def own_library(who: Identity = Depends(signed_in), db: Session = Depends(get_db)) -> Immich:
     """The library of the person who is signed in."""
     url, key = _value(db, URL_KEY), _value(db, f"{KEY_PREFIX}{who.account_id}")
     if who.role == "viewer" or not url or not key:
         raise HTTPException(409, "Connect Immich in Settings first")
-    return Immich(url, key)
+    return _connect(db, key)
 
 
 def _missing_permissions(immich: Immich) -> list[str]:
@@ -199,14 +250,23 @@ def _missing_permissions(immich: Immich) -> list[str]:
 @router.get("")
 def status(who: Identity = Depends(signed_in), db: Session = Depends(get_db)):
     connected = bool(_value(db, f"{KEY_PREFIX}{who.account_id}"))
-    return {"url": _value(db, URL_KEY), "connected": connected and who.role != "viewer"}
+    return {"url": _value(db, URL_KEY), "connected": connected and who.role != "viewer", "certificate": _value(db, CERT_KEY)}
 
 
 @router.put("/url")
 def set_url(body: UrlIn, _: Identity = Depends(admin), db: Session = Depends(get_db)):
-    url = _clean_url(body.url) if body.url.strip() else None
+    """A certificate that is not publicly trusted has to be confirmed: the
+    answer then is `untrusted` with its fingerprint, and nothing is saved until
+    the same is sent again with that `fingerprint`."""
+    url, pin = _clean_url(body.url) if body.url.strip() else None, None
     if url:
-        answer = Immich(url).json("GET", "/server/ping")
+        try:
+            answer = Immich(url).json("GET", "/server/ping")
+        except Untrusted:
+            pin, before = _certificate(url), _value(db, CERT_KEY) if url == _value(db, URL_KEY) else None
+            if pin not in (body.fingerprint, before):
+                return {"untrusted": pin, "changed": before is not None}
+            answer = Immich(url, fingerprint=pin).json("GET", "/server/ping")
         if not isinstance(answer, dict) or answer.get("res") != "pong":
             raise HTTPException(502, "There is no Immich at this address")
     if url != _value(db, URL_KEY):
@@ -214,6 +274,7 @@ def set_url(body: UrlIn, _: Identity = Depends(admin), db: Session = Depends(get
         for row in db.execute(select(Setting).where(Setting.key.startswith(KEY_PREFIX, autoescape=True))).scalars():
             db.delete(row)
     _store(db, URL_KEY, url)
+    _store(db, CERT_KEY, pin)
     db.commit()
     return {"url": url}
 
@@ -227,7 +288,7 @@ def set_key(body: KeyIn, who: Identity = Depends(signed_in), db: Session = Depen
             raise HTTPException(409, "An admin has to enter the address of Immich first")
         if not key.isascii() or not key.isprintable():
             raise HTTPException(400, "This is not an API key")
-        missing = _missing_permissions(Immich(url, key))
+        missing = _missing_permissions(_connect(db, key))
         if needed := [p for p in NEEDED if p in missing]:
             raise HTTPException(409, f"The Immich API key lacks the permission {', '.join(needed)}")
     _store(db, f"{KEY_PREFIX}{who.account_id}", key)
@@ -507,7 +568,7 @@ def _libraries(m: Media, who: Identity, db: Session) -> list[Immich]:
     rows = db.execute(select(Setting).where(Setting.key.startswith(KEY_PREFIX, autoescape=True))).scalars()
     keys = {int(r.key.removeprefix(KEY_PREFIX)): r.value["value"] for r in rows}
     first = [i for i in (m.immich_account, who.account_id) if i in keys]
-    return [Immich(url, keys[i]) for i in dict.fromkeys([*first, *keys])] if url else []
+    return [_connect(db, keys[i]) for i in dict.fromkeys([*first, *keys])] if url else []
 
 
 def original(m: Media, request: Request, download: bool, db: Session) -> Response:

@@ -4,6 +4,7 @@ to try the screens: python tests/fake_immich.py 2283"""
 import io
 import json
 import re
+import ssl
 import sys
 import threading
 import uuid
@@ -13,6 +14,29 @@ from urllib.parse import parse_qs, urlsplit
 from PIL import Image
 
 ALL = {"asset.read", "asset.view", "asset.download", "album.read", "person.read"}
+
+
+def self_signed(path, name="immich.home"):
+    """Writes key and certificate to `path`; returns the SHA-256 fingerprint."""
+    from datetime import datetime, timedelta
+
+    from cryptography import x509
+    from cryptography.hazmat.primitives import hashes, serialization
+    from cryptography.hazmat.primitives.asymmetric import ec
+
+    key = ec.generate_private_key(ec.SECP256R1())
+    who = x509.Name([x509.NameAttribute(x509.NameOID.COMMON_NAME, name)])
+    now = datetime(2026, 1, 1)
+    cert = (
+        x509.CertificateBuilder().subject_name(who).issuer_name(who).public_key(key.public_key())
+        .serial_number(x509.random_serial_number()).not_valid_before(now).not_valid_after(now + timedelta(days=3650))
+        .sign(key, hashes.SHA256())
+    )
+    pem = serialization.Encoding.PEM
+    private = key.private_bytes(pem, serialization.PrivateFormat.PKCS8, serialization.NoEncryption())
+    with open(path, "wb") as f:
+        f.write(private + cert.public_bytes(pem))
+    return cert.fingerprint(hashes.SHA256()).hex()
 
 
 def _id(n):
@@ -28,7 +52,7 @@ def _asset(n, day, **extra):
 
 
 class FakeImmich:
-    def __init__(self, port=0):
+    def __init__(self, port=0, cert=None):
         self.keys = {"full-key": ALL}
         self.assets = [_asset(n, f"2026-{1 + n % 9:02}-{1 + n % 27:02}") for n in range(1, 131)]
         self.assets += [
@@ -69,7 +93,11 @@ class FakeImmich:
             do_GET = do_POST = handle_any
 
         self.server = ThreadingHTTPServer(("127.0.0.1", port), Handler)
-        self.url = f"http://127.0.0.1:{self.server.server_port}"
+        if cert:
+            context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+            context.load_cert_chain(cert)
+            self.server.socket = context.wrap_socket(self.server.socket, server_side=True)
+        self.url = f"{'https' if cert else 'http'}://127.0.0.1:{self.server.server_port}"
 
     def start(self):
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
@@ -137,6 +165,8 @@ class FakeImmich:
 
 
 if __name__ == "__main__":
-    fake = FakeImmich(int(sys.argv[1]))
+    if len(sys.argv) > 2:  # a file to put a self-signed certificate in
+        print(self_signed(sys.argv[2]))
+    fake = FakeImmich(int(sys.argv[1]), *sys.argv[2:3])
     print(fake.url, "key: full-key", flush=True)
     fake.server.serve_forever()

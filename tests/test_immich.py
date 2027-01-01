@@ -2,7 +2,7 @@ import io
 import zipfile
 
 import pytest
-from fake_immich import FakeImmich, _id
+from fake_immich import FakeImmich, _id, self_signed
 
 
 @pytest.fixture
@@ -32,7 +32,7 @@ def member(c, username="eve", role="member"):
 
 def test_connecting(client, immich):
     c = client
-    assert c.get("/api/immich").json() == {"url": None, "connected": False}
+    assert c.get("/api/immich").json() == {"url": None, "connected": False, "certificate": None}
     assert c.put("/api/immich/key", json={"key": "full-key"}).status_code == 409  # no address yet
     for bad, status in (("ftp://x", 400), ("http://a:b@x", 400), ("http://127.0.0.1:1", 502)):
         assert c.put("/api/immich/url", json={"url": bad}).status_code == status, bad
@@ -48,7 +48,7 @@ def test_connecting(client, immich):
     other = FakeImmich().start()
     c.put("/api/immich/url", json={"url": other.url})
     other.stop()
-    assert c.get("/api/immich").json() == {"url": other.url, "connected": False}
+    assert c.get("/api/immich").json() == {"url": other.url, "connected": False, "certificate": None}
 
 
 def test_browsing(linked):
@@ -114,7 +114,7 @@ def test_everybody_has_their_own_library(linked, immich):
     f = c.post("/api/immich/link", json={"id": _id(7)}).json()
     c.post("/api/moments", json={"media": [f["uid"]]})
     eve, eve_id = member(c)
-    assert eve.get("/api/immich").json() == {"url": immich.url, "connected": False}
+    assert eve.get("/api/immich").json() == {"url": immich.url, "connected": False, "certificate": None}
     assert eve.get("/api/immich/assets").status_code == 409
     assert eve.get(f"/api/immich/assets/{_id(7)}/thumb").status_code == 409
     assert eve.put("/api/immich/url", json={"url": "http://evil"}).status_code == 403
@@ -133,6 +133,37 @@ def test_everybody_has_their_own_library(linked, immich):
     assert eve.get("/api/immich/assets").status_code == 200
     c.delete(f"/api/auth/accounts/{eve_id}")
     assert member(c, "joe")[0].get("/api/immich").json()["connected"] is False
+
+
+def test_self_signed_certificate(client, tmp_path):
+    c, pem = client, tmp_path / "a.pem"
+    first = self_signed(pem)
+    home = FakeImmich(cert=pem).start()
+    asked = c.put("/api/immich/url", json={"url": home.url})
+    assert asked.json() == {"untrusted": first, "changed": False}
+    assert c.get("/api/immich").json()["url"] is None and home.log == []  # nothing saved, nothing sent
+    assert c.put("/api/immich/url", json={"url": home.url, "fingerprint": "0" * 64}).json()["untrusted"] == first
+    assert c.put("/api/immich/url", json={"url": home.url, "fingerprint": first}).json() == {"url": home.url}
+    assert c.put("/api/immich/key", json={"key": "full-key"}).json() == {"connected": True, "missing": []}
+    assert c.put("/api/immich/url", json={"url": home.url}).json() == {"url": home.url}  # not asked twice
+    f = c.post("/api/immich/link", json={"id": _id(200)}).json()
+    assert c.get(f["url"], headers={"Range": "bytes=10-19"}).content == home.video[10:20]
+    # another certificate at the same address: refused before the key is sent
+    port = home.server.server_port
+    home.stop()
+    second = self_signed(pem)
+    other = FakeImmich(port, cert=pem).start()
+    r = c.get("/api/immich/assets")
+    assert r.status_code == 502 and "certificate" in r.json()["detail"] and other.log == []
+    assert c.put("/api/immich/url", json={"url": other.url}).json() == {"untrusted": second, "changed": True}
+    assert c.put("/api/immich/url", json={"url": other.url, "fingerprint": second}).status_code == 200
+    assert c.get("/api/immich/assets").status_code == 200  # renewed: the keys are still there
+    other.stop()
+
+
+def test_https_where_there_is_none(client, immich):
+    r = client.put("/api/immich/url", json={"url": immich.url.replace("http", "https")})
+    assert r.status_code == 502 and "http://" in r.json()["detail"]
 
 
 def test_suggestions(linked, immich):
