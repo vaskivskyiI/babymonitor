@@ -369,6 +369,22 @@ def _taken_at(asset: dict) -> str | None:
     return at[:16] if re.match(r"\d{4}-\d\d-\d\dT\d\d:\d\d", at) else None
 
 
+def _seconds(asset: dict) -> int | None:
+    """Length of a video: milliseconds in new versions, "0:01:05.250" before."""
+    raw = asset.get("duration")
+    if _kind(asset) != "video" or not raw:
+        return None
+    try:
+        if isinstance(raw, str) and ":" in raw:
+            h, m, s = raw.split(":")
+            total = int(h) * 3600 + int(m) * 60 + float(s)
+        else:
+            total = float(raw) / 1000
+        return max(1, round(total)) if total > 0 else None
+    except (ValueError, OverflowError):
+        return None
+
+
 def _size(asset: dict) -> int:
     return (asset.get("exifInfo") or {}).get("fileSizeInByte") or 0
 
@@ -434,6 +450,7 @@ def _search(
             "kind": _kind(a),
             "filename": a.get("originalFileName"),
             "taken_at": _taken_at(a),
+            "seconds": _seconds(a),
             "here": a["id"] in here,
         }
         for a in usable

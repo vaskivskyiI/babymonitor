@@ -65,7 +65,12 @@ def test_browsing(linked):
     assert len(c.get(f"/api/immich/assets?album={_id(900)}").json()["items"]) == 3
     assert c.get("/api/immich/people").json() == [{"id": _id(800), "name": "Mia"}]
     day = c.get("/api/immich/assets?since=2026-10-05&until=2026-10-05").json()["items"]
-    assert [(i["kind"], i["taken_at"]) for i in day] == [("video", "2026-10-05T10:20")]
+    assert [(i["kind"], i["taken_at"], i["seconds"]) for i in day] == [("video", "2026-10-05T10:20", 4)]
+    assert {i["seconds"] for i in first["items"] if i["kind"] == "image"} == {None}
+    from app.immich import _seconds
+
+    lengths = {"0:01:05.250000": 65, "1:00:00.000": 3600, "0:00:00.00000": None, 400: 1, None: None, "junk": None}
+    assert {raw: _seconds({"type": "VIDEO", "duration": raw}) for raw in lengths} == lengths
     night = c.get("/api/immich/assets?since=2026-10-04&until=2026-10-04").json()["items"]
     assert [i["id"] for i in night] == [_id(204)]  # by the local clock, not UTC
     assert c.get("/api/immich/assets?since=yesterday").status_code == 422

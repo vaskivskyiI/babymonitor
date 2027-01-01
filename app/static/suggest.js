@@ -142,8 +142,8 @@ function suggestRowHtml(r) {
       ${r.moment ? `<button type="button" class="link-btn" data-dismiss>${t("No photo needed")}</button>` : ""}</div>
     <div class="imm-grid">${shown
       .map((p, i) => {
-        const label = [p.filename, p.taken_at?.slice(11)].filter(Boolean).join(", ");
-        return `<button type="button" class="imm-tile" data-i="${i}" aria-pressed="${sug.chosen.has(`${r.key}/${p.id}`)}" aria-label="${esc(label)}" title="${esc(label)}"><img src="${immichThumb(p.id)}" alt="" loading="lazy" decoding="async">${p.kind === "video" ? "<i>▶</i>" : ""}</button>`;
+        const label = [t(p.kind === "video" ? "Video" : "Photo"), p.filename, p.taken_at?.slice(11)].filter(Boolean).join(", ");
+        return `<button type="button" class="imm-tile" data-i="${i}" aria-pressed="${sug.chosen.has(`${r.key}/${p.id}`)}" aria-label="${esc(label)}" title="${esc(label)}"><img src="${immichThumb(p.id)}" alt="" loading="lazy" decoding="async">${videoMark(p)}</button>`;
       })
       .join("")}${r.photos.length > shown.length ? `<button type="button" class="sug-more">+${r.photos.length - shown.length}</button>` : ""}</div></section>`;
 }

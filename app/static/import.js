@@ -271,7 +271,10 @@ const previewWhenSeen = new IntersectionObserver((entries) => {
       const img = new Image();
       img.alt = "";
       img.src = immichThumb(f.immich);
-      img.onload = () => e.target.querySelector(".tile-file")?.replaceWith(img);
+      img.onload = () => {
+        e.target.querySelector(".tile-file")?.replaceWith(img);
+        img.insertAdjacentHTML("afterend", videoMark(f));
+      };
     } else if (f?.kind === "image") previewChain = previewChain.then(() => drawPreview(e.target, f)).catch(() => {}); // not every browser can show HEIC
   }
 });

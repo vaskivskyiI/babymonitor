@@ -192,6 +192,10 @@ const certificateText = (hex, changed) =>
 
 // ---------- the picker ----------
 
+// A play symbol and the length, so a video can't be taken for a photo.
+const videoLength = (s) => [...(s >= 3600 ? [Math.floor(s / 3600), String(Math.floor((s % 3600) / 60)).padStart(2, "0")] : [Math.floor(s / 60)]), String(s % 60).padStart(2, "0")].join(":");
+const videoMark = (x) => (x.kind === "video" ? `<span class="tile-play" aria-hidden="true">▶</span>${x.seconds ? `<i>${videoLength(x.seconds)}</i>` : ""}` : "");
+
 const immichThumb = (id) => `/api/immich/assets/${id}/thumb`;
 
 // Resolves to the chosen [{id, kind, filename, taken_at}], or [] when closed.
@@ -257,9 +261,9 @@ function renderImmichGrid() {
     const m = (x.taken_at || "").slice(0, 7);
     const head = m !== month ? `<h3>${esc(m ? parseDay(`${m}-01`).toLocaleDateString(locale(), { month: "long", year: "numeric" }) : t("Date unknown"))}</h3>` : "";
     month = m;
-    const label = [x.filename, x.taken_at && hDay(x.taken_at.slice(0, 10)), x.here && t("already here")].filter(Boolean).join(", ");
+    const label = [t(x.kind === "video" ? "Video" : "Photo"), x.filename, x.taken_at && hDay(x.taken_at.slice(0, 10)), x.here && t("already here")].filter(Boolean).join(", ");
     return `${head}<button type="button" class="imm-tile" data-i="${i}" aria-pressed="${p.chosen.has(x.id)}" aria-label="${esc(label)}" title="${esc(label)}">
-      <img src="${immichThumb(x.id)}" alt="" loading="lazy" decoding="async">${x.kind === "video" ? "<i>▶</i>" : ""}${x.here ? `<small>${t("already here")}</small>` : ""}</button>`;
+      <img src="${immichThumb(x.id)}" alt="" loading="lazy" decoding="async">${videoMark(x)}${x.here ? `<small>${t("already here")}</small>` : ""}</button>`;
   });
   grid.innerHTML = p.items.length || p.next ? html.join("") : `<p class="muted-note">${t("Nothing found.")}</p>`;
   if (p.next) {

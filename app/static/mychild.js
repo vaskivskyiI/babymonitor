@@ -1121,7 +1121,7 @@ function renderDraftFiles() {
   box.innerHTML = `${draft.files
     .map(
       (f, i) => `<div class="mf-file ${f.error ? "bad" : ""}" data-id="${f.id}">
-      ${f.thumb ? `<img src="${f.thumb}" alt="${esc(f.name || "")}">` : `<span class="tile-file">${f.kind === "document" ? "📄" : f.kind === "video" ? "🎞️" : "🖼️"}<small>${esc(f.name || "")}</small></span>`}
+      ${f.thumb ? `<img src="${f.thumb}" alt="${esc(f.name || "")}">${videoMark({ kind: f.kind })}` : `<span class="tile-file">${f.kind === "document" ? "📄" : f.kind === "video" ? "🎞️" : "🖼️"}<small>${esc(f.name || "")}</small></span>`}
       ${f.error ? `<span class="mf-err">${esc(f.error)}</span>` : f.held ? `<span class="mf-held" title="${t("Kept on this phone until there is a connection")}">📴</span>` : f.progress < 1 ? `<progress max="1" value="${f.progress}" aria-label="${t("Uploading…")}"></progress>` : ""}
       ${moment && i === 0 && draft.files.length > 1 ? `<span class="mf-cover">${t("Cover")}</span>` : ""}
       ${moment && i > 0 ? `<button type="button" class="mf-first" title="${t("Make this the cover")}" aria-label="${t("Make this the cover")}">⇤</button>` : ""}
