@@ -6,9 +6,10 @@ from datetime import timedelta
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import ConfigEntryAuthFailed
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
-from .api import BabyMonitorApiError, BabyMonitorClient
+from .api import BabyMonitorApiError, BabyMonitorAuthError, BabyMonitorClient
 from .const import CONF_SCAN_INTERVAL, DEFAULT_SCAN_INTERVAL, DOMAIN
 
 _LOGGER = logging.getLogger(__name__)
@@ -33,6 +34,9 @@ class BabyMonitorCoordinator(DataUpdateCoordinator[dict]):
             chore_types = await self.client.get_chore_types()
             status = await self.client.get_status()
             profile = await self.client.get_profile()
+        except BabyMonitorAuthError as err:
+            # makes Home Assistant ask for a new key (config_flow.async_step_reauth)
+            raise ConfigEntryAuthFailed(str(err)) from err
         except BabyMonitorApiError as err:
             raise UpdateFailed(str(err)) from err
 

@@ -20,10 +20,15 @@ class BabyMonitorApiError(Exception):
     """Raised when a request to the Baby Monitor server fails."""
 
 
+class BabyMonitorAuthError(BabyMonitorApiError):
+    """The API key is missing, wrong or has been revoked."""
+
+
 class BabyMonitorClient:
-    def __init__(self, session: aiohttp.ClientSession, base_url: str) -> None:
+    def __init__(self, session: aiohttp.ClientSession, base_url: str, api_key: str = "") -> None:
         self._session = session
         self._base_url = base_url.rstrip("/")
+        self._headers = {"Authorization": f"Bearer {api_key}"} if api_key else {}
 
     @property
     def base_url(self) -> str:
@@ -32,7 +37,9 @@ class BabyMonitorClient:
     async def _request(self, method: str, path: str, json: dict | None = None) -> Any:
         url = f"{self._base_url}{path}"
         try:
-            async with self._session.request(method, url, json=json, timeout=_TIMEOUT) as resp:
+            async with self._session.request(method, url, json=json, headers=self._headers, timeout=_TIMEOUT) as resp:
+                if resp.status == 401:
+                    raise BabyMonitorAuthError("The server did not accept the API key")
                 if resp.status == 404:
                     raise BabyMonitorApiError(f"Not found: {path}")
                 resp.raise_for_status()

@@ -1,11 +1,14 @@
 // Minimal service worker: caches the static app shell for installability
 // and faster repeat loads. API requests always go to the network - this
 // app's data must stay live, never served stale.
-const CACHE_NAME = "babymonitor-shell-v2";
+const CACHE_NAME = "mychild-shell-v2";
 const SHELL_ASSETS = [
   "/",
   "/static/style.css",
   "/static/app.js",
+  "/static/mychild.css",
+  "/static/mychild.js",
+  "/static/account.js",
   "/static/manifest.webmanifest",
   "/static/icon.svg",
   "/static/icon-192.png",
@@ -43,7 +46,7 @@ self.addEventListener("push", (event) => {
     data = { body: event.data ? event.data.text() : "" };
   }
 
-  const show = self.registration.showNotification(data.title || "Baby Monitor", {
+  const show = self.registration.showNotification(data.title || "MyChild", {
     body: data.body || "",
     tag: data.tag || undefined,
     renotify: !!data.tag && data.renotify !== false,
@@ -62,7 +65,7 @@ self.addEventListener("push", (event) => {
     data.nid && data.sid != null
       ? fetch("/api/push/ack", {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
+          headers: { "Content-Type": "application/json", "X-Requested-With": "MyChild" },
           body: JSON.stringify({ sid: data.sid, nid: data.nid }),
         }).catch(() => {})
       : Promise.resolve();
@@ -86,7 +89,7 @@ self.addEventListener("pushsubscriptionchange", (event) => {
       const json = sub.toJSON();
       await fetch("/api/push/resubscribe", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json", "X-Requested-With": "MyChild" },
         body: JSON.stringify({ old_endpoint: old ? old.endpoint : null, endpoint: json.endpoint, keys: json.keys }),
       });
     })().catch(() => {})
@@ -110,6 +113,23 @@ self.addEventListener("fetch", (event) => {
   const url = new URL(event.request.url);
   if (event.request.method !== "GET") return; // never intercept writes
   if (url.pathname.startsWith("/api/")) return; // always fetch live data
+
+  // The page itself: newest version first, the cached copy only when offline.
+  // (Cache-first kept showing the old app once more after every upgrade.)
+  if (event.request.mode === "navigate") {
+    event.respondWith(
+      fetch(event.request)
+        .then((res) => {
+          if (res.ok && url.pathname === "/") {
+            const copy = res.clone();
+            caches.open(CACHE_NAME).then((cache) => cache.put("/", copy));
+          }
+          return res;
+        })
+        .catch(() => caches.match("/"))
+    );
+    return;
+  }
 
   event.respondWith(
     caches.match(event.request).then((cached) => {

@@ -1,10 +1,98 @@
-# Baby Monitor
+# MyChild
 
-Self-hosted app for tracking baby chores (diaper changes, feedings, sleep,
-pumping, ...) and viewing statistics. Built to run in Podman on a home
-server, with a mobile-friendly web UI and a JSON API for Home Assistant.
+Self-hosted app to record a child's life: everyday tracking (diapers,
+feedings, sleep, pumping, ...) with statistics, and the things worth looking
+back on - milestones, photos, videos, stories, funny quotes. Built to run in
+Podman on a home server, with a mobile-friendly web UI and a JSON API for Home
+Assistant.
 
-## Features
+It is the continuation of **Baby Monitor**. The container, database file, data
+folder and Home Assistant integration keep the `babymonitor` name on purpose,
+so updating in place keeps working - see [Upgrading](#upgrading-from-baby-monitor).
+
+## Milestones, photos and the story
+
+- **Milestones**: about 100 typical ones, newborn to school age, in seven
+  categories. The list shows what is typical *around now*, what is coming up
+  and what may have been missed while filling in the past. "Record" → Today /
+  Yesterday takes two taps; anything else opens the full form. Ones that don't
+  apply can be hidden, and you can add your own.
+- **Age chart**: the typical age window of each milestone as a bar, with your
+  child's own age as a dot. Ranges come from the WHO motor study and the CDC
+  checklists ([app/milestones.py](app/milestones.py)); they are approximate
+  and not medical advice.
+- **Moments**: memories, quotes, celebrations, trips, creations, health notes
+  and letters, each with a date (exact day, or just month / year), time,
+  place, author, a favorite mark, and any number of photos, videos and PDFs.
+  The date is taken from the photo when it has one.
+- **Story** page with three views: a **timeline** in chapters per month of
+  age, **photos**, and a **calendar** where each day shows its moments and its
+  diary entries. Filter by kind, favorites or text. Diary data becomes part of
+  it: monthly totals, firsts, the longest sleep, birth weight doubled, ...
+- **Look back** on the Today page: this day one/three/six months or any number
+  of years ago.
+- Deleted moments can be restored for 30 days (Settings → Your data).
+
+Originals are stored untouched in `data/media`, next to the database. Uploads
+go up to 4 GB each (`MAX_UPLOAD_MB`). Video previews are made by the browser
+that uploads the video; a format it can't play is stored without a preview.
+
+## Logins
+
+Nothing but the sign-in page opens without a login. On the first visit after
+installing or updating you create the first account, so **do that right away**:
+until then, whoever opens the page first can. Use the name you already log
+entries under and the account is linked to them.
+
+The rest of the family is added in Settings → People → *Add login*:
+
+| | Look | Record & edit, settings | Logins, backup, import |
+|---|---|---|---|
+| **Admin** | ✓ | ✓ | ✓ |
+| **Member** | ✓ | ✓ | |
+| **Viewer** (grandparents) | ✓ | | |
+
+- New entries are attributed to whoever is signed in.
+- Under *My account* everyone can change their password, see and sign out their
+  devices, and create API keys. A device stays signed in until it hasn't been
+  used for 180 days; signing it out also ends its notifications.
+- Forgotten password: an admin sets a new one. If the only admin forgot theirs:
+  `podman exec -it babymonitor python -m app.auth <username>`.
+- Passwords are stored as scrypt hashes, sessions and keys as SHA-256 hashes.
+  Repeated wrong passwords are slowed down.
+
+On plain `http://` passwords and photos travel unencrypted. That is acceptable
+inside a home network; to reach the app from outside use HTTPS (a reverse proxy
+that sets `X-Forwarded-Proto`) or a VPN. Push notifications need HTTPS anyway.
+
+## Backup and import
+
+Settings → **Your data**:
+
+- **Download everything** gives one zip with the database and all photos and
+  videos.
+- **Import** takes such a zip, or a plain `babymonitor.db` from any older
+  version. It only adds what is missing: existing entries are never
+  overwritten and importing twice is harmless. The current database is first
+  copied to `babymonitor.db.pre-import-<time>.bak`.
+
+Logins, API keys and push registrations are left out of the backup; on a new
+server you create the first account again.
+
+## Upgrading from Baby Monitor
+
+Update as usual (`./babymonitor.sh update`). Same data folder, same database:
+every entry, person, setting and custom type is there on first start. Before
+adding its new tables the app saves a copy as `babymonitor.db.pre-mychild.bak`.
+
+To move to a *new* server instead, start MyChild there and import the old
+`babymonitor.db`. Push notifications then need to be enabled again on each
+device.
+
+Home Assistant needs an API key from now on: update the integration to 2.0 and
+it asks for one, or add the header shown below to your own `rest` sensors.
+
+## Tracking features
 
 - **Diaper changes**: mark pee / poop / both, plus separate flags for
   "peed during the change" / "pooped during the change".
@@ -237,15 +325,13 @@ server, with a mobile-friendly web UI and a JSON API for Home Assistant.
   forecast selectors (`bm_stats_days`, `bm_stats_forecast`) and the
   Competition period (`bm_competition_period`) are remembered
   across visits via cookies rather than localStorage.
-- **Per-person tracking**: add people in Settings (e.g. "Mom"/"Dad"), and
-  set which one *this device* usually logs as - every quick action and new
-  event defaults to that person, with a dropdown in the log/edit modal to
-  pick someone else for a one-off. The device's choice is a cookie
-  (`bm_person_id`), not tied to any account. Deleting a person unassigns
-  their past events rather than deleting them.
+- **Per-person tracking**: every event is attributed to the person who is
+  signed in, with a dropdown in the log/edit form to pick someone else for a
+  one-off. People without a login can be added too. Deleting a person
+  unassigns their past events rather than deleting them.
 - **Competition tab**: who does the most. Every entry counts for the person
-  it was logged as, so it only works if people log as themselves (Settings →
-  People → "This device belongs to"). The page has:
+  it was logged as, so it only works if
+  everyone signs in as themselves. The page has:
   - **Standings** with a podium and points - 3 / 2 / 1 for 1st / 2nd / 3rd
     in every category where at least two people are competing (a category
     only one person ever touches isn't a contest), plus each person's medal
@@ -304,8 +390,9 @@ podman-compose up -d --build
 
 Then open `http://<server-ip>:8000` on your phone or laptop.
 
-Data is stored in a single SQLite file at `/data/babymonitor.db`, which is
-persisted via the `./data` bind mount - back that folder up.
+Data is stored in `/data`: the SQLite file `babymonitor.db` and the `media`
+folder with photos and videos. It is persisted via the `./data` bind mount -
+back that folder up.
 
 ## Home Assistant custom integration (HACS)
 
@@ -339,7 +426,8 @@ the server side - and gives you:
 3. Find **Baby Monitor** in HACS → Integrations, install it, restart Home
    Assistant.
 4. Settings → Devices & Services → **Add Integration** → search "Baby
-   Monitor" → enter your server's URL (e.g. `http://192.168.1.50:8000`).
+   Monitor" → enter your server's URL (e.g. `http://192.168.1.50:8000`) and
+   an API key from MyChild (Settings → My account → API keys).
 
 HACS will offer updates here the same way it does for any other custom
 integration, whenever a new release is tagged on the repository.
@@ -370,6 +458,13 @@ Everything below (`rest:` sensors and `rest_command:`) works with
 stock Home Assistant and no HACS install, if you'd rather not add a
 custom integration.
 
+Every request needs an API key (Settings → My account → API keys). Put it into
+Home Assistant's `secrets.yaml`, including the word `Bearer`:
+
+```yaml
+mychild_auth: "Bearer mck_..."
+```
+
 ### Reading status + history into HA (`rest` sensors)
 
 `GET /api/status/{key}` returns the last event, next-due time, an
@@ -382,6 +477,8 @@ timestamp` on time sensors so HA's recorder keeps long-term statistics
 ```yaml
 rest:
   - resource: http://<server-ip>:8000/api/status/diaper
+    headers:
+      Authorization: !secret mychild_auth
     scan_interval: 300
     sensor:
       - name: "Baby last diaper change"
@@ -398,6 +495,8 @@ rest:
         state_class: measurement
 
   - resource: http://<server-ip>:8000/api/status/feeding
+    headers:
+      Authorization: !secret mychild_auth
     scan_interval: 300
     sensor:
       - name: "Baby last feeding"
@@ -418,6 +517,8 @@ rest:
         state_class: measurement
 
   - resource: http://<server-ip>:8000/api/status/weight
+    headers:
+      Authorization: !secret mychild_auth
     scan_interval: 3600
     sensor:
       - name: "Baby weight"
@@ -429,6 +530,8 @@ rest:
         device_class: timestamp
 
   - resource: http://<server-ip>:8000/api/profile
+    headers:
+      Authorization: !secret mychild_auth
     scan_interval: 3600
     sensor:
       - name: "Baby age"
@@ -455,18 +558,24 @@ rest_command:
   log_diaper_wet:
     url: http://<server-ip>:8000/api/events
     method: POST
+    headers:
+      Authorization: !secret mychild_auth
     content_type: "application/json"
     payload: '{"chore_type": "diaper", "data": {"pee": true, "poop": false}}'
 
   log_diaper_poop:
     url: http://<server-ip>:8000/api/events
     method: POST
+    headers:
+      Authorization: !secret mychild_auth
     content_type: "application/json"
     payload: '{"chore_type": "diaper", "data": {"pee": false, "poop": true}}'
 
   log_diaper_both:
     url: http://<server-ip>:8000/api/events
     method: POST
+    headers:
+      Authorization: !secret mychild_auth
     content_type: "application/json"
     payload: '{"chore_type": "diaper", "data": {"pee": true, "poop": true}}'
 
@@ -474,6 +583,8 @@ rest_command:
   log_weight:
     url: http://<server-ip>:8000/api/events
     method: POST
+    headers:
+      Authorization: !secret mychild_auth
     content_type: "application/json"
     payload: '{"chore_type": "weight", "data": {"weight_g": {{ states("input_number.baby_scale") | float }} }}'
 
@@ -482,6 +593,8 @@ rest_command:
   log_feeding_bottle:
     url: http://<server-ip>:8000/api/events
     method: POST
+    headers:
+      Authorization: !secret mychild_auth
     content_type: "application/json"
     payload: >
       {"chore_type": "feeding", "data": {"entries": [{"timestamp": "{{ now().isoformat() }}", "method": "formula", "amount_ml": {{ states("input_number.bottle_ml") | int }} }]}}
@@ -493,12 +606,16 @@ rest_command:
   log_sleep_start:
     url: http://<server-ip>:8000/api/events
     method: POST
+    headers:
+      Authorization: !secret mychild_auth
     content_type: "application/json"
     payload: '{"chore_type": "sleep", "data": {}}'
 
   log_pumping:
     url: http://<server-ip>:8000/api/events
     method: POST
+    headers:
+      Authorization: !secret mychild_auth
     content_type: "application/json"
     payload: '{"chore_type": "pumping", "data": {"amount_ml": {{ states("input_number.pump_ml") | int }} }}'
 ```
@@ -529,6 +646,10 @@ done in the app's Settings tab.
 
 ## API overview
 
+Send `Authorization: Bearer <API key>` with every request. (The web page uses a
+session cookie instead and must add `X-Requested-With: MyChild` to changes.)
+
+- `GET /api/auth/state`, `POST /api/auth/setup` / `login` / `logout` / `password`, `GET /api/auth/tokens`, `DELETE /api/auth/tokens/{id}`, `POST /api/auth/keys`, `GET/POST /api/auth/accounts`, `PUT/DELETE /api/auth/accounts/{id}` - logins; apart from `state`, browser sign-in only, not available to API keys
 - `GET /api/chore-types?include_disabled=` - list chore types (built-in + custom) with field schemas, in display order
 - `POST /api/chore-types` - create a custom chore type `{key, label, icon, fields, interval_minutes?}`
 - `PUT /api/chore-types/{key}/definition` - edit a custom chore type's label/icon/fields/interval
@@ -551,7 +672,21 @@ done in the app's Settings tab.
 - `PUT /api/competition/hidden` `{hide?: [board ids], show?: [board ids]}` - switch boards off / on for everyone; set-based so concurrent edits merge. Returns the full `hidden` list
 - `GET /api/calculators/feeding?age_days=&weight_g=` - suggested feeding amounts/interval for an age (defaults to the profile's age and latest weight if omitted)
 
-Interactive OpenAPI docs are available at `/docs`.
+Interactive OpenAPI docs are available at `/docs` (after signing in).
+
+### Milestones, moments and media
+
+| Method | Path | Purpose |
+|---|---|---|
+| GET | `/api/milestones` | Typical milestones (with the recorded moment, if any) and custom ones |
+| PUT | `/api/milestones/{key}/hidden` | `{"hidden": true}` - stop suggesting one |
+| GET / POST | `/api/moments` | List (`kind`, `since`, `until`, `deleted`) / create; `{"catalog_key": "walks"}` records a typical milestone today |
+| GET / PUT / DELETE | `/api/moments/{id}` | Read, change the fields sent, delete (restorable) |
+| POST | `/api/moments/{id}/restore` | Undo a delete |
+| POST | `/api/media` | Upload: raw file as body, `X-Filename` header; use the returned `uid` in a moment's `media` list |
+| GET | `/api/media/{uid}`, `/view`, `/thumb` | Original, screen-sized copy, thumbnail |
+| GET | `/api/story`, `/api/calendar?year=&month=` | Monthly chapters and highlights; entries per day |
+| GET / POST | `/api/backup`, `/api/import` | Full zip; import a zip or old database (raw body, `X-Filename` header) |
 
 ## Reference ranges used
 
@@ -699,4 +834,11 @@ that has a real, just non-numeric, reminder rule.
 python -m venv .venv && . .venv/Scripts/activate  # or source .venv/bin/activate
 pip install -r requirements.txt
 DB_PATH=./data/babymonitor.db uvicorn app.main:app --reload
+```
+
+Tests:
+
+```bash
+pip install pytest httpx
+python -m pytest tests
 ```

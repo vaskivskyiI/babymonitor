@@ -7,7 +7,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
 from .api import BabyMonitorClient
-from .const import CONF_BASE_URL, DOMAIN
+from .const import CONF_API_KEY, CONF_BASE_URL, DOMAIN
 from .coordinator import BabyMonitorCoordinator
 from .services import async_setup_services, async_unload_services
 
@@ -16,7 +16,7 @@ PLATFORMS: list[Platform] = [Platform.SENSOR, Platform.BUTTON]
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     session = async_get_clientsession(hass)
-    client = BabyMonitorClient(session, entry.data[CONF_BASE_URL])
+    client = BabyMonitorClient(session, entry.data[CONF_BASE_URL], entry.data.get(CONF_API_KEY, ""))
 
     coordinator = BabyMonitorCoordinator(hass, entry, client)
     await coordinator.async_config_entry_first_refresh()

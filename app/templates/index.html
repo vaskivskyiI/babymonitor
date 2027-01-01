@@ -3,34 +3,52 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>Baby Monitor</title>
-<meta name="description" content="Track diaper changes, feeding, sleep, pumping and weight.">
-<meta name="theme-color" content="#6366f1">
+<title>MyChild</title>
+<meta name="description" content="Everyday tracking, milestones, photos and memories of your child.">
+<meta name="theme-color" content="#6c5ce7">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-<meta name="apple-mobile-web-app-title" content="Baby Monitor">
+<meta name="apple-mobile-web-app-title" content="MyChild">
 <link rel="icon" href="/static/icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="/static/icon-192.png">
 <link rel="stylesheet" href="/static/style.css?v={{ asset_version }}">
+<link rel="stylesheet" href="/static/mychild.css?v={{ asset_version }}">
 <link rel="manifest" href="/static/manifest.webmanifest">
 </head>
-<body>
+<body class="signed-out">
+<div id="auth-screen" class="auth-screen"></div>
 <header class="topbar">
-  <h1>👶 Baby Monitor</h1>
-  <nav class="tabs">
-    <button class="tab-btn active" data-tab="dashboard"><span class="tab-ico" aria-hidden="true">🏠</span><span class="tab-label" data-i18n="Dashboard">Dashboard</span></button>
-    <button class="tab-btn" data-tab="history"><span class="tab-ico" aria-hidden="true">🕘</span><span class="tab-label" data-i18n="History">History</span></button>
-    <button class="tab-btn" data-tab="stats"><span class="tab-ico" aria-hidden="true">📈</span><span class="tab-label" data-i18n="Stats">Stats</span></button>
-    <button class="tab-btn" data-tab="competition"><span class="tab-ico" aria-hidden="true">🏆</span><span class="tab-label" data-i18n="Competition">Competition</span></button>
+  <h1>👶 MyChild</h1>
+  <nav class="tabs" aria-label="Main">
+    <button class="tab-btn active" data-tab="dashboard"><span class="tab-ico" aria-hidden="true">🏠</span><span class="tab-label" data-i18n="Today">Today</span></button>
+    <button class="tab-btn" data-tab="story"><span class="tab-ico" aria-hidden="true">📖</span><span class="tab-label" data-i18n="Story">Story</span></button>
+    <button class="tab-btn" data-tab="milestones"><span class="tab-ico" aria-hidden="true">⭐</span><span class="tab-label" data-i18n="Milestones">Milestones</span></button>
+    <button class="tab-btn" data-tab="tracking"><span class="tab-ico" aria-hidden="true">📈</span><span class="tab-label" data-i18n="Tracking">Tracking</span></button>
     <button class="tab-btn" data-tab="settings"><span class="tab-ico" aria-hidden="true">⚙️</span><span class="tab-label" data-i18n="Settings">Settings</span></button>
   </nav>
 </header>
 
 <main id="app">
+  <nav id="tracking-nav" class="segmented hidden" aria-label="Tracking">
+    <button data-tab="history" data-i18n="History">History</button>
+    <button data-tab="stats" data-i18n="Stats">Stats</button>
+    <button data-tab="competition" data-i18n="Competition">Competition</button>
+  </nav>
+
   <section id="tab-dashboard" class="tab-panel active">
     <div id="baby-info-bar" class="baby-info-bar hidden"></div>
     <div id="cards" class="cards"></div>
+    <div id="home-extras"></div>
+  </section>
+
+  <section id="tab-story" class="tab-panel">
+    <div id="story-head"></div>
+    <div id="story-body"></div>
+  </section>
+
+  <section id="tab-milestones" class="tab-panel">
+    <div id="milestones-body"></div>
   </section>
 
   <section id="tab-history" class="tab-panel">
@@ -83,13 +101,17 @@
             <option value="uk">UK</option>
           </select>
         </div>
-        <div id="profile-box" class="profile-box"></div>
-        <div class="section-heading"><h2 data-i18n="People">People</h2></div>
-        <div id="people-manager" class="people-manager"></div>
+        <div class="section-heading"><h2 data-i18n="My account">My account</h2></div>
+        <div id="account-box" class="push-box"></div>
+        <div id="profile-box" class="profile-box edit-only"></div>
+        <div class="section-heading edit-only"><h2 data-i18n="People">People</h2></div>
+        <div id="people-manager" class="people-manager edit-only"></div>
         <div class="section-heading"><h2 data-i18n="Push notifications">Push notifications</h2></div>
         <div id="push-box" class="push-box"></div>
+        <div class="section-heading edit-only"><h2 data-i18n="Your data">Your data</h2></div>
+        <div id="data-box" class="push-box edit-only"></div>
       </div>
-      <div class="settings-col">
+      <div class="settings-col edit-only">
         <div class="section-heading">
           <h2 data-i18n="Chore types">Chore types</h2>
           <button id="add-chore-type-btn" class="btn secondary" data-i18n="+ Add">+ Add</button>
@@ -140,8 +162,25 @@
   </div>
 </div>
 
+<button id="add-moment-btn" class="fab" type="button"><span aria-hidden="true">＋</span> <span data-i18n="Moment">Moment</span></button>
+
+<div id="moment-modal-backdrop" class="modal-backdrop hidden">
+  <div class="modal moment-modal" role="dialog" aria-modal="true" aria-labelledby="moment-modal-title">
+    <div class="modal-header">
+      <h2 id="moment-modal-title"></h2>
+      <button id="moment-modal-close" class="icon-btn" type="button" aria-label="Close">✕</button>
+    </div>
+    <form id="moment-form"></form>
+  </div>
+</div>
+
+<div id="lightbox" class="lightbox hidden" role="dialog" aria-modal="true" aria-label="Photo"></div>
+
+<div id="action-toast" class="toast action-toast hidden" role="status"></div>
 <div id="toast" class="toast hidden"></div>
 
 <script src="/static/app.js?v={{ asset_version }}"></script>
+<script src="/static/mychild.js?v={{ asset_version }}"></script>
+<script src="/static/account.js?v={{ asset_version }}"></script>
 </body>
 </html>

@@ -2,18 +2,28 @@
   "config": {
     "step": {
       "user": {
-        "title": "Connect to Baby Monitor",
-        "description": "Enter the address of your self-hosted Baby Monitor server, e.g. http://192.168.1.50:8000",
+        "title": "Connect to MyChild",
+        "description": "Enter the address of your MyChild server, e.g. http://192.168.1.50:8000, and an API key created there under Settings → My account → API keys.",
         "data": {
-          "base_url": "Server URL"
+          "base_url": "Server URL",
+          "api_key": "API key"
+        }
+      },
+      "reauth_confirm": {
+        "title": "New API key needed",
+        "description": "MyChild now needs an API key. Create one in the app under Settings → My account → API keys and paste it here.",
+        "data": {
+          "api_key": "API key"
         }
       }
     },
     "error": {
-      "cannot_connect": "Could not reach the server at that address. Check the URL and that the container is running."
+      "cannot_connect": "Could not reach the server at that address. Check the URL and that the container is running.",
+      "invalid_auth": "The server did not accept this API key."
     },
     "abort": {
-      "already_configured": "This Baby Monitor server is already configured."
+      "already_configured": "This MyChild server is already configured.",
+      "reauth_successful": "The new API key works."
     }
   },
   "options": {
@@ -28,15 +38,29 @@
   },
   "entity": {
     "sensor": {
-      "baby_age": { "name": "Age" },
-      "last_event": { "name": "{chore_type} last event" },
-      "next_due": { "name": "{chore_type} next due" },
-      "field_today": { "name": "{chore_type} {field} today" }
+      "baby_age": {
+        "name": "Age"
+      },
+      "last_event": {
+        "name": "{chore_type} last event"
+      },
+      "next_due": {
+        "name": "{chore_type} next due"
+      },
+      "field_today": {
+        "name": "{chore_type} {field} today"
+      }
     },
     "button": {
-      "quick_action": { "name": "{chore_type} {action}" },
-      "start": { "name": "Start {chore_type}" },
-      "end": { "name": "End {chore_type}" }
+      "quick_action": {
+        "name": "{chore_type} {action}"
+      },
+      "start": {
+        "name": "Start {chore_type}"
+      },
+      "end": {
+        "name": "End {chore_type}"
+      }
     }
   }
 }

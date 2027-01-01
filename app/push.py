@@ -36,7 +36,7 @@ from datetime import datetime, timedelta, timezone
 
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import ec
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 from py_vapid import Vapid
 from pywebpush import WebPushException, webpush
 from sqlalchemy import select
@@ -52,6 +52,7 @@ from app.api import (
     _reminder_enabled,
     _set_setting,
 )
+from app.auth import current
 from app.db import SessionLocal, get_db
 from app.models import PushSubscription, Setting, as_utc
 from app.schemas import PushAck, PushEndpoint, PushPreferences, PushResubscribe, PushSubscribe, PushTest
@@ -331,7 +332,7 @@ def push_config():
 
 
 @router.post("/subscribe")
-def subscribe(body: PushSubscribe, db: Session = Depends(get_db)):
+def subscribe(body: PushSubscribe, request: Request, db: Session = Depends(get_db)):
     sub = _get_sub(db, body.endpoint)
     if sub is None:
         sub = PushSubscription(endpoint=body.endpoint, muted_types=[])
@@ -342,12 +343,13 @@ def subscribe(body: PushSubscribe, db: Session = Depends(get_db)):
     sub.auth = body.keys.auth
     if body.lang:
         sub.lang = body.lang
+    sub.token_id = current(request).token_id
     db.commit()
     return _prefs(sub)
 
 
 @router.post("/resubscribe")
-def resubscribe(body: PushResubscribe, db: Session = Depends(get_db)):
+def resubscribe(body: PushResubscribe, request: Request, db: Session = Depends(get_db)):
     """The browser rotated this device's subscription (the service worker's
     `pushsubscriptionchange`): carry the device's choices over to the new one
     instead of silently going quiet."""
@@ -360,14 +362,19 @@ def resubscribe(body: PushResubscribe, db: Session = Depends(get_db)):
     sub.endpoint = body.endpoint
     sub.p256dh = body.keys.p256dh
     sub.auth = body.keys.auth
+    sub.token_id = current(request).token_id
     db.commit()
     _record("resubscribed", None, sub.id, "browser rotated the push subscription")
     return _prefs(sub)
 
 
 @router.post("/state")
-def state(body: PushEndpoint, db: Session = Depends(get_db)):
+def state(body: PushEndpoint, request: Request, db: Session = Depends(get_db)):
     sub = _get_sub(db, body.endpoint)
+    token_id = current(request).token_id
+    if sub is not None and sub.token_id != token_id:  # signed in again, or from before logins
+        sub.token_id = token_id
+        db.commit()
     return _prefs(sub) if sub else {"subscribed": False, "muted_types": []}
 
 
@@ -420,7 +427,7 @@ def _deferred_test(sub_id: int) -> None:
 
 
 def _test_payload(sub: PushSubscription) -> dict:
-    title = "👶 Baby Monitor"
+    title = "👶 MyChild"
     body = "Сповіщення працюють" if sub.lang == "uk" else "Notifications are working"
     return {"title": title, "body": body, "tag": "test", "url": "/", "nid": f"test|{time.time():.0f}", "sid": sub.id, "renotify": True}
 

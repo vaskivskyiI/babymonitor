@@ -1,4 +1,5 @@
 import asyncio
+import logging
 import time
 
 from fastapi import FastAPI, Request
@@ -7,17 +8,28 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
 from app.api import router as api_router
+from app.auth import AuthMiddleware
+from app.auth import router as auth_router
+from app.backup import router as backup_router
 from app.chore_types.base import REGISTRY, load_builtin_types
 from app.db import SessionLocal, init_db
+from app.media import router as media_router
 from app.models import ChoreTypeMeta, QuickActionDef
+from app.moments import purge_expired
+from app.moments import router as moments_router
 from app.push import ensure_vapid_keys, reminder_loop
 from app.push import router as push_router
 
 load_builtin_types()
 
-app = FastAPI(title="Baby Monitor")
+app = FastAPI(title="MyChild")
+app.add_middleware(AuthMiddleware)
+app.include_router(auth_router)
 app.include_router(api_router)
 app.include_router(push_router)
+app.include_router(moments_router)
+app.include_router(media_router)
+app.include_router(backup_router)
 app.mount("/static", StaticFiles(directory="app/static"), name="static")
 templates = Jinja2Templates(directory="app/templates")
 
@@ -81,6 +93,23 @@ def _seed_feeding_quick_actions() -> None:
         db.close()
 
 
+def _purge() -> None:
+    db = SessionLocal()
+    try:
+        purge_expired(db)
+    finally:
+        db.close()
+
+
+async def _purge_loop() -> None:
+    while True:
+        try:
+            await asyncio.to_thread(_purge)
+        except Exception:
+            logging.getLogger("babymonitor").exception("cleanup of old deleted items failed")
+        await asyncio.sleep(24 * 3600)
+
+
 @app.on_event("startup")
 async def on_startup():
     init_db()
@@ -89,6 +118,7 @@ async def on_startup():
     ensure_vapid_keys()
     # keep a reference so the loop isn't garbage-collected
     app.state.reminder_task = asyncio.create_task(reminder_loop())
+    app.state.purge_task = asyncio.create_task(_purge_loop())
 
 
 @app.get("/", response_class=HTMLResponse)

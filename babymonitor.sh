@@ -18,7 +18,7 @@ POD_NAME="${POD_NAME:-babymonitor}"
 # Default runtime settings
 APP_PORT="${APP_PORT:-8000}"
 
-# Persistent data path (SQLite db lives here)
+# Persistent data path (SQLite db, photos and videos live here)
 DATA_DIR="${DATA_DIR:-$HOME/podman_data/babymonitor}"
 
 # Optional env file (not required - the app is configured via its own UI,
@@ -62,7 +62,7 @@ podman pod create \
   --name "$POD_NAME" \
   -p "$APP_PORT:8000"
 
-echo "👶 Starting Baby Monitor..."
+echo "👶 Starting MyChild..."
 podman run -d \
   --name babymonitor \
   --pod "$POD_NAME" \
@@ -74,12 +74,13 @@ podman run -d \
   --health-start-period 10s \
   -e TZ="$TZ" \
   ${VAPID_SUBJECT:+-e VAPID_SUBJECT="$VAPID_SUBJECT"} \
+  ${MAX_UPLOAD_MB:+-e MAX_UPLOAD_MB="$MAX_UPLOAD_MB"} \
   -v "$DATA_DIR:/data:Z" \
   -v /etc/localtime:/etc/localtime:ro \
   "$IMAGE"
 
 echo ""
-echo "✅ Baby Monitor is running at: http://localhost:$APP_PORT"
+echo "✅ MyChild is running at: http://localhost:$APP_PORT"
 echo ""
 echo "💾 Persistent folder"
 echo "   Data: $DATA_DIR"

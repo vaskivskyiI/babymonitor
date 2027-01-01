@@ -1,6 +1,8 @@
+import uuid
+from datetime import date as date_type
 from datetime import datetime, timezone
 
-from sqlalchemy import JSON, Boolean, DateTime, Float, ForeignKey, Integer, String, Text
+from sqlalchemy import JSON, Boolean, Date, DateTime, Float, ForeignKey, Integer, String, Text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db import Base
@@ -21,10 +23,9 @@ def as_utc(dt: datetime | None) -> datetime | None:
 
 
 class Person(Base):
-    """A household member events can be attributed to (e.g. "Igor",
-    "partner"). Deliberately simple - no accounts/auth, just a name and a
-    color for UI badges. Each device remembers its own default person via a
-    cookie (not stored server-side, since it's per-device, not global)."""
+    """A household member events can be attributed to: a name and a color for
+    UI badges. A person who uses the app has an Account; one who doesn't (a
+    nanny, a past entry) can still be picked as the author."""
 
     __tablename__ = "people"
 
@@ -33,6 +34,34 @@ class Person(Base):
     color: Mapped[str | None] = mapped_column(String(16), nullable=True)
     sort_order: Mapped[int] = mapped_column(Integer, default=0)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class Account(Base):
+    """A login, always belonging to a person (see app/auth.py for the roles)."""
+
+    __tablename__ = "accounts"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    username: Mapped[str] = mapped_column(String(40), unique=True)  # lower case
+    password_hash: Mapped[str] = mapped_column(String(255))
+    role: Mapped[str] = mapped_column(String(16), default="member")  # admin | member | viewer
+    person_id: Mapped[int | None] = mapped_column(ForeignKey("people.id", ondelete="SET NULL"), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class AuthToken(Base):
+    """A signed-in browser ("session") or an API key ("key"). Only the hash of
+    the token is stored, so the database doesn't contain usable credentials."""
+
+    __tablename__ = "auth_tokens"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    account_id: Mapped[int] = mapped_column(ForeignKey("accounts.id", ondelete="CASCADE"), index=True)
+    kind: Mapped[str] = mapped_column(String(16))
+    name: Mapped[str] = mapped_column(String(120))
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    last_used_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
 class Event(Base):
@@ -73,6 +102,9 @@ class PushSubscription(Base):
     auth: Mapped[str] = mapped_column(String(255))
     lang: Mapped[str] = mapped_column(String(8), default="en")
     muted_types: Mapped[list] = mapped_column(JSON, default=list)
+    # the signed-in browser it belongs to; signing that out removes it. Empty
+    # for devices registered before logins existed, until they next sign in.
+    token_id: Mapped[int | None] = mapped_column(Integer, nullable=True, index=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
@@ -126,3 +158,71 @@ class QuickActionDef(Base):
     target_field: Mapped[str] = mapped_column(String(64))
     value: Mapped[float] = mapped_column(Float)
     sort_order: Mapped[int] = mapped_column(Integer, default=0)
+
+
+def new_uid() -> str:
+    return uuid.uuid4().hex
+
+
+class Moment(Base):
+    """Something worth remembering: a milestone, a story, a funny quote, a
+    doctor's visit... One table for all of them - `kind` says which, and a
+    milestone from the built-in list (app/milestones.py) also carries its
+    `catalog_key`.
+
+    `date` is a plain calendar day (not an instant): "first steps on 3 May"
+    must stay 3 May whatever timezone it's looked at from. `date_precision`
+    allows for "sometime in May" when filling in the past."""
+
+    __tablename__ = "moments"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    # stable across servers, so importing the same backup twice adds nothing
+    uid: Mapped[str] = mapped_column(String(32), unique=True, default=new_uid)
+    kind: Mapped[str] = mapped_column(String(32), index=True)
+    catalog_key: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
+    category: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    title: Mapped[str | None] = mapped_column(String(300), nullable=True)
+    story: Mapped[str | None] = mapped_column(Text, nullable=True)
+    place: Mapped[str | None] = mapped_column(String(300), nullable=True)
+    date: Mapped[date_type] = mapped_column(Date, index=True)
+    time: Mapped[str | None] = mapped_column(String(5), nullable=True)  # "HH:MM"
+    date_precision: Mapped[str] = mapped_column(String(8), default="day")  # day | month | year
+    favorite: Mapped[bool] = mapped_column(Boolean, default=False)
+    person_id: Mapped[int | None] = mapped_column(
+        ForeignKey("people.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+    # deleted moments stay restorable for a while (see moments.purge_expired)
+    deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class Media(Base):
+    """A photo, video or PDF. The original file is kept untouched in
+    MEDIA_DIR as `<uid>.<ext>`, next to a generated `<uid>.thumb.jpg` and, for
+    photos, a screen-sized `<uid>.view.jpg`."""
+
+    __tablename__ = "media"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    uid: Mapped[str] = mapped_column(String(32), unique=True, default=new_uid)
+    moment_id: Mapped[int | None] = mapped_column(
+        ForeignKey("moments.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    kind: Mapped[str] = mapped_column(String(16))  # image | video | document
+    mime: Mapped[str] = mapped_column(String(64))
+    ext: Mapped[str] = mapped_column(String(8))
+    filename: Mapped[str | None] = mapped_column(String(300), nullable=True)
+    size: Mapped[int] = mapped_column(Integer, default=0)
+    width: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    height: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    # local time the picture was taken, from EXIF: "YYYY-MM-DDTHH:MM"
+    taken_at: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    has_thumb: Mapped[bool] = mapped_column(Boolean, default=False)
+    has_view: Mapped[bool] = mapped_column(Boolean, default=False)
+    sort_order: Mapped[int] = mapped_column(Integer, default=0)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    # not attached to a moment since then (upload never saved, or removed from
+    # its moment); the file is cleaned up after a grace period
+    detached_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True, default=utcnow)

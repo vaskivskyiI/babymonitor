@@ -1,4 +1,6 @@
-// Baby Monitor frontend - vanilla JS, no build step, no external deps.
+// MyChild frontend: app shell, settings and the everyday tracking (dashboard,
+// history, stats, competition). Milestones, the story and photos are in
+// mychild.js. Vanilla JS, no build step, no external deps.
 
 // ---------- cookies ----------
 
@@ -459,15 +461,7 @@ function setLang(lang) {
   applyStaticTranslations();
   syncPushLang();
   loadDashboard();
-  const activeTab = document.querySelector(".tab-btn.active").dataset.tab;
-  if (activeTab === "history") loadHistory();
-  if (activeTab === "settings") loadSettings();
-  if (activeTab === "competition") loadCompetition();
-  if (activeTab === "stats") {
-    const detailVisible = !document.getElementById("stats-detail").classList.contains("hidden");
-    if (detailVisible) loadStats();
-    else loadStatsOverview();
-  }
+  loadTab(state.tab);
 }
 
 // Static (load-time, never-rebuilt) chrome text - tab labels, section
@@ -482,6 +476,8 @@ function applyStaticTranslations() {
 }
 
 const state = {
+  tab: "dashboard",
+  trackingTab: "history",
   choreTypes: [],
   currentEdit: null, // {mode: 'create'|'edit', choreType, eventId}
   profile: null,
@@ -499,17 +495,13 @@ const state = {
   stats: { key: null, days: getCookie("bm_stats_days") || "90", forecast: getCookie("bm_stats_forecast") || "0" },
 };
 
-// This device's default person (cookie, not server-side - each device/
-// browser remembers who's usually logging from it). null = unassigned.
+// Who is signed in (see account.js): entries are attributed to them by
+// default, and a viewer can look at everything but change nothing.
 function currentPersonId() {
-  const raw = getCookie("bm_person_id");
-  return raw ? Number(raw) : null;
+  return state.me?.person_id ?? null;
 }
 
-function setCurrentPersonId(id) {
-  if (id == null || id === "") setCookie("bm_person_id", "");
-  else setCookie("bm_person_id", String(id));
-}
+const canEdit = () => state.me?.role !== "viewer";
 
 function personName(id) {
   const p = state.people.find((p) => p.id === id);
@@ -518,15 +510,25 @@ function personName(id) {
 
 // ---------- helpers ----------
 
+// The server's own explanation when it gave one, else the raw answer.
+function errorText(status, body) {
+  try {
+    const { detail } = JSON.parse(body);
+    if (typeof detail === "string") return t(detail);
+  } catch (err) {
+    /* not JSON */
+  }
+  return `${status}: ${body}`;
+}
+
 async function api(path, opts = {}) {
   const res = await fetch(path, {
-    headers: { "Content-Type": "application/json" },
+    // the server refuses changes without X-Requested-With (see app/auth.py)
+    headers: { "Content-Type": "application/json", "X-Requested-With": "MyChild" },
     ...opts,
   });
-  if (!res.ok) {
-    const text = await res.text();
-    throw new Error(`${res.status}: ${text}`);
-  }
+  if (res.status === 401) sessionEnded();
+  if (!res.ok) throw new Error(errorText(res.status, await res.text()));
   if (res.status === 204) return null;
   return res.json();
 }
@@ -591,19 +593,46 @@ function fromLocalInputValue(str) {
 
 // ---------- tabs ----------
 
-function initTabs() {
-  document.querySelectorAll(".tab-btn").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      document.querySelectorAll(".tab-btn").forEach((b) => b.classList.remove("active"));
-      document.querySelectorAll(".tab-panel").forEach((p) => p.classList.remove("active"));
-      btn.classList.add("active");
-      document.getElementById(`tab-${btn.dataset.tab}`).classList.add("active");
-      if (btn.dataset.tab === "history") loadHistory();
-      if (btn.dataset.tab === "stats") showStatsOverview();
-      if (btn.dataset.tab === "competition") loadCompetition();
-      if (btn.dataset.tab === "settings") loadSettings();
-    });
+// History, Stats and Competition live together under "Tracking" in the main
+// navigation, with their own switcher.
+const TRACKING_TABS = ["history", "stats", "competition"];
+
+function loadTab(name) {
+  if (name === "story") loadStory();
+  if (name === "milestones") loadMilestones();
+  if (name === "history") loadHistory();
+  if (name === "stats") {
+    if (document.getElementById("stats-detail").classList.contains("hidden")) loadStatsOverview();
+    else loadStats();
+  }
+  if (name === "competition") loadCompetition();
+  if (name === "settings") loadSettings();
+}
+
+function showTab(name) {
+  if (name === "tracking") name = state.trackingTab;
+  if (!document.getElementById(`tab-${name}`)) name = "dashboard";
+  const tracking = TRACKING_TABS.includes(name);
+  if (tracking) state.trackingTab = name;
+  const again = state.tab === name;
+  state.tab = name;
+  document.querySelectorAll(".tab-panel").forEach((p) => p.classList.toggle("active", p.id === `tab-${name}`));
+  document.querySelectorAll("[data-tab]").forEach((b) => {
+    const on = b.dataset.tab === name || (tracking && b.dataset.tab === "tracking");
+    b.classList.toggle("active", on);
+    if (on) b.setAttribute("aria-current", "page");
+    else b.removeAttribute("aria-current");
   });
+  document.getElementById("tracking-nav").classList.toggle("hidden", !tracking);
+  document.getElementById("add-moment-btn").classList.toggle("hidden", tracking || name === "settings");
+  history.replaceState(null, "", name === "dashboard" ? location.pathname : `#${name}`);
+  if (!again) window.scrollTo(0, 0);
+  if (name === "stats") showStatsOverview();
+  else loadTab(name);
+}
+
+function initTabs() {
+  document.querySelectorAll("[data-tab]").forEach((btn) => btn.addEventListener("click", () => showTab(btn.dataset.tab)));
 }
 
 // ---------- dashboard ----------
@@ -618,7 +647,7 @@ function choreType(key) {
 
 function fmtAge(days) {
   if (days == null) return null;
-  const u = state.lang === "uk" ? { d: "д", w: "тиж", mo: "міс" } : { d: "d", w: "w", mo: "mo" };
+  const u = state.lang === "uk" ? { d: "д", w: "тиж", mo: "міс", y: "р" } : { d: "d", w: "w", mo: "mo", y: "y" };
   if (days < 0) return `due in ${Math.abs(days)}${u.d}`;
   if (days < 14) return `${days}${u.d}`;
   if (days < 70) {
@@ -627,6 +656,11 @@ function fmtAge(days) {
     return d ? `${w}${u.w} ${d}${u.d}` : `${w}${u.w}`;
   }
   const months = days / 30.44;
+  if (months >= 24) {
+    const y = Math.floor(days / 365.25);
+    const m = Math.floor((days - y * 365.25) / 30.44);
+    return m ? `${y}${u.y} ${m}${u.mo}` : `${y}${u.y}`;
+  }
   return `${months.toFixed(months < 10 ? 1 : 0)}${u.mo}`;
 }
 
@@ -901,6 +935,7 @@ async function setNextDue(key, date) {
 }
 
 async function openDueModal(s) {
+  if (!canEdit()) return;
   document.getElementById("due-modal-title").textContent = `${s.icon} ${t(s.label)}`;
   const presets = await rankedPresets(`due:${s.chore_type}`, [30, 60, 120, 180, 240, 300, 360], 7);
   const presetLabel = (m) => (m < 60 ? `${m}${t("min")}` : m % 60 === 0 ? `${m / 60}h` : `${Math.floor(m / 60)}h ${m % 60}${t("min")}`);
@@ -1226,6 +1261,7 @@ async function promptFeedAmount(ev) {
 // logged without any amount, ask once (until dismissed).
 let askBusy = false;
 async function maybePromptMissingAmount(statuses) {
+  if (!canEdit()) return;
   const wasFirst = amountFirstCheck;
   amountFirstCheck = false;
   if (askBusy || !document.getElementById("modal-backdrop").classList.contains("hidden")) return;
@@ -1499,11 +1535,11 @@ function downloadAlarmICS(title, dueIso) {
   const pad = (n) => String(n).padStart(2, "0");
   const fmt = (d) =>
     `${d.getUTCFullYear()}${pad(d.getUTCMonth() + 1)}${pad(d.getUTCDate())}T${pad(d.getUTCHours())}${pad(d.getUTCMinutes())}${pad(d.getUTCSeconds())}Z`;
-  const summary = `${title} due - Baby Monitor`;
+  const summary = `${title} due - MyChild`;
   const lines = [
     "BEGIN:VCALENDAR",
     "VERSION:2.0",
-    "PRODID:-//Baby Monitor//EN",
+    "PRODID:-//MyChild//EN",
     "BEGIN:VEVENT",
     `UID:babymonitor-${Date.now()}@local`,
     `DTSTAMP:${fmt(new Date())}`,
@@ -1522,7 +1558,7 @@ function downloadAlarmICS(title, dueIso) {
   const url = URL.createObjectURL(blob);
   const a = document.createElement("a");
   a.href = url;
-  a.download = "babymonitor-alarm.ics";
+  a.download = "mychild-alarm.ics";
   document.body.appendChild(a);
   a.click();
   a.remove();
@@ -1754,6 +1790,7 @@ document.getElementById("modal-form").addEventListener("change", (e) => {
 });
 
 function openForm(choreTypeKey, mode, event) {
+  if (!canEdit()) return;
   const ct = choreType(choreTypeKey);
   state.currentEdit = { mode, choreType: choreTypeKey, eventId: event ? event.id : null };
   // local to this modal session - never read state.currentEdit for saves,
@@ -1896,16 +1933,13 @@ async function deleteEvent(id) {
 function refreshCurrentView() {
   // chore types carry the usage-ranked quick-action amounts (e.g. water)
   loadChoreTypes().then(loadDashboard);
-  const activeTab = document.querySelector(".tab-btn.active").dataset.tab;
-  if (activeTab === "history") loadHistory();
-  if (activeTab === "stats") {
-    const detailVisible = !document.getElementById("stats-detail").classList.contains("hidden");
-    if (detailVisible) loadStats();
-    else loadStatsOverview();
-  }
+  if (state.tab !== "settings" && state.tab !== "competition") loadTab(state.tab);
 }
 
 // ---------- history ----------
+
+const HISTORY_PAGE = 200;
+let historyShown = HISTORY_PAGE;
 
 async function loadHistory() {
   const select = document.getElementById("history-filter");
@@ -1922,10 +1956,12 @@ async function loadHistory() {
     select.value = selected;
   }
   const type = select.value;
-  const events = await api(`/api/events${type ? `?chore_type=${type}` : ""}`);
+  const events = await api(`/api/events?limit=${historyShown + 1}${type ? `&chore_type=${type}` : ""}`);
   // Defensive: always show newest-first by actual event time, regardless of
   // insertion order or any backend sort quirks (e.g. backdated entries).
   events.sort((a, b) => new Date(b.timestamp) - new Date(a.timestamp));
+  const more = events.length > historyShown;
+  if (more) events.pop(); // only asked for to know there is more
   const list = document.getElementById("history-list");
   list.innerHTML = "";
   const locale = state.lang === "uk" ? "uk-UA" : undefined;
@@ -1961,10 +1997,24 @@ async function loadHistory() {
     list.appendChild(item);
   });
   if (!events.length) list.innerHTML = `<p style="color:var(--muted)">${t("No events yet.")}</p>`;
+  if (more) {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "btn secondary";
+    btn.textContent = t("Show older");
+    btn.onclick = () => {
+      historyShown += HISTORY_PAGE;
+      loadHistory();
+    };
+    list.appendChild(btn);
+  }
 }
 
 document.addEventListener("DOMContentLoaded", () => {
-  document.getElementById("history-filter").addEventListener("change", loadHistory);
+  document.getElementById("history-filter").addEventListener("change", () => {
+    historyShown = HISTORY_PAGE;
+    loadHistory();
+  });
   document.getElementById("history-refresh").addEventListener("click", loadHistory);
 });
 
@@ -3727,7 +3777,8 @@ function detectedTimezone() {
 // no manual entry needed. Safe to call often; it's a no-op once they match.
 async function syncTimezone(profile) {
   const detected = detectedTimezone();
-  if (!detected || detected === profile.timezone) return profile;
+  // a grandparent abroad must not move the day boundaries
+  if (!canEdit() || !detected || detected === profile.timezone) return profile;
   try {
     return await api("/api/profile", {
       method: "PUT",
@@ -4071,77 +4122,6 @@ document.getElementById("ct-modal-close").addEventListener("click", closeChoreTy
 document.getElementById("ct-modal-backdrop").addEventListener("click", (e) => {
   if (e.target.id === "ct-modal-backdrop") closeChoreTypeModal();
 });
-
-// ---------- people ----------
-
-async function loadPeopleSettings() {
-  const box = document.getElementById("people-manager");
-  box.innerHTML = "";
-
-  state.people.forEach((p) => {
-    const row = document.createElement("div");
-    row.className = "person-row";
-    row.innerHTML = `
-      <input type="text" class="person-name-input" value="${esc(p.name)}">
-      <button type="button" class="icon-btn person-delete-btn" title="${t("Delete")}">🗑️</button>
-    `;
-    const input = row.querySelector(".person-name-input");
-    input.addEventListener("change", async () => {
-      const name = input.value.trim();
-      if (!name) {
-        input.value = p.name;
-        return;
-      }
-      await api(`/api/people/${p.id}`, { method: "PUT", body: JSON.stringify({ name }) });
-      await loadPeople();
-    });
-    row.querySelector(".person-delete-btn").addEventListener("click", async () => {
-      if (!confirm(`${t("Delete")} "${p.name}"? ${t("Their logged events stay, just unassigned.")}`)) return;
-      await api(`/api/people/${p.id}`, { method: "DELETE" });
-      await loadPeople();
-      loadPeopleSettings();
-    });
-    box.appendChild(row);
-  });
-
-  const addRow = document.createElement("div");
-  addRow.className = "row";
-  addRow.innerHTML = `
-    <input type="text" id="new-person-name" placeholder="${t("Add person")}">
-    <button type="button" class="btn secondary" id="add-person-btn">${t("+ Add")}</button>
-  `;
-  box.appendChild(addRow);
-  const nameInput = document.getElementById("new-person-name");
-  const addPerson = async () => {
-    const name = nameInput.value.trim();
-    if (!name) return;
-    await api("/api/people", { method: "POST", body: JSON.stringify({ name }) });
-    await loadPeople();
-    loadPeopleSettings();
-  };
-  document.getElementById("add-person-btn").addEventListener("click", addPerson);
-  nameInput.addEventListener("keydown", (e) => {
-    if (e.key === "Enter") {
-      e.preventDefault();
-      addPerson();
-    }
-  });
-
-  const deviceRow = document.createElement("div");
-  deviceRow.className = "settings-row";
-  deviceRow.innerHTML = `
-    <div>${t("This device belongs to")}</div>
-    <select id="device-person-select">
-      <option value="">${t("Unassigned")}</option>
-      ${state.people.map((p) => `<option value="${p.id}">${p.name}</option>`).join("")}
-    </select>
-  `;
-  box.appendChild(deviceRow);
-  const devSelect = deviceRow.querySelector("#device-person-select");
-  const cur = currentPersonId();
-  if (cur != null) devSelect.value = String(cur);
-  devSelect.addEventListener("change", () => setCurrentPersonId(devSelect.value));
-}
 
 // ---------- push notifications ----------
 //
@@ -4494,14 +4474,17 @@ async function refreshPushStatus() {
 // ---------- settings ----------
 
 async function loadSettings() {
-  await loadProfile();
-  await loadPeople();
-  loadPeopleSettings();
-  await Promise.all([loadChoreTypesManager(), loadCompetitionConfig()]);
+  loadAccountSettings();
+  if (canEdit()) {
+    await loadProfile();
+    await loadPeople();
+    loadPeopleSettings();
+    await Promise.all([loadChoreTypesManager(), loadCompetitionConfig(), loadDataSettings()]);
+  }
   await loadPushState();
   if (state.push && state.push.subscribed) await loadPushStatus();
   renderPushBox();
-  renderTypeCards();
+  if (canEdit()) renderTypeCards();
 }
 
 // One row per chore type: master reminder on/off, the interval, how many
@@ -4541,16 +4524,19 @@ async function loadPeople() {
 }
 
 initTabs();
-(async function init() {
+
+// Called by account.js once someone is signed in.
+async function startApp() {
   await Promise.all([loadChoreTypes(), loadPeople()]);
   await loadDashboard();
+  loadHomeExtras();
   setInterval(loadDashboard, 30000);
   // If this browser is subscribed but the server has lost it (database reset,
   // subscription rotated), quietly register it again - otherwise reminders
   // stop without any sign of it until Settings is next opened.
   loadPushState();
   setInterval(refreshPushStatus, 15000);
-})();
+}
 
 if ("serviceWorker" in navigator) {
   window.addEventListener("load", () => {

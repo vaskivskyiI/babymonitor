@@ -3,41 +3,44 @@ import os
 
 from PIL import Image, ImageDraw
 
-BG = (99, 102, 241, 255)  # #6366f1
+BG = (108, 92, 231, 255)  # #6c5ce7
 FG = (255, 255, 255, 255)
 
 
-def _draw_bottle(draw: ImageDraw.ImageDraw, ox: float, oy: float, s: float, color) -> None:
-    def pt(x, y):
-        return (ox + x * s, oy + y * s)
+def _draw_child(draw: ImageDraw.ImageDraw, ox: float, oy: float, s: float) -> None:
+    """A smiling face with a curl, on a 192-unit grid (same as icon.svg)."""
 
-    draw.rounded_rectangle([*pt(82, 30), *pt(110, 44)], radius=4 * s, fill=color)
-    draw.rounded_rectangle([*pt(86, 42), *pt(106, 54)], radius=3 * s, fill=color)
-    draw.rounded_rectangle([*pt(70, 58), *pt(122, 156)], radius=14 * s, fill=color)
+    def box(*xy):
+        return [v * s + (ox if i % 2 == 0 else oy) for i, v in enumerate(xy)]
+
+    for x in (48, 144):  # ears
+        draw.ellipse(box(x - 13, 91, x + 13, 117), fill=FG)
+    draw.ellipse(box(46, 54, 146, 154), fill=FG)
+    draw.arc(box(84, 28, 112, 62), 90, 380, fill=FG, width=round(8 * s))  # curl
+    for x in (78, 114):  # eyes
+        draw.ellipse(box(x - 6, 92, x + 6, 104), fill=BG)
+    draw.arc(box(76, 92, 116, 132), 25, 155, fill=BG, width=round(7 * s))  # smile
+
+
+def _render(size: int, scale: float, rounded: bool) -> Image.Image:
+    big = size * 4  # drawn large and scaled down for smooth edges
+    img = Image.new("RGBA", (big, big), (0, 0, 0, 0) if rounded else BG)
+    draw = ImageDraw.Draw(img)
+    if rounded:
+        draw.rounded_rectangle([0, 0, big, big], radius=int(big * 0.21), fill=BG)
+    pad = big * (1 - scale) / 2
+    _draw_child(draw, pad, pad, big * scale / 192)
+    return img.resize((size, size), Image.LANCZOS)
 
 
 def draw_icon(size: int) -> Image.Image:
     """'any' purpose icon: rounded-square badge, transparent outside it."""
-    img = Image.new("RGBA", (size, size), (0, 0, 0, 0))
-    draw = ImageDraw.Draw(img)
-    radius = int(size * 0.21)
-    draw.rounded_rectangle([0, 0, size, size], radius=radius, fill=BG)
-    s = size / 192
-    _draw_bottle(draw, 0, 0, s, FG)
-    draw.rectangle([0 + 70 * s, 0 + 96 * s, 0 + 122 * s, 0 + 104 * s], fill=BG)
-    return img
+    return _render(size, 1, True)
 
 
 def draw_icon_maskable(size: int) -> Image.Image:
     """Maskable icon: solid background edge-to-edge, content within the ~80% safe zone."""
-    img = Image.new("RGBA", (size, size), BG)
-    draw = ImageDraw.Draw(img)
-    safe = size * 0.8
-    pad = (size - safe) / 2
-    s = safe / 192
-    _draw_bottle(draw, pad, pad, s, FG)
-    draw.rectangle([pad + 70 * s, pad + 96 * s, pad + 122 * s, pad + 104 * s], fill=BG)
-    return img
+    return _render(size, 0.8, False)
 
 
 def main():

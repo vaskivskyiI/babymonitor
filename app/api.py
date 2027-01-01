@@ -14,7 +14,7 @@ from app import schedule as sched
 from app.custom_types import DynamicChoreType
 from app.db import get_db
 from app.feeding_guidance import feeding_guidance
-from app.models import ChoreTypeMeta, CustomChoreType, Event, Person, QuickActionDef, Setting, as_utc
+from app.models import Account, ChoreTypeMeta, CustomChoreType, Event, Moment, Person, QuickActionDef, Setting, as_utc
 from app.reference_ranges import (
     growth_band,
     growth_field,
@@ -353,10 +353,14 @@ def delete_person(person_id: int, db: Session = Depends(get_db)):
     row = db.get(Person, person_id)
     if row is None:
         raise HTTPException(404, "Person not found")
+    if db.execute(select(Account.id).where(Account.person_id == person_id)).first():
+        raise HTTPException(409, "This person has a login - an admin has to remove that first")
     # events keep their history - just drop the attribution rather than
     # deleting logged chores when a person is removed
     for e in db.execute(select(Event).where(Event.person_id == person_id)).scalars().all():
         e.person_id = None
+    for m in db.execute(select(Moment).where(Moment.person_id == person_id)).scalars().all():
+        m.person_id = None
     db.delete(row)
     db.commit()
     return {"ok": True}
@@ -834,7 +838,7 @@ def list_events(
     chore_type: str | None = None,
     since: datetime | None = None,
     until: datetime | None = None,
-    limit: int = Query(100, le=1000),
+    limit: int = Query(100, le=20000),
     db: Session = Depends(get_db),
 ):
     stmt = select(Event).order_by(Event.timestamp.desc()).limit(limit)
