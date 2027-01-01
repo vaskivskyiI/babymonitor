@@ -2,7 +2,7 @@
 // and faster repeat loads. API requests always go to the network - this
 // app's data must stay live (offline.js remembers it for when there is no
 // connection).
-const CACHE_NAME = "mychild-shell-v15";
+const CACHE_NAME = "mychild-shell-v16";
 const KEPT = "mychild-data"; // what offline.js remembers for when there is no connection
 const SHELL_ASSETS = [
   "/",
@@ -14,6 +14,7 @@ const SHELL_ASSETS = [
   "/static/health.js",
   "/static/summary.js",
   "/static/look.js",
+  "/static/years.js",
   "/static/book.js",
   "/static/import.js",
   "/static/immich.js",

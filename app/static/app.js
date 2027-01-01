@@ -3824,6 +3824,7 @@ Object.assign(I18N.uk, {
   "💉 Vaccinations, the evening before": "💉 Щеплення, ввечері напередодні",
   "🩺 Doctor's visits, the evening before and 2 hours ahead": "🩺 Візити до лікаря, ввечері напередодні та за 2 години",
   "💭 A memory from this day in earlier years": "💭 Спогад про цей день у минулі роки",
+  "🎄 First holidays and your traditions, a week ahead": "🎄 Перші свята й ваші традиції, за тиждень",
   "📊 The week in numbers, Mondays at 9:00": "📊 Тиждень у цифрах, щопонеділка о 9:00",
   "The time is in the future": "Час у майбутньому",
   "The end is before the start": "Кінець раніше за початок",
@@ -4411,7 +4412,7 @@ function tp(key, en) {
 
 function pushLogLine(e) {
   const ct = e.key && choreType(e.key);
-  const what = ct ? `${esc(ct.icon)} ` : e.key && e.key.startsWith("health") ? "🩺 " : { memories: "💭 ", weekly_summary: "📊 " }[e.key] || "";
+  const what = ct ? `${esc(ct.icon)} ` : e.key && e.key.startsWith("health") ? "🩺 " : { memories: "💭 ", weekly_summary: "📊 ", special_days: "🎄 " }[e.key] || "";
   const kind = tp(`push log: ${e.kind}`, PUSH_LOG_EN[e.kind] || e.kind);
   const detail = e.detail && !/^due /.test(e.detail) ? ` (${esc(e.detail)})` : "";
   return `<div class="push-log-row ${e.kind === "error" || e.kind === "gone" ? "bad" : e.kind === "received" ? "good" : ""}">
@@ -4424,6 +4425,7 @@ const HEALTH_PUSH = [
   ["health_vaccine", "💉 Vaccinations, the evening before"],
   ["health_appointment", "🩺 Doctor's visits, the evening before and 2 hours ahead"],
   ["memories", "💭 A memory from this day in earlier years"],
+  ["special_days", "🎄 First holidays and your traditions, a week ahead"],
   ["weekly_summary", "📊 The week in numbers, Mondays at 9:00"],
 ];
 

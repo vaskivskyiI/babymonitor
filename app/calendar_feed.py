@@ -1,5 +1,6 @@
 """
-Planned vaccinations and visits for the phone's own calendar, as iCalendar
+Planned vaccinations, visits and special days (birthdays, first holidays,
+traditions) for the phone's own calendar, as iCalendar
 (RFC 5545): one at a time, or all of them at a secret address that a calendar
 app subscribes to and refreshes by itself.
 
@@ -19,10 +20,12 @@ from app.api import _get_profile_dict, _profile_timezone
 from app.auth import identify
 from app.db import get_db
 from app.models import Child, HealthRecord, as_utc, utcnow
+from app.traditions import special_days
 
 router = APIRouter()
 
 KEEP_DAYS = 365  # past visits stay in the calendar that long
+AHEAD_DAYS = 2 * 366  # special days; the app fetches the later ones in time
 DOSE = {"en": "dose", "uk": "доза"}
 
 
@@ -77,7 +80,21 @@ def _event(r: HealthRecord, child: str | None, tz, lang: str) -> list[str]:
     ]
 
 
-def _calendar(db: Session, records: list[HealthRecord], lang: str, filename: str) -> Response:
+def _special(x: dict, lang: str) -> list[str]:
+    title = f"{x['icon']} {x['child'] + ': ' if x['child'] else ''}{x['uk' if lang == 'uk' else 'en']}"
+    return [
+        "BEGIN:VEVENT",
+        f"UID:{x['uid']}@mychild",
+        f"DTSTAMP:{_utc(x['stamp'])}",
+        f"DTSTART;VALUE=DATE:{x['date']:%Y%m%d}",
+        f"DTEND;VALUE=DATE:{x['date'] + timedelta(days=1):%Y%m%d}",
+        "TRANSP:TRANSPARENT",
+        f"SUMMARY:{_text(title)}",
+        "END:VEVENT",
+    ]
+
+
+def _calendar(db: Session, records: list[HealthRecord], lang: str, filename: str, special: list[dict] = []) -> Response:
     tz = _profile_timezone(_get_profile_dict(db))
     children = {c.id: c.name for c in db.execute(select(Child)).scalars()}
     lines = [
@@ -92,6 +109,8 @@ def _calendar(db: Session, records: list[HealthRecord], lang: str, filename: str
     ]
     for r in records:
         lines += _event(r, children.get(r.child_id), tz, lang)
+    for x in special:
+        lines += _special(x, lang)
     lines.append("END:VCALENDAR")
     return Response(
         "".join(f"{_fold(line)}\r\n" for line in lines).encode(),
@@ -117,17 +136,21 @@ def one(record_id: int, lang: str = "en", db: Session = Depends(get_db)):
 
 
 @router.get("/calendar/{token}.ics")
-def feed(token: str, lang: str = "en", db: Session = Depends(get_db)):
-    """Public as far as AuthMiddleware is concerned: the token is checked here."""
+def feed(token: str, lang: str = "en", only: str | None = None, db: Session = Depends(get_db)):
+    """Public as far as AuthMiddleware is concerned: the token is checked here.
+    `only=health` leaves out the special days."""
     if identify(token, "calendar") is None:
         raise HTTPException(404, "Not found")
+    today = utcnow().date()
+    since = today - timedelta(days=KEEP_DAYS)
+    special = [] if only == "health" else special_days(db, since, today + timedelta(days=AHEAD_DAYS))
     rows = db.execute(
         select(HealthRecord)
         .where(
             HealthRecord.kind.in_(("appointment", "vaccine")),
             HealthRecord.deleted_at.is_(None),
-            HealthRecord.date >= utcnow().date() - timedelta(days=KEEP_DAYS),
+            HealthRecord.date >= since,
         )
         .order_by(HealthRecord.date, HealthRecord.id)
     ).scalars()
-    return _calendar(db, [r for r in rows if _belongs(r)], lang, "mychild.ics")
+    return _calendar(db, [r for r in rows if _belongs(r)], lang, "mychild.ics", special)

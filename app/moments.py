@@ -21,6 +21,7 @@ from app.api import _effective_chore_types, _get_profile_dict, _profile_timezone
 from app.children import child_events, child_key, current_child, get_child
 from app.db import get_db
 from app.milestones import BY_KEY, CATALOG, CATEGORIES, CATEGORY_KEYS, SOURCES, season
+from app.occasions import OCCASION_PATTERN
 from app.vaccine_schedules import add_months
 from app.models import Event, Media, Moment, Person, Setting, as_utc, utcnow
 
@@ -38,6 +39,7 @@ class MomentIn(BaseModel):
     kind: str = "memory"
     catalog_key: Optional[str] = None
     category: Optional[str] = None
+    occasion: Optional[str] = Field(default=None, pattern=OCCASION_PATTERN)
     title: Optional[str] = None
     story: Optional[str] = None
     place: Optional[str] = None
@@ -54,6 +56,7 @@ class MomentPatch(BaseModel):
 
     kind: Optional[str] = None
     category: Optional[str] = None
+    occasion: Optional[str] = Field(default=None, pattern=OCCASION_PATTERN)
     title: Optional[str] = None
     story: Optional[str] = None
     place: Optional[str] = None
@@ -97,6 +100,7 @@ def _outs(db: Session, rows: list[Moment]) -> list[dict]:
             "kind": m.kind,
             "catalog_key": m.catalog_key,
             "category": m.category,
+            "occasion": m.occasion,
             "title": m.title,
             "story": m.story,
             "place": m.place,
@@ -186,6 +190,7 @@ def create_moment(body: MomentIn, db: Session = Depends(get_db)):
         kind="milestone" if body.catalog_key else body.kind,
         catalog_key=body.catalog_key,
         category=BY_KEY[body.catalog_key]["category"] if body.catalog_key in BY_KEY else body.category,
+        occasion=body.occasion,
         title=_clean(body.title, 300),
         story=_clean(body.story),
         place=_clean(body.place, 300),
@@ -226,7 +231,7 @@ def update_moment(moment_id: int, body: MomentPatch, db: Session = Depends(get_d
     for field, limit in (("title", 300), ("story", None), ("place", 300)):
         if field in sent:
             setattr(m, field, _clean(getattr(body, field), limit))
-    for field in ("time", "person_id"):
+    for field in ("time", "person_id", "occasion"):
         if field in sent:
             setattr(m, field, getattr(body, field) or None)
     for field in ("date", "date_precision", "favorite"):

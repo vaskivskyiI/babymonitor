@@ -169,7 +169,9 @@ Object.assign(I18N.uk, {
   "created": "створено",
   "Create link": "Створити посилання",
   "Open in calendar app": "Відкрити в календарі",
-  "A link that your calendar app subscribes to: planned vaccinations and visits of all children appear there and stay up to date. Whoever has the link can see them, without your questions and notes.": "Посилання, на яке підписується ваш календар: заплановані щеплення й візити всіх дітей з'являються там і оновлюються самі. Хто має посилання, той їх бачить, але без ваших запитань і нотаток.",
+  "A link that your calendar app subscribes to: planned vaccinations and visits of all children, birthdays, the months of the first year, first holidays and your traditions appear there and stay up to date. Whoever has the link can see them, without your questions and notes.":
+    "Посилання, на яке підписується застосунок календаря: там з'являються й оновлюються заплановані щеплення та візити всіх дітей, дні народження, місяці першого року, перші свята й ваші традиції. Хто має посилання, той бачить їх, але без ваших запитань і нотаток.",
+  "Only vaccinations and visits": "Лише щеплення та візити",
   "iPhone and Mac: the first button. Android: add it in an app that supports subscriptions, such as ICSx5. Google Calendar fetches it from the internet, so it works only if this address can be reached from outside your home.": "iPhone і Mac: перша кнопка. Android: додайте його в застосунку, що підтримує підписки, напр. ICSx5. Google Календар завантажує його з інтернету, тож це працює, лише якщо адреса доступна ззовні.",
 });
 
@@ -214,9 +216,9 @@ async function loadAccountSettings() {
     ${details(
       "calendar",
       `${t("Calendar on your phone")} (${calendars.length})`,
-      `<div class="push-note">${t("A link that your calendar app subscribes to: planned vaccinations and visits of all children appear there and stay up to date. Whoever has the link can see them, without your questions and notes.")}</div>${calendars
+      `<div class="push-note">${t("A link that your calendar app subscribes to: planned vaccinations and visits of all children, birthdays, the months of the first year, first holidays and your traditions appear there and stay up to date. Whoever has the link can see them, without your questions and notes.")}</div>${calendars
         .map((x) => `<div class="token-row"><div>${t("Calendar link")}<small>${t("created")} ${when(x.created_at)} · ${t("last used")} ${when(x.last_used_at)}</small></div><button type="button" class="btn secondary" data-revoke="${x.id}">${t("Revoke")}</button></div>`)
-        .join("")}<button type="button" class="btn secondary" id="calendar-link">${t("Create link")}</button><div id="new-calendar"></div>`
+        .join("")}<label class="switch-label"><input type="checkbox" id="calendar-health"> ${t("Only vaccinations and visits")}</label><button type="button" class="btn secondary" id="calendar-link">${t("Create link")}</button><div id="new-calendar"></div>`
     )}
     ${details(
       "keys",
@@ -255,10 +257,11 @@ async function loadAccountSettings() {
     }
   };
   $("calendar-link").onclick = async () => {
+    const only = $("calendar-health").checked ? "&only=health" : "";
     try {
       const { path } = await api("/api/auth/calendar", { method: "POST" });
       await loadAccountSettings();
-      const url = `${location.origin}${path}?lang=${state.lang}`;
+      const url = `${location.origin}${path}?lang=${state.lang}${only}`;
       $("new-calendar").innerHTML = `<div class="new-key">${t("Copy it now - it won't be shown again:")}<code>${esc(url)}</code>
         <div class="row"><a class="btn" href="${esc(url.replace(/^https?:/, "webcal:"))}">${t("Open in calendar app")}</a><button type="button" class="btn secondary">${t("Copy")}</button></div></div>
         <div class="push-note">${t("iPhone and Mac: the first button. Android: add it in an app that supports subscriptions, such as ICSx5. Google Calendar fetches it from the internet, so it works only if this address can be reached from outside your home.")}</div>`;

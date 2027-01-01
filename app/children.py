@@ -26,7 +26,7 @@ from sqlalchemy.orm import Session
 from app.chore_types.base import REGISTRY
 from app.db import get_db
 from app.vaccine_schedules import SCHEDULES
-from app.models import Child, Event, HealthRecord, Moment, Setting, utcnow
+from app.models import Child, Event, HealthRecord, Moment, Setting, Tradition, utcnow
 
 router = APIRouter(prefix="/api/children")
 
@@ -176,6 +176,9 @@ def delete_child(child_id: int, db: Session = Depends(get_db)):
             raise HTTPException(409, "This child already has records, so it can't be removed")
     for s in db.execute(select(Setting).where(Setting.key.startswith(f"child:{child_id}:", autoescape=True))).scalars().all():
         db.delete(s)
+    for x in db.execute(select(Tradition).where(Tradition.child_id == child_id)).scalars().all():
+        db.delete(x)
+    db.flush()
     db.delete(child)
     db.commit()
     return {"ok": True}

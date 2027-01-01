@@ -14,12 +14,14 @@ from app.children import all_children, as_child, child_events, current_child
 from app.db import get_db
 from app.milestones import BY_KEY
 from app.models import Event, HealthRecord, Moment, as_utc, utcnow
+from app.traditions import week_ahead
 from app.reference_ranges import growth_field, growth_z, z_to_percentile
 
 router = APIRouter(prefix="/api")
 
 WEEK_AT = time(9)  # Mondays
 MEMORY_AT = time(10)
+AHEAD_AT = time(11)
 
 
 def _today(db: Session) -> date:
@@ -241,6 +243,9 @@ def notices(db: Session, child, now: datetime) -> list[dict]:
     if at and (rows := memories(db, today)):
         text, image = _memory_notice(rows, db, today)
         out.append({"kind": "memories", "at": at, "late": late, "text": text, "image": image, "page": ""})
+    at = open_since(AHEAD_AT, late)
+    for x in week_ahead(db, child, today) if at else []:
+        out.append({"kind": "special_days", "at": at, "late": late, "text": x["text"], "page": "#milestones", "family": x["family"]})
     at = open_since(WEEK_AT, late) if today.weekday() == 0 else None
     if at:
         monday = today - timedelta(days=7)

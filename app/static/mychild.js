@@ -173,7 +173,8 @@ const mc = {
   moments: [],
   story: null, // GET /api/story
   miles: null, // GET /api/milestones
-  view: getCookie("mc_view") || "timeline", // timeline | photos | calendar
+  traditions: { traditions: [], occasions: [] }, // GET /api/traditions
+  view: getCookie("mc_view") || "timeline", // timeline | photos | calendar | years | siblings
   kind: "", // a kind key, "favorite" or "" for everything
   query: "",
   highlights: getCookie("mc_highlights") !== "0",
@@ -272,7 +273,11 @@ function momentIcon(m) {
 }
 
 async function fetchMoments() {
-  [mc.moments, mc.story, mc.miles] = await Promise.all([api("/api/moments"), api("/api/story"), api("/api/milestones"), canEdit() && loadImmich()]);
+  const yearly = api("/api/traditions").catch((err) => {
+    if (!err.offline) throw err;
+    return NO_TRADITIONS; // never seen by this phone yet
+  });
+  [mc.moments, mc.story, mc.miles, mc.traditions] = await Promise.all([api("/api/moments"), api("/api/story"), api("/api/milestones"), yearly, canEdit() && loadImmich()]);
 }
 
 // After anything changed: refetch and redraw whatever is on screen.
@@ -409,13 +414,14 @@ function renderStory() {
       ["timeline", "Timeline"],
       ["photos", "Photos"],
       ["calendar", "Calendar"],
+      ["years", "Yearly"],
       ...(state.children.length > 1 ? [["siblings", "Siblings"]] : []),
     ]
       .map(([v, l]) => `<button type="button" data-view="${v}" class="${mc.view === v ? "active" : ""}" aria-pressed="${mc.view === v}">${t(l)}</button>`)
       .join("")}</div>
     ${suggestHintHtml(mc.moments)}
     ${
-      ["calendar", "siblings"].includes(mc.view)
+      ["calendar", "years", "siblings"].includes(mc.view)
         ? ""
         : `<div class="story-filters">
       ${chipsHtml(
@@ -436,6 +442,8 @@ function renderStory() {
     </div>`
     }`;
   const head = $("story-head");
+  const tab = head.querySelector("[data-view].active");
+  if (tab) tab.parentElement.scrollLeft = tab.offsetLeft - (tab.parentElement.clientWidth - tab.offsetWidth) / 2; // five don't fit every phone
   $("story-book").onclick = openBook;
   bindSuggestHint(head);
   if ($("story-immich")) $("story-immich").onclick = importFromImmich;
@@ -480,6 +488,7 @@ function renderStoryBody() {
   if (mc.view === "siblings" && state.children.length < 2) mc.view = "timeline";
   if (mc.view === "calendar") renderCalendar();
   else if (mc.view === "siblings") renderSiblings();
+  else if (mc.view === "years") renderYears();
   else if (mc.view === "photos") renderPhotos();
   else renderTimeline();
 }
@@ -832,18 +841,22 @@ function renderMilestones() {
     return `<details class="ms-group" data-group="${key}" ${isOpen ? "open" : ""}><summary><h2>${t(title)}</h2><span>${rows.length}</span></summary>
       ${note ? `<p class="field-help">${t(note)}</p>` : ""}${extra}<div class="ms-list">${rows.join("")}</div></details>`;
   };
+  const own = !mc.mCategory || mc.mCategory === "firsts" ? traditions() : [];
+  const near = own.filter((x) => data.today < x.start && daysBetween(data.today, x.start) <= 30);
+  const rows = (own, group) => [...own.map((x) => traditionRowHtml(x)), ...group.map(milestoneRowHtml)];
   const list = () =>
-    section("now", "Around now", groups.now.map(milestoneRowHtml)) +
+    section("now", "Around now", rows(own.filter(inTradition), groups.now)) +
     section("recorded", "Recorded", recorded.map(recordedRowHtml)) +
     section("keepsake", "Keepsakes to catch", groups.keepsake.map(milestoneRowHtml), { open: age == null || !groups.now.length }) +
-    section("soon", "Coming up", groups.soon.map(milestoneRowHtml), { open: age == null }) +
+    section("soon", "Coming up", rows(near, groups.soon), { open: age == null }) +
     section("earlier", "Earlier - did these already happen?", groups.earlier.map(milestoneRowHtml), {
       open: false,
       note: "Fill in the ones you remember. An approximate month is fine, and so is no date at all.",
       extra: canEdit() && groups.earlier.length > 1 ? `<button type="button" class="btn secondary ms-several" id="ms-several">${t("Tick several at once")}</button>` : "",
     }) +
     section("later", "Later on", groups.later.map(milestoneRowHtml), { open: false }) +
-    section("hidden", "Not for us", groups.hidden.map(milestoneRowHtml), { open: false });
+    section("hidden", "Not for us", groups.hidden.map(milestoneRowHtml), { open: false }) +
+    (!mc.mCategory || mc.mCategory === "firsts" ? traditionsHtml() : "");
 
   body.innerHTML = `
     <div class="ms-top">
@@ -891,6 +904,7 @@ function renderMilestones() {
 }
 
 function bindMilestoneRows(root) {
+  bindTraditions(root);
   onAll(root, "[data-open]", (b) => openMomentForm(momentById(b.dataset.open)));
   root.querySelectorAll("[data-key]").forEach((row) => {
     const x = typicalByKey()[row.dataset.key];
@@ -1022,7 +1036,8 @@ function openMomentForm(moment = null, preset = {}) {
     kind: preset.kind || "memory",
     catalog_key: preset.catalog_key || null,
     category: preset.category || "",
-    title: "",
+    occasion: preset.occasion || null,
+    title: preset.title || "",
     story: "",
     place: "",
     date: preset.date || (state.tab === "story" && mc.view === "calendar" && mc.day) || todayIso(),
@@ -1043,7 +1058,7 @@ function openMomentForm(moment = null, preset = {}) {
   };
   const typical = m.catalog_key && typicalByKey()[m.catalog_key];
   $("moment-modal-title").textContent = typical ? `${typical.icon} ${typicalTitle(typical)}` : t(moment ? "Edit moment" : "New moment");
-  const details = m.place || m.time || (moment && m.person_id != null);
+  const details = m.place || m.time || (moment && m.occasion) || (moment && m.person_id != null);
   $("moment-form").innerHTML = `
     ${typical ? "" : chipsHtml(KINDS.map((k) => ({ v: k.key, l: `${k.icon} ${t(k.label)}` })), draft.kind, "mkind", t("Category"))}
     ${filesFieldHtml("mf")}
@@ -1064,6 +1079,7 @@ function openMomentForm(moment = null, preset = {}) {
         .join("")}</select></div>
       <div id="mf-date-note" class="field-help" aria-live="polite"></div></div>
     <details class="mf-more" ${details ? "open" : ""}><summary>${t("More details")}</summary>
+      ${typical ? "" : `<div class="field"><label for="mf-occasion">${t("Yearly occasion")}</label><select id="mf-occasion">${occasionOptions(m.occasion)}</select></div>`}
       <div class="field"><label for="mf-place">${t("Place")}</label><input type="text" id="mf-place" maxlength="300" value="${esc(m.place || "")}"></div>
       <div class="field"><label for="mf-time">${t("Time (optional)")}</label><input type="time" id="mf-time" value="${m.time || ""}"></div>
       <div class="field"><label for="mf-person">${t("Written by")}</label><select id="mf-person"><option value="">${t("Unassigned")}</option>${state.people
@@ -1369,6 +1385,7 @@ async function saveMoment() {
   };
   if ($("mf-child")) payload.child_id = Number($("mf-child").value);
   if (!typical) {
+    payload.occasion = $("mf-occasion").value || null;
     payload.kind = d.kind;
     payload.category = d.kind === "milestone" ? $("mf-category").value || null : null;
     if (d.kind === "milestone" && !payload.title) return toast(t("Give the milestone a name"));
@@ -1546,9 +1563,10 @@ function renderHomeExtras() {
   const back = lookBack().slice(0, 4);
   const current = mc.miles.typical.filter((x) => milestoneGroup(x, age) === "now");
   // at most two of the season, so they don't push out everything else
-  const seasonal = current.filter((x) => x.season).sort(bySeason).slice(0, 2);
+  const seasonal = current.filter((x) => x.season).sort(bySeason);
+  const days = [...traditions().filter(inTradition).map((x) => traditionRowHtml(x)), ...(age == null ? [] : seasonal.map(milestoneRowHtml))].slice(0, 2);
   const byAge = current.filter((x) => !x.season).sort((a, b) => a.to_m - b.to_m);
-  const now = age == null ? [] : [...seasonal, ...byAge.slice(0, 4 - seasonal.length)];
+  const now = [...days, ...(age == null ? [] : byAge.slice(0, 4 - days.length).map(milestoneRowHtml))];
   box.innerHTML =
     (back.length
       ? `<div class="section-heading"><h2>${t("Look back")}</h2></div><div class="look-back">${back
@@ -1561,7 +1579,7 @@ function renderHomeExtras() {
       : "") +
     (now.length
       ? `<div class="section-heading"><h2>${t("Milestones")}: ${t("Around now").toLowerCase()}</h2><button type="button" class="link-btn" id="home-all-ms">${t("See all")}</button></div>
-         <div class="ms-list">${now.map(milestoneRowHtml).join("")}</div>`
+         <div class="ms-list">${now.join("")}</div>`
       : "");
   bindMilestoneRows(box);
   $("home-all-ms")?.addEventListener("click", () => showTab("milestones"));

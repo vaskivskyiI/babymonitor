@@ -40,6 +40,7 @@ from app.models import (
     Person,
     QuickActionDef,
     Setting,
+    Tradition,
     as_utc,
     utcnow,
 )
@@ -311,6 +312,20 @@ def _merge(src: sqlite3.Connection, zf: zipfile.ZipFile | None, db: Session, new
             value = {**value, "event_id": event_ids.get(value.get("event_id"))}
         _set_setting(db, key, value)
 
+    have = {x.uid for x in db.execute(select(Tradition)).scalars()}
+    for r in _rows(src, "traditions"):
+        if r["uid"] in have or (r["child_id"] is not None and r["child_id"] not in child_map):
+            continue
+        db.add(
+            Tradition(
+                **{k: r[k] for k in ("uid", "name", "icon", "day")},
+                child_id=child_map.get(r["child_id"]),
+                created_at=_dt(r["created_at"]),
+                updated_at=_dt(r["updated_at"]),
+            )
+        )
+        added["traditions"] += 1
+
     health_map = _merge_health(src, db, child_map, person_map, added)
     moment_map = _merge_moments(src, db, child_map, person_map, added)
     _merge_media(src, zf, db, {"moment_id": moment_map, "health_id": health_map}, added, new_files)
@@ -385,6 +400,7 @@ def _merge_moments(src, db: Session, child_map: dict, person_map: dict, added: C
             kind=r["kind"],
             catalog_key=key,
             category=r["category"],
+            occasion=r.get("occasion"),
             title=r["title"],
             story=r["story"],
             place=r["place"],

@@ -244,6 +244,12 @@ _SEASONAL = [
     ("puddles", "☔", 12, False, "09-15", "11-30", "Jumped in puddles", "Стрибали по калюжах"),
     ("carves_pumpkin", "🔪", 18, False, "10-10", "11-02", "Carved a pumpkin", "Вирізали гарбуз"),
 ]
+# The holiday itself: a child born after it has its first one next year. For
+# Easter the later of the two dates.
+_MAIN_DAY = {
+    "first_new_year": "01-01", "first_christmas": "12-25", "first_st_nicholas": "12-06",
+    "first_carnival": -47, "first_easter": 0, "first_halloween": "10-31",
+}
 _SEASONS = {key: (from_m, holiday, start, end) for key, _, from_m, holiday, start, end, _, _ in _SEASONAL}
 _ROWS = [(key, "firsts", icon, from_m, None, None, en, uk) for key, icon, from_m, _, _, _, en, uk in _SEASONAL] + _ROWS
 
@@ -283,7 +289,14 @@ def season(key: str, today: date, birth: date | None) -> dict | None:
     not_before = (birth if holiday else max(ready, today)) if birth else today
     for year in range(not_before.year - 1, not_before.year + 3):
         first, last = _window(start, end, year)
-        if last >= not_before:
+        reached = last
+        if holiday and birth:
+            main = _MAIN_DAY[key]
+            if isinstance(main, int):
+                reached = _easters(year)[main == 0] + timedelta(days=main)
+            else:
+                reached = next(d for d in (date.fromisoformat(f"{y}-{main}") for y in (year, year + 1)) if first <= d <= last)
+        if reached >= not_before:
             return {"start": max(first, ready) if ready else first, "end": last, "holiday": holiday}
     return None
 

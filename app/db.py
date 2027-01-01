@@ -56,6 +56,10 @@ def _migrate_add_columns():
             if "token_id" not in push_cols:
                 conn.execute(text("ALTER TABLE push_subscriptions ADD COLUMN token_id INTEGER"))
                 conn.commit()
+        if "moments" in existing_tables:
+            if "occasion" not in {row[1] for row in conn.execute(text("PRAGMA table_info(moments)"))}:
+                conn.execute(text("ALTER TABLE moments ADD COLUMN occasion VARCHAR(40)"))
+                conn.commit()
         if "media" in existing_tables:
             media_cols = {row[1] for row in conn.execute(text("PRAGMA table_info(media)"))}
             if "immich_id" not in media_cols:

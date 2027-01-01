@@ -30,8 +30,11 @@ def test_seasons(make_app):
     # across New Year, and the same answer before, during and long after
     for today in ("2026-06-01", "2027-01-01", "2029-12-31"):
         assert span("first_new_year", day(today), born) == ("2026-12-26", "2027-01-07")
-    # born in the middle of the holiday: that one counts
-    assert span("first_new_year", day("2027-02-01"), day("2027-01-02")) == ("2027-01-02", "2027-01-07")
+    # born on the day itself: that one counts; a day later: the next one
+    assert span("first_new_year", day("2027-02-01"), day("2027-01-01")) == ("2027-01-01", "2027-01-07")
+    assert span("first_new_year", day("2027-02-01"), day("2027-01-02")) == ("2027-12-26", "2028-01-07")
+    assert span("first_christmas", day("2027-02-01"), day("2027-01-02")) == ("2027-12-17", "2028-01-08")
+    assert span("first_easter", day("2027-06-01"), day("2027-04-10")) == ("2027-04-10", "2027-05-05")
     # an activity comes back every year, once the child is old enough
     assert span("first_snow", day("2027-01-01"), born) == ("2026-11-20", "2027-03-15")
     assert span("first_snow", day("2027-03-16"), born) == ("2027-11-20", "2028-03-15")

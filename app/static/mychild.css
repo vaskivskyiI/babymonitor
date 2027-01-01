@@ -524,3 +524,18 @@ a.btn { display: inline-flex; align-items: center; justify-content: center; }
 .peek .lb-stage img { width: 100%; height: 100%; }
 .peek-pick { flex: 0 0 auto; }
 .peek-bad { padding: 1rem; text-align: center; }
+
+/* ---------- traditions, year by year ---------- */
+.trad { margin-top: 1.6rem; }
+.trad h2 { font-size: 1.05rem; margin: 0 0 0.5rem; }
+.trad > .btn { margin-top: 0.7rem; }
+.trad-form { margin-top: 0.8rem; text-align: left; }
+.trad-form .row select { flex: 1 1 0; }
+.trad-form input, .trad-form select { width: 100%; }
+.year-cols { margin-top: 0.8rem; grid-auto-columns: minmax(150px, 260px); }
+.year-age { margin: -0.3rem 0 0.5rem; font-size: 0.82rem; color: var(--muted); }
+.year-moment { display: block; text-align: left; padding: 0.45rem 0; overflow-wrap: anywhere; }
+.year-cols .btn { margin-top: 0.5rem; }
+#story-head .segmented { overflow-x: auto; scrollbar-width: none; }
+#story-head .segmented button { flex: 1 0 auto; padding: 0 0.55rem; white-space: nowrap; }
+@media (max-width: 520px) { #story-head .segmented button { padding: 0 0.35rem; font-size: 0.82rem; } }

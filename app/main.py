@@ -23,6 +23,7 @@ from app.children import ChildMiddleware
 from app.children import router as children_router
 from app.health import router as health_router
 from app.looking_back import router as looking_back_router
+from app.traditions import router as traditions_router
 from app.push import ensure_vapid_keys, reminder_loop
 from app.push import router as push_router
 
@@ -41,6 +42,7 @@ app.include_router(immich_router)
 app.include_router(calendar_router)
 app.include_router(health_router)
 app.include_router(looking_back_router)
+app.include_router(traditions_router)
 app.include_router(backup_router)
 app.mount("/static", StaticFiles(directory="app/static"), name="static")
 templates = Jinja2Templates(directory="app/templates")

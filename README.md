@@ -22,6 +22,12 @@ so updating in place keeps working - see [Upgrading](#upgrading-from-baby-monito
   when it was? Choose *I don't remember*, or tick several past ones at once:
   they count as reached, show "date unknown" and can get a date later. Ones that don't
   apply can be hidden, and you can add your own.
+- **Our traditions** (at the end of the Milestones page): your own yearly days,
+  such as a name day or the day you moved in, for one child or the whole family.
+  Each is suggested from 3 days before until 10 days after, every year, until
+  that year's is recorded.
+- **Notifications a week ahead** (11:00) for the child's first holidays and for
+  traditions; they can be muted per device.
 - **Age chart**: the typical age window of each milestone as a bar, with your
   child's own age as a dot. Ranges come from the WHO motor study and the CDC
   checklists ([app/milestones.py](app/milestones.py)); they are approximate
@@ -44,6 +50,11 @@ so updating in place keeps working - see [Upgrading](#upgrading-from-baby-monito
 - **Siblings** (with two or more children): pick an age and see everybody's
   photos, weight, height and head size at that age side by side, the growth
   curves by age, and when each did something for the first time.
+- **Yearly** (on the Story page): the birthday, New Year, Christmas, Easter,
+  other holidays and your traditions, each year next to the others. Moments
+  dated on those days appear by themselves (Christmas and Easter by both church
+  calendars). For a party on another day choose the *Yearly occasion* in the
+  moment, under *More details*.
 - **Photo book** (📕 on the Story page): a year of life or a calendar year with
   a cover, the numbers, what was new and a chapter per month, to print or save
   as PDF. Optionally only favorites. Health notes are left out, and so are
@@ -147,11 +158,13 @@ Good to know:
   next dose may be given. A planned vaccination is announced at 18:00 the day
   before. Each can be muted per device under Settings → Push notifications.
 - **Your phone's calendar**: 📆 on a planned vaccination or visit adds that one.
-  For all of them, kept up to date, create a link under Settings → My account →
+  For all of them, kept up to date, together with birthdays, the months of the
+  first year, first holidays and your traditions, create a link under Settings → My account →
   Calendar on your phone and subscribe to it. The calendar app has to reach this
   server; Google Calendar does so from the internet. Whoever has the link sees
-  what, when, where and the doctor's name, but not your questions and notes;
-  revoke it in the same place.
+  what, when, where, birthdays and the doctor's name, but not your questions and notes;
+  revoke it in the same place. Tick *Only vaccinations and visits* to leave out
+  the special days, or add `&only=health` to a link you already use.
 - **Photos and PDFs** can be added to vaccinations, illnesses, medicines, visits,
   foods and allergies.
 - **Summary for the doctor** (🖨️): allergies, questions for the next visit, past visits,
@@ -855,6 +868,9 @@ Interactive OpenAPI docs are available at `/docs` (after signing in).
 | GET | `/api/media/{uid}/info` | Has an upload arrived? |
 | POST | `/api/media/known` | `{"files": [{"name", "size"}]}` - positions of those that are in a saved entry already |
 | GET | `/api/media/{uid}`, `/view`, `/thumb` | Original, screen-sized copy, thumbnail |
+| GET / POST | `/api/traditions` | Yearly days; add `{"name", "icon", "day": "MM-DD", "child_id"}` (`null`: the family) |
+| PUT / DELETE | `/api/traditions/{id}` | Change or remove one |
+| GET | `/api/years` | Each occasion with its years and the ids of their moments |
 | GET | `/api/story`, `/api/calendar?year=&month=` | Monthly chapters and highlights; entries per day |
 | GET / POST | `/api/backup`, `/api/import` | Full zip; import a zip or old database (raw body, `X-Filename` header) |
 

@@ -197,6 +197,22 @@ def new_uid() -> str:
     return uuid.uuid4().hex
 
 
+class Tradition(Base):
+    """A day the family marks every year, see app/traditions.py."""
+
+    __tablename__ = "traditions"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    uid: Mapped[str] = mapped_column(String(32), unique=True, default=new_uid)
+    # empty: the whole family's
+    child_id: Mapped[int | None] = mapped_column(ForeignKey("children.id"), nullable=True, index=True)
+    name: Mapped[str] = mapped_column(String(100))
+    icon: Mapped[str] = mapped_column(String(16))
+    day: Mapped[str] = mapped_column(String(5))  # "MM-DD"
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow, onupdate=utcnow)
+
+
 class Moment(Base):
     """Something worth remembering: a milestone, a story, a funny quote, a
     doctor's visit... One table for all of them - `kind` says which, and a
@@ -216,6 +232,8 @@ class Moment(Base):
     kind: Mapped[str] = mapped_column(String(32), index=True)
     catalog_key: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
     category: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    # the yearly day it belongs to (app/occasions.py)
+    occasion: Mapped[str | None] = mapped_column(String(40), nullable=True)
     title: Mapped[str | None] = mapped_column(String(300), nullable=True)
     story: Mapped[str | None] = mapped_column(Text, nullable=True)
     place: Mapped[str | None] = mapped_column(String(300), nullable=True)

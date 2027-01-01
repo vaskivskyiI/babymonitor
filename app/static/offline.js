@@ -316,7 +316,7 @@ function shownMoment(x) {
   });
   return {
     uid: x.uid, child_id: x.child, kind: typical ? "milestone" : body.kind || "memory", catalog_key: body.catalog_key || null,
-    category: typical ? typical.category : body.category || null, title: body.title || null, story: body.story || null, place: body.place || null,
+    category: typical ? typical.category : body.category || null, occasion: body.occasion || null, title: body.title || null, story: body.story || null, place: body.place || null,
     date: body.date, time: body.time || null, date_precision: body.date_precision || "day", favorite: !!body.favorite, deleted_at: null, media,
   };
 }

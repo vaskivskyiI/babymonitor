@@ -10,7 +10,7 @@ Two halves:
     type's reminder comes due - the same due time the dashboard shows,
     incl. a reminder switched off or a one-off override - optionally a few
     minutes early (the chore's "push lead time"). It also sends a memory of this
-    day in earlier years and the weekly summary (app/looking_back.py).
+    day in earlier years, first holidays and traditions a week ahead, and the weekly summary (app/looking_back.py).
 
 Delivery is meant to survive a sleeping phone:
   * messages go out with `Urgency: high` (Android wakes the device for them
@@ -326,11 +326,11 @@ def _health_reminder(item: dict, child, several: bool) -> Reminder:
 def _looking_back_reminder(x: dict, child, several: bool) -> Reminder:
     def text(lang: str, now: datetime) -> tuple[str, str]:
         title, body = x["text"](lang)
-        return _for_child(title, child, several), body
+        return _for_child(title, child, several and not x.get("family")), body
 
     due = x["at"].astimezone(timezone.utc)
     return Reminder(
-        id=f"{child.id}:{x['kind']}", mute=x["kind"], due=due, notify_at=due, text=text,
+        id=f"{'family' if x.get('family') else child.id}:{x['kind']}", mute=x["kind"], due=due, notify_at=due, text=text,
         url=f"/?child={child.id}{x['page']}", max_late=x["late"], image=x.get("image"), quiet=True,
     )
 
@@ -350,7 +350,8 @@ def _all_reminders(db: Session, now: datetime) -> list[Reminder]:
                 r = _health_reminder(item, child, len(children) > 1)
                 out[r.id] = r
             for x in looking_back.notices(db, child, now.astimezone(tz)):
-                out[f"{child.id}:{x['kind']}"] = _looking_back_reminder(x, child, len(children) > 1)
+                r = _looking_back_reminder(x, child, len(children) > 1)
+                out.setdefault(r.id, r)
     return list(out.values())
 
 
