@@ -163,6 +163,25 @@ function showSignIn(setup) {
 
 // ---------- Settings: my account ----------
 
+Object.assign(I18N.uk, {
+  "Calendar on your phone": "Календар на телефоні",
+  "Calendar link": "Посилання на календар",
+  "created": "створено",
+  "Create link": "Створити посилання",
+  "Open in calendar app": "Відкрити в календарі",
+  "A link that your calendar app subscribes to: planned vaccinations and visits of all children appear there and stay up to date. Whoever has the link can see them, without your questions and notes.": "Посилання, на яке підписується ваш календар: заплановані щеплення й візити всіх дітей з'являються там і оновлюються самі. Хто має посилання, той їх бачить, але без ваших запитань і нотаток.",
+  "iPhone and Mac: the first button. Android: add it in an app that supports subscriptions, such as ICSx5. Google Calendar fetches it from the internet, so it works only if this address can be reached from outside your home.": "iPhone і Mac: перша кнопка. Android: додайте його в застосунку, що підтримує підписки, напр. ICSx5. Google Календар завантажує його з інтернету, тож це працює, лише якщо адреса доступна ззовні.",
+});
+
+async function copyFrom(text, button, shown) {
+  try {
+    await navigator.clipboard.writeText(text); // HTTPS only
+    button.textContent = t("Copied");
+  } catch (err) {
+    getSelection().selectAllChildren(shown); // one tap away from copying
+  }
+}
+
 async function loadAccountSettings() {
   const box = $("account-box");
   let tokens;
@@ -176,6 +195,7 @@ async function loadAccountSettings() {
     ${x.current ? "" : `<button type="button" class="btn secondary" data-revoke="${x.id}">${t(x.kind === "key" ? "Revoke" : "Sign out")}</button>`}</div>`;
   const sessions = tokens.filter((x) => x.kind === "session");
   const keys = tokens.filter((x) => x.kind === "key");
+  const calendars = tokens.filter((x) => x.kind === "calendar");
   const open = new Set([...box.querySelectorAll("details[open]")].map((d) => d.dataset.part));
   const details = (part, title, inner) => `<details data-part="${part}" ${open.has(part) ? "open" : ""}><summary>${title}</summary>${inner}</details>`;
   box.innerHTML = `
@@ -191,6 +211,13 @@ async function loadAccountSettings() {
         <button type="submit" class="btn">${t("Change password")}</button></form>`
     )}
     ${details("devices", `${t("Signed-in devices")} (${sessions.length})`, sessions.map(row).join(""))}
+    ${details(
+      "calendar",
+      `${t("Calendar on your phone")} (${calendars.length})`,
+      `<div class="push-note">${t("A link that your calendar app subscribes to: planned vaccinations and visits of all children appear there and stay up to date. Whoever has the link can see them, without your questions and notes.")}</div>${calendars
+        .map((x) => `<div class="token-row"><div>${t("Calendar link")}<small>${t("created")} ${when(x.created_at)} · ${t("last used")} ${when(x.last_used_at)}</small></div><button type="button" class="btn secondary" data-revoke="${x.id}">${t("Revoke")}</button></div>`)
+        .join("")}<button type="button" class="btn secondary" id="calendar-link">${t("Create link")}</button><div id="new-calendar"></div>`
+    )}
     ${details(
       "keys",
       `${t("API keys")} (${keys.length})`,
@@ -227,20 +254,26 @@ async function loadAccountSettings() {
       failed(err);
     }
   };
+  $("calendar-link").onclick = async () => {
+    try {
+      const { path } = await api("/api/auth/calendar", { method: "POST" });
+      await loadAccountSettings();
+      const url = `${location.origin}${path}?lang=${state.lang}`;
+      $("new-calendar").innerHTML = `<div class="new-key">${t("Copy it now - it won't be shown again:")}<code>${esc(url)}</code>
+        <div class="row"><a class="btn" href="${esc(url.replace(/^https?:/, "webcal:"))}">${t("Open in calendar app")}</a><button type="button" class="btn secondary">${t("Copy")}</button></div></div>
+        <div class="push-note">${t("iPhone and Mac: the first button. Android: add it in an app that supports subscriptions, such as ICSx5. Google Calendar fetches it from the internet, so it works only if this address can be reached from outside your home.")}</div>`;
+      $("new-calendar").querySelector("button").onclick = (ev) => copyFrom(url, ev.target, $("new-calendar").querySelector("code"));
+    } catch (err) {
+      failed(err);
+    }
+  };
   $("key-form").onsubmit = async (e) => {
     e.preventDefault();
     try {
       const made = await api("/api/auth/keys", { method: "POST", body: JSON.stringify({ name: e.target.elements.name.value }) });
       await loadAccountSettings();
       $("new-key").innerHTML = `<div class="new-key">${t("Copy it now - it won't be shown again:")}<code>${esc(made.key)}</code><button type="button" class="btn secondary">${t("Copy")}</button></div>`;
-      $("new-key").querySelector("button").onclick = async (ev) => {
-        try {
-          await navigator.clipboard.writeText(made.key); // HTTPS only
-          ev.target.textContent = t("Copied");
-        } catch (err) {
-          getSelection().selectAllChildren($("new-key").querySelector("code"));
-        }
-      };
+      $("new-key").querySelector("button").onclick = (ev) => copyFrom(made.key, ev.target, $("new-key").querySelector("code"));
     } catch (err) {
       failed(err);
     }

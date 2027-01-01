@@ -67,6 +67,11 @@ working when Immich is off) and fetches the original when somebody opens it.
    A self-signed certificate (`https://…`) works too: MyChild shows its SHA-256
    fingerprint, and once you confirm it, accepts that certificate and no other.
    After renewing it, press Save there again and confirm the new one.
+   If your certificates come from your own authority (Caddy, mkcert, step-ca, …),
+   choose its root certificate under *Own certificate authority* instead
+   (Caddy: `pki/authorities/local/root.crt` in its data folder; mkcert:
+   `rootCA.pem`). Whatever it issues for that address is then accepted, renewed
+   ones included. It applies to Immich only.
 2. Everybody who wants to add photos creates an API key in Immich (Account
    settings → API keys) with the permissions `asset.read`, `asset.view`,
    `asset.download`, `album.read` and `person.read`, and enters it in the same
@@ -134,6 +139,12 @@ Good to know:
 - **Push reminders**: switch on *Remind me* on a medicine to be told when its
   next dose may be given. A planned vaccination is announced at 18:00 the day
   before. Each can be muted per device under Settings → Push notifications.
+- **Your phone's calendar**: 📆 on a planned vaccination or visit adds that one.
+  For all of them, kept up to date, create a link under Settings → My account →
+  Calendar on your phone and subscribe to it. The calendar app has to reach this
+  server; Google Calendar does so from the internet. Whoever has the link sees
+  what, when, where and the doctor's name, but not your questions and notes;
+  revoke it in the same place.
 - **Photos and PDFs** can be added to vaccinations, illnesses, medicines, visits,
   foods and allergies.
 - **Summary for the doctor** (🖨️): allergies, questions for the next visit, past visits,
@@ -798,7 +809,7 @@ and entries in the future are refused.
 
 - `GET /api/children`, `POST /api/children` `{name, birth_date?, birth_weight_g?, sex?, country?}`, `DELETE /api/children/{id}` (only without records)
 
-- `GET /api/auth/state`, `POST /api/auth/setup` / `login` / `logout` / `password`, `GET /api/auth/tokens`, `DELETE /api/auth/tokens/{id}`, `POST /api/auth/keys`, `GET/POST /api/auth/accounts`, `PUT/DELETE /api/auth/accounts/{id}` - logins; apart from `state`, browser sign-in only, not available to API keys
+- `GET /api/auth/state`, `POST /api/auth/setup` / `login` / `logout` / `password`, `GET /api/auth/tokens`, `DELETE /api/auth/tokens/{id}`, `POST /api/auth/keys`, `POST /api/auth/calendar`, `GET/POST /api/auth/accounts`, `PUT/DELETE /api/auth/accounts/{id}` - logins; apart from `state`, browser sign-in only, not available to API keys
 - `GET /api/chore-types?include_disabled=` - list chore types (built-in + custom) with field schemas, in display order
 - `POST /api/chore-types` - create a custom chore type `{key, label, icon, fields, interval_minutes?}`
 - `PUT /api/chore-types/{key}/definition` - edit a custom chore type's label/icon/fields/interval

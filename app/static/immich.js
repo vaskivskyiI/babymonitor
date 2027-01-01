@@ -22,6 +22,13 @@ Object.assign(I18N.uk, {
   "albums": "альбоми",
   "people in photos": "люди на фото",
   "Disconnect? Photos already added keep their preview, but the original opens only if someone else's key can reach it.": "Від'єднати? Додані фото збережуть перегляд, але оригінал відкриється, лише якщо до нього має доступ чийсь інший ключ.",
+  "Own certificate authority": "Власний центр сертифікації",
+  "Root certificate": "Кореневий сертифікат",
+  "If your certificates come from your own authority (Caddy, mkcert, step-ca, …), choose its root certificate. Renewed ones are then accepted without asking.": "Якщо ваші сертифікати видає власний центр (Caddy, mkcert, step-ca, …), виберіть його кореневий сертифікат. Тоді оновлені прийматимуться без запитань.",
+  "Remove this authority? Immich may then ask to confirm its certificate.": "Вилучити цей центр? Тоді, можливо, доведеться підтвердити сертифікат Immich.",
+  "This is not the certificate of an authority. Choose its root certificate, e.g. root.crt or rootCA.pem.": "Це не сертифікат центру сертифікації. Виберіть його кореневий сертифікат, напр. root.crt або rootCA.pem.",
+  "The certificate of Immich is from your authority, but made out to another address. Enter the address it is made out to.": "Сертифікат Immich видав ваш центр, але для іншої адреси. Введіть адресу, для якої його видано.",
+  "The certificate of Immich was not issued by this authority.": "Сертифікат Immich видав не цей центр.",
   "Self-signed certificate": "Самопідписаний сертифікат",
   "The certificate has changed": "Сертифікат змінився",
   "Trust this certificate": "Довіряти цьому сертифікату",
@@ -84,6 +91,10 @@ async function loadImmichSettings() {
         ? `<form class="account-form" id="immich-url-form"><label>${t("Address of Immich")}<input type="text" inputmode="url" autocapitalize="none" spellcheck="false" maxlength="300" name="url" value="${esc(immich.url || "")}" placeholder="http://192.168.1.10:2283"></label>
       <div class="field-help">${t('The address you open Immich with. "localhost" won\'t work from inside a container: use the server\'s network address.')}</div>
       ${immich.certificate ? `<div class="field-help">🔒 ${t("Confirmed certificate (SHA-256):")} <code class="imm-cert">${fingerprint(immich.certificate)}</code></div>` : ""}
+      <details ${immich.authority ? "open" : ""}><summary>${t("Own certificate authority")}</summary>
+        <div class="field-help">${t("If your certificates come from your own authority (Caddy, mkcert, step-ca, …), choose its root certificate. Renewed ones are then accepted without asking.")}</div>
+        ${immich.authority ? `<div class="token-row"><div>🔒 ${esc(immich.authority)}</div><button type="button" class="btn secondary" id="immich-ca-off">${t("Remove")}</button></div>` : ""}
+        <input type="file" id="immich-ca" accept=".pem,.crt,.cer,.der,application/x-x509-ca-cert" aria-label="${t("Root certificate")}"></details>
       <button type="submit" class="btn secondary">${t("Save")}</button></form>`
         : immich.url
           ? ""
@@ -118,7 +129,9 @@ async function loadImmichSettings() {
   submit("immich-url-form", async (form) => {
     const url = form.url.value.trim();
     if (immich.url && url !== immich.url && !confirm(t("Changing the address disconnects everybody. Continue?"))) return;
-    const { untrusted, changed } = await put("url", { url });
+    const file = $("immich-ca").files[0];
+    const ca = file ? { ca: await readCertificate(file) } : {};
+    const { untrusted, changed } = await put("url", { url, ...ca });
     if (untrusted) {
       const yes = await askModal(t(changed ? "The certificate has changed" : "Self-signed certificate"), certificateText(untrusted, changed), [
         { label: t("Trust this certificate"), value: true },
@@ -131,6 +144,20 @@ async function loadImmichSettings() {
     toast("Saved");
     await loadImmichSettings();
   });
+  if ($("immich-ca-off"))
+    $("immich-ca-off").onclick = async () => {
+      if (!confirm(t("Remove this authority? Immich may then ask to confirm its certificate."))) return;
+      const { untrusted } = await put("url", { url: immich.url, ca: "" }).catch((err) => (failed(err), {}));
+      if (untrusted) {
+        // it was needed: confirm the current certificate instead, or keep things as they are
+        const yes = await askModal(t("Self-signed certificate"), certificateText(untrusted, false), [
+          { label: t("Trust this certificate"), value: true },
+          { label: t("Cancel"), value: false, primary: true },
+        ]);
+        if (yes) await put("url", { url: immich.url, ca: "", fingerprint: untrusted }).catch(failed);
+      }
+      await loadImmichSettings();
+    };
   submit("immich-key-form", async (form) => {
     const { missing } = await put("key", { key: form.key.value });
     toast(missing.length ? `${t("Connected. Missing permissions:")} ${missing.map((p) => `${p} (${t(IMMICH_PERMISSIONS[p])})`).join(", ")}` : `✓ ${t("Connected")}`);
@@ -144,6 +171,17 @@ async function loadImmichSettings() {
       Object.assign(immich, { albums: null, people: null });
       await loadImmichSettings();
     };
+}
+
+// PEM is text, DER is the same in binary. Only certificates leave this device,
+// even if the file holds the private key too.
+async function readCertificate(file) {
+  if (file.size > 150000) throw new Error(t("This is not the certificate of an authority. Choose its root certificate, e.g. root.crt or rootCA.pem."));
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  const text = new TextDecoder("latin1").decode(bytes);
+  if (text.includes("-----BEGIN")) return (text.match(/-----BEGIN CERTIFICATE-----[^-]+-----END CERTIFICATE-----/g) || ["-"]).join("\n");
+  const b64 = btoa(Array.from(bytes, (b) => String.fromCharCode(b)).join(""));
+  return `-----BEGIN CERTIFICATE-----\n${b64.match(/.{1,64}/g)?.join("\n") || ""}\n-----END CERTIFICATE-----`;
 }
 
 const fingerprint = (hex) => hex.toUpperCase().match(/../g).join(":");

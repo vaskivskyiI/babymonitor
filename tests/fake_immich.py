@@ -39,6 +39,47 @@ def self_signed(path, name="immich.home"):
     return cert.fingerprint(hashes.SHA256()).hex()
 
 
+def authority(name="Home CA"):
+    """(key, certificate) of a made-up certificate authority."""
+    from datetime import datetime
+
+    from cryptography import x509
+    from cryptography.hazmat.primitives import hashes
+    from cryptography.hazmat.primitives.asymmetric import ec
+
+    key = ec.generate_private_key(ec.SECP256R1())
+    who = x509.Name([x509.NameAttribute(x509.NameOID.COMMON_NAME, name)])
+    cert = (
+        x509.CertificateBuilder().subject_name(who).issuer_name(who).public_key(key.public_key())
+        .serial_number(x509.random_serial_number()).not_valid_before(datetime(2026, 1, 1)).not_valid_after(datetime(2036, 1, 1))
+        .add_extension(x509.BasicConstraints(ca=True, path_length=None), critical=True)
+        .sign(key, hashes.SHA256())
+    )
+    return key, cert
+
+
+def issue(path, ca, address="127.0.0.1"):
+    """A certificate for `address` from that authority, written to `path`."""
+    import ipaddress
+    from datetime import datetime
+
+    from cryptography import x509
+    from cryptography.hazmat.primitives import hashes, serialization
+    from cryptography.hazmat.primitives.asymmetric import ec
+
+    key = ec.generate_private_key(ec.SECP256R1())
+    cert = (
+        x509.CertificateBuilder().subject_name(x509.Name([])).issuer_name(ca[1].subject).public_key(key.public_key())
+        .serial_number(x509.random_serial_number()).not_valid_before(datetime(2026, 1, 1)).not_valid_after(datetime(2036, 1, 1))
+        .add_extension(x509.SubjectAlternativeName([x509.IPAddress(ipaddress.ip_address(address))]), critical=True)
+        .sign(ca[0], hashes.SHA256())
+    )
+    pem = serialization.Encoding.PEM
+    private = key.private_bytes(pem, serialization.PrivateFormat.PKCS8, serialization.NoEncryption())
+    with open(path, "wb") as f:
+        f.write(private + cert.public_bytes(pem))
+
+
 def _id(n):
     return str(uuid.UUID(int=n))
 
@@ -96,7 +137,7 @@ class FakeImmich:
         if cert:
             context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
             context.load_cert_chain(cert)
-            self.server.socket = context.wrap_socket(self.server.socket, server_side=True)
+            self.server.socket = context.wrap_socket(self.server.socket, server_side=True, do_handshake_on_connect=False)
         self.url = f"{'https' if cert else 'http'}://127.0.0.1:{self.server.server_port}"
 
     def start(self):

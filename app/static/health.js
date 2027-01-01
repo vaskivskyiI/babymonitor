@@ -48,6 +48,7 @@ Object.assign(I18N.uk, {
   "Add the birth date in Settings to see the dates.": "Додайте дату народження в Налаштуваннях, щоб бачити дати.",
   "Taken from the {year} calendar:": "За календарем {year} року:",
   "Counts as this dose in the vaccination calendar": "Це доза з календаря щеплень",
+  "Add to calendar": "Додати в календар",
   "Vaccinations to plan": "Щеплення, які варто запланувати",
   "Remind me when the next dose may be given": "Нагадати, коли можна дати наступну дозу",
   "Enter the hours between doses to get reminders": "Для нагадувань вкажіть години між дозами",
@@ -372,10 +373,14 @@ const hEmpty = (icon, text) => `<div class="empty"><div class="empty-ico" aria-h
 
 const plannedVaccines = () => hRecords("vaccine").filter((r) => r.data.planned).sort((a, b) => (a.date < b.date ? -1 : 1));
 
+// Opens the phone's own calendar with this entry, ready to save.
+const calendarLink = (r, cls, label) =>
+  r.pending ? "" : `<a class="${cls}" href="/api/calendar/${r.id}.ics?lang=${state.lang}" title="${t("Add to calendar")}" aria-label="${t("Add to calendar")}: ${esc(r.name)}">${label}</a>`;
+
 function plannedRowHtml(r) {
   const days = daysBetween(hl.data.today, r.date);
   const when = days === 0 ? t("due today") : days < 0 ? `${t("overdue since")} ${hDay(r.date)}` : `${hDay(r.date)} · ${t("in")} ${nDays(days)}`;
-  return hRowHtml(r, vaccineTitle(r), [when, r.data.place], days < 0 ? "⏰" : "📅", `<button type="button" class="btn" data-h-given="${r.id}">${t("Mark as given")}</button>`);
+  return hRowHtml(r, vaccineTitle(r), [when, r.data.place], days < 0 ? "⏰" : "📅", `<button type="button" class="btn" data-h-given="${r.id}">${t("Mark as given")}</button>${days >= 0 ? calendarLink(r, "icon-btn", "📆") : ""}`);
 }
 const vaccineTitle = (r) => `${r.name}${r.data.dose_no ? ` · ${t("dose")} ${r.data.dose_no}` : ""}`;
 
@@ -609,9 +614,9 @@ function visitCardHtml(r) {
     ${r.data.place || r.data.doctor ? `<p class="h-fact">${esc([r.data.doctor, r.data.place].filter(Boolean).join(" · "))}</p>` : ""}
     ${bullets(linesOf(r.data.questions))}${r.notes ? `<p class="h-notes">${esc(r.notes)}</p>` : ""}${hFilesHtml(r)}
     ${
-      canEdit()
-        ? `<div class="h-actions">${days >= 0 ? `<button type="button" class="btn" data-h-ask="${r.id}">${t("+ Question")}</button>` : ""}
-      ${days <= 0 ? `<button type="button" class="btn ${days < 0 ? "" : "secondary"}" data-h-went="${r.id}">${t("Write down how it went")}</button>` : ""}</div>`
+      canEdit() || days >= 0
+        ? `<div class="h-actions">${canEdit() && days >= 0 ? `<button type="button" class="btn" data-h-ask="${r.id}">${t("+ Question")}</button>` : ""}${days >= 0 ? calendarLink(r, "btn secondary", `📆 ${t("Add to calendar")}`) : ""}
+      ${canEdit() && days <= 0 ? `<button type="button" class="btn ${days < 0 ? "" : "secondary"}" data-h-went="${r.id}">${t("Write down how it went")}</button>` : ""}</div>`
         : ""
     }</article>`;
 }

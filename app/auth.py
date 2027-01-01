@@ -56,7 +56,7 @@ USERNAME_RE = re.compile(r"^[^\s/\\]{2,40}$")
 MIN_PASSWORD = 8
 
 PUBLIC_PATHS = {"/", "/sw.js", "/healthz", "/api/auth/state", "/api/auth/login", "/api/auth/setup"}
-PUBLIC_PREFIXES = ("/static/",)
+PUBLIC_PREFIXES = ("/static/", "/calendar/")  # the latter checks the token in its address
 SAFE_METHODS = {"GET", "HEAD", "OPTIONS"}
 # the only things a viewer may change: their own sign-in and notifications
 VIEWER_WRITES = ("/api/auth/", "/api/push/")
@@ -465,6 +465,15 @@ def create_key(body: KeyIn, who: Identity = Depends(signed_in), db: Session = De
     row, token = _issue(db, db.get(Account, who.account_id), "key", body.name.strip() or "API")
     db.commit()
     return {"id": row.id, "name": row.name, "key": token}
+
+
+@router.post("/calendar")
+def create_calendar_link(who: Identity = Depends(signed_in), db: Session = Depends(get_db)):
+    """For a calendar app to subscribe to (app/calendar_feed.py). Like a key,
+    it is shown only once, but it opens nothing except that list."""
+    row, token = _issue(db, db.get(Account, who.account_id), "calendar", "Calendar")
+    db.commit()
+    return {"id": row.id, "path": f"/calendar/{token}.ics"}
 
 
 @router.delete("/tokens/{token_id}")

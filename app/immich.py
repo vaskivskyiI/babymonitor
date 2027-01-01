@@ -26,6 +26,7 @@ from datetime import date, timedelta
 from typing import Optional
 from urllib.parse import urlsplit
 
+import certifi
 import requests
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import Response, StreamingResponse
@@ -46,6 +47,7 @@ log = logging.getLogger("babymonitor.immich")
 router = APIRouter(prefix="/api/immich")
 
 URL_KEY = "immich_url"
+CA_KEY = "immich_ca"  # PEM of the household's own certificate authority: whatever it issues is accepted
 CERT_KEY = "immich_cert"  # SHA-256 of a certificate an admin has confirmed, if it is not publicly trusted
 KEY_PREFIX = "immich_key:"  # + account id
 PAGE = 100
@@ -64,6 +66,7 @@ OPTIONAL = ("asset.download", "album.read", "person.read")
 class UrlIn(BaseModel):
     url: str = Field(default="", max_length=300)
     fingerprint: Optional[str] = Field(default=None, pattern="^[0-9a-f]{64}$")  # "yes, this certificate"
+    ca: Optional[str] = Field(default=None, max_length=200_000)  # PEM; empty = remove, left out = as it is
 
 
 class KeyIn(BaseModel):
@@ -118,7 +121,9 @@ def _clean_url(raw: str) -> str:
 
 
 class Untrusted(HTTPException):
-    def __init__(self):
+    def __init__(self, reason: str = ""):
+        # issued by somebody trusted, but for another name or address
+        self.wrong_name = "mismatch" in reason.lower() or "doesn't match" in reason.lower()
         super().__init__(
             502, "The certificate of Immich is not trusted or has changed. An admin has to check it: press Save in Settings → Immich."
         )
@@ -137,6 +142,43 @@ class _Pinned(HTTPAdapter):
         super().init_poolmanager(*args, assert_fingerprint=self.fingerprint, **kwargs)
 
 
+def _authority(pem: str) -> ssl.SSLContext:
+    """Trusts what this authority issues, besides the public ones."""
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)  # checks the issuer and the name
+    context.verify_flags |= ssl.VERIFY_X509_PARTIAL_CHAIN  # an intermediate one will do
+    context.load_verify_locations(cadata=pem)
+    return context
+
+
+def _authority_name(pem: str | None) -> str | None:
+    if not pem:
+        return None
+    subject = dict(pair for part in _authority(pem).get_ca_certs()[0]["subject"] for pair in part)
+    return subject.get("commonName") or subject.get("organizationName") or "?"
+
+
+def _clean_ca(raw: str) -> str:
+    """Only the certificates: a private key in the same file is none of our business."""
+    pem = "\n".join(re.findall(r"-----BEGIN CERTIFICATE-----[A-Za-z0-9+/=\s]+-----END CERTIFICATE-----", raw))
+    try:
+        usable = bool(pem) and bool(_authority(pem).get_ca_certs())
+    except (ssl.SSLError, ValueError):
+        usable = False
+    if not usable:
+        raise HTTPException(400, "This is not the certificate of an authority. Choose its root certificate, e.g. root.crt or rootCA.pem.")
+    return pem
+
+
+class _OwnAuthority(HTTPAdapter):
+    def __init__(self, pem: str):
+        self.context = _authority(pem)
+        self.context.load_verify_locations(certifi.where())
+        super().__init__()
+
+    def init_poolmanager(self, *args, **kwargs):
+        super().init_poolmanager(*args, ssl_context=self.context, **kwargs)
+
+
 def _certificate(url: str) -> str:
     """Fingerprint of what the server shows, without trusting it. Nothing is
     sent to it."""
@@ -151,13 +193,16 @@ def _certificate(url: str) -> str:
 
 
 class Immich:
-    def __init__(self, url: str, key: str | None = None, fingerprint: str | None = None):
+    def __init__(self, url: str, key: str | None = None, fingerprint: str | None = None, ca: str | None = None):
         self.url, self.key = url, key
         self.http = requests.Session()
         if fingerprint:
             self.http.trust_env = False  # a proxy or CA setting would bypass the adapter
             self.http.verify = False  # instead, the adapter compares the fingerprint
             self.http.mount("https://", _Pinned(fingerprint))
+        elif ca:
+            self.http.trust_env = False
+            self.http.mount("https://", _OwnAuthority(ca))
 
     def call(self, method: str, path: str, permission: str = "", **options) -> requests.Response:
         """Always a successful response; anything else becomes an error that says
@@ -171,7 +216,7 @@ class Immich:
             )
         except requests.exceptions.SSLError as err:
             log.warning("Immich: %s %s: certificate not accepted", method, path)
-            raise Untrusted() from err
+            raise Untrusted(str(err)) from err
         except requests.RequestException as err:
             log.warning("Immich: %s %s: %s", method, path, type(err).__name__)
             raise HTTPException(502, "Immich can't be reached") from err
@@ -214,7 +259,7 @@ class Immich:
 
 
 def _connect(db: Session, key: str) -> Immich:
-    return Immich(_value(db, URL_KEY), key, _value(db, CERT_KEY))
+    return Immich(_value(db, URL_KEY), key, _value(db, CERT_KEY), _value(db, CA_KEY))
 
 
 def own_library(who: Identity = Depends(signed_in), db: Session = Depends(get_db)) -> Immich:
@@ -250,23 +295,38 @@ def _missing_permissions(immich: Immich) -> list[str]:
 @router.get("")
 def status(who: Identity = Depends(signed_in), db: Session = Depends(get_db)):
     connected = bool(_value(db, f"{KEY_PREFIX}{who.account_id}"))
-    return {"url": _value(db, URL_KEY), "connected": connected and who.role != "viewer", "certificate": _value(db, CERT_KEY)}
+    return {"url": _value(db, URL_KEY), "connected": connected and who.role != "viewer", "certificate": _value(db, CERT_KEY), "authority": _authority_name(_value(db, CA_KEY))}
 
 
 @router.put("/url")
 def set_url(body: UrlIn, _: Identity = Depends(admin), db: Session = Depends(get_db)):
     """A certificate that is not publicly trusted has to be confirmed: the
     answer then is `untrusted` with its fingerprint, and nothing is saved until
-    the same is sent again with that `fingerprint`."""
+    the same is sent again with that `fingerprint`. With the certificate of
+    your own authority (`ca`) everything it issues is accepted instead."""
+    ca = _value(db, CA_KEY) if body.ca is None else _clean_ca(body.ca) if body.ca.strip() else None
     url, pin = _clean_url(body.url) if body.url.strip() else None, None
     if url:
         try:
             answer = Immich(url).json("GET", "/server/ping")
         except Untrusted:
-            pin, before = _certificate(url), _value(db, CERT_KEY) if url == _value(db, URL_KEY) else None
-            if pin not in (body.fingerprint, before):
-                return {"untrusted": pin, "changed": before is not None}
-            answer = Immich(url, fingerprint=pin).json("GET", "/server/ping")
+            answer = None
+            try:
+                if ca:
+                    answer = Immich(url, ca=ca).json("GET", "/server/ping")
+            except Untrusted as err:
+                if body.ca:  # just entered, so this is what should have worked
+                    raise HTTPException(
+                        409,
+                        "The certificate of Immich is from your authority, but made out to another address. Enter the address it is made out to."
+                        if err.wrong_name
+                        else "The certificate of Immich was not issued by this authority.",
+                    ) from err
+            if answer is None:
+                pin, before = _certificate(url), _value(db, CERT_KEY) if url == _value(db, URL_KEY) else None
+                if pin not in (body.fingerprint, before):
+                    return {"untrusted": pin, "changed": before is not None}
+                answer = Immich(url, fingerprint=pin).json("GET", "/server/ping")
         if not isinstance(answer, dict) or answer.get("res") != "pong":
             raise HTTPException(502, "There is no Immich at this address")
     if url != _value(db, URL_KEY):
@@ -275,6 +335,7 @@ def set_url(body: UrlIn, _: Identity = Depends(admin), db: Session = Depends(get
             db.delete(row)
     _store(db, URL_KEY, url)
     _store(db, CERT_KEY, pin)
+    _store(db, CA_KEY, ca)
     db.commit()
     return {"url": url}
 

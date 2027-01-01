@@ -2,7 +2,8 @@ import io
 import zipfile
 
 import pytest
-from fake_immich import FakeImmich, _id, self_signed
+from cryptography.hazmat.primitives.serialization import Encoding
+from fake_immich import FakeImmich, _id, authority, issue, self_signed
 
 
 @pytest.fixture
@@ -32,7 +33,7 @@ def member(c, username="eve", role="member"):
 
 def test_connecting(client, immich):
     c = client
-    assert c.get("/api/immich").json() == {"url": None, "connected": False, "certificate": None}
+    assert c.get("/api/immich").json() == {"url": None, "connected": False, "certificate": None, "authority": None}
     assert c.put("/api/immich/key", json={"key": "full-key"}).status_code == 409  # no address yet
     for bad, status in (("ftp://x", 400), ("http://a:b@x", 400), ("http://127.0.0.1:1", 502)):
         assert c.put("/api/immich/url", json={"url": bad}).status_code == status, bad
@@ -48,7 +49,7 @@ def test_connecting(client, immich):
     other = FakeImmich().start()
     c.put("/api/immich/url", json={"url": other.url})
     other.stop()
-    assert c.get("/api/immich").json() == {"url": other.url, "connected": False, "certificate": None}
+    assert c.get("/api/immich").json() == {"url": other.url, "connected": False, "certificate": None, "authority": None}
 
 
 def test_browsing(linked):
@@ -114,7 +115,7 @@ def test_everybody_has_their_own_library(linked, immich):
     f = c.post("/api/immich/link", json={"id": _id(7)}).json()
     c.post("/api/moments", json={"media": [f["uid"]]})
     eve, eve_id = member(c)
-    assert eve.get("/api/immich").json() == {"url": immich.url, "connected": False, "certificate": None}
+    assert eve.get("/api/immich").json() == {"url": immich.url, "connected": False, "certificate": None, "authority": None}
     assert eve.get("/api/immich/assets").status_code == 409
     assert eve.get(f"/api/immich/assets/{_id(7)}/thumb").status_code == 409
     assert eve.put("/api/immich/url", json={"url": "http://evil"}).status_code == 403
@@ -159,6 +160,42 @@ def test_self_signed_certificate(client, tmp_path):
     assert c.put("/api/immich/url", json={"url": other.url, "fingerprint": second}).status_code == 200
     assert c.get("/api/immich/assets").status_code == 200  # renewed: the keys are still there
     other.stop()
+
+
+def test_own_certificate_authority(client, tmp_path):
+    c, pem = client, tmp_path / "a.pem"
+    ca = authority()
+    root = ca[1].public_bytes(Encoding.PEM).decode()
+    issue(pem, ca)
+    home = FakeImmich(cert=pem).start()
+    put = lambda **body: c.put("/api/immich/url", json={"url": home.url, **body})  # noqa: E731
+    assert "untrusted" in put().json()
+    assert put(ca="nonsense").status_code == 400
+    assert put(ca=pem.read_text()).status_code == 400  # a server's certificate, not an authority's
+    other = authority("Other")[1].public_bytes(Encoding.PEM).decode()
+    assert "not issued" in put(ca=other).json()["detail"]
+    assert put(ca="-----BEGIN PRIVATE KEY-----\nsecret\n-----END PRIVATE KEY-----\n" + root).json() == {"url": home.url}
+    assert c.get("/api/immich").json()["authority"] == "Home CA" and c.get("/api/immich").json()["certificate"] is None
+    c.put("/api/immich/key", json={"key": "full-key"})
+    port = home.server.server_port
+    home.stop()
+    issue(pem, ca)  # renewed: nothing to confirm
+    home = FakeImmich(port, cert=pem).start()
+    assert c.get("/api/immich/assets").status_code == 200
+    home.stop()
+    self_signed(pem)  # an impostor
+    home = FakeImmich(port, cert=pem).start()
+    assert c.get("/api/immich/assets").status_code == 502 and home.log == []
+    home.stop()
+    issue(pem, ca, "192.0.2.1")
+    home = FakeImmich(port, cert=pem).start()
+    assert c.get("/api/immich/assets").status_code == 502 and home.log == []
+    assert "another address" in put(ca=root).json()["detail"]
+    home.stop()
+    issue(pem, ca)
+    home = FakeImmich(port, cert=pem).start()
+    assert "untrusted" in put(ca="").json() and c.get("/api/immich").json()["authority"]  # needed, so kept until confirmed
+    home.stop()
 
 
 def test_https_where_there_is_none(client, immich):
