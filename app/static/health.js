@@ -21,7 +21,7 @@ Object.assign(I18N.uk, {
     "Тут ще порожньо. Перепишіть зроблені з картки щеплень і додайте наступну дату, яку назвав лікар.",
   "The calendar is a guide. Your doctor decides what your child gets and when.": "Календар – лише орієнтир. Що й коли робити вашій дитині, вирішує лікар.",
   "Official calendar": "Офіційний календар",
-  "{n} recorded vaccinations look like doses of the calendar.": "Записаних щеплень, схожих на дози з календаря: {n}.",
+  "{n} recorded vaccinations look like doses in the vaccination calendar.": "Записаних щеплень, схожих на дози з календаря щеплень: {n}.",
   "Check and link": "Перевірити",
   "Are these the same?": "Це ті самі дози?",
   "Found by name and date. Untick what is wrong; you won't be asked about it again.": "Знайдено за назвою та датою. Зніміть позначку з помилкових – про них більше не питатимемо.",
@@ -47,8 +47,8 @@ Object.assign(I18N.uk, {
   "Plan a date": "Запланувати дату",
   "Add the birth date in Settings to see the dates.": "Додайте дату народження в Налаштуваннях, щоб бачити дати.",
   "Taken from the {year} calendar:": "За календарем {year} року:",
-  "Counts as this dose of the calendar": "Це доза з календаря",
-  "From the calendar: {names}": "За календарем: {names}",
+  "Counts as this dose in the vaccination calendar": "Це доза з календаря щеплень",
+  "Vaccinations to plan": "Щеплення, які варто запланувати",
   "Remind me when the next dose may be given": "Нагадати, коли можна дати наступну дозу",
   "Enter the hours between doses to get reminders": "Для нагадувань вкажіть години між дозами",
   "reminders on": "нагадування ввімкнено",
@@ -431,7 +431,7 @@ function calendarHtml() {
 
 const matchNoticeHtml = (found) =>
   found.length && canEdit()
-    ? `<div class="notice h-match"><span>${fill("{n} recorded vaccinations look like doses of the calendar.", { n: found.length })}</span> <button type="button" class="btn" data-h-match>${t("Check and link")}</button></div>`
+    ? `<div class="notice h-match"><span>${fill("{n} recorded vaccinations look like doses in the vaccination calendar.", { n: found.length })}</span> <button type="button" class="btn" data-h-match>${t("Check and link")}</button></div>`
     : "";
 
 async function reviewMatches() {
@@ -859,7 +859,7 @@ function toothSaved(r) {
 const HEALTH_FORMS = {
   vaccine: [
     { f: "name", l: "Vaccine", type: "text", required: true, list: () => VACCINES[state.lang] || VACCINES.en },
-    { f: "schedule_key", l: "Counts as this dose of the calendar", type: "select", data: true, options: calendarOptions },
+    { f: "schedule_key", l: "Counts as this dose in the vaccination calendar", type: "select", data: true, options: calendarOptions },
     { f: "planned", l: "Planned, not given yet", type: "check", data: true },
     { f: "date", l: "Date", type: "date", required: true },
     { f: "dose_no", l: "Dose number", type: "number", min: 1, max: 20, step: 1, data: true },
@@ -1113,9 +1113,12 @@ function renderHomeHealth() {
       .join("") +
     soonVisits.map(visitCardHtml).join("") +
     (due.length ? `<div class="ms-list">${due.map(plannedRowHtml).join("")}</div>` : "") +
-    (soon.length ? `<p class="h-fact">💉 ${esc(fill("From the calendar: {names}", { names: soon.map(doseTitle).join("; ") }))}</p>` : "") +
+    (soon.length
+      ? `<div class="h-plan"><h3 class="h-title">${t("Vaccinations to plan")}</h3>${soon.length > 3 ? go("vaccine", "See all") : ""}</div><div class="ms-list">${soon.slice(0, 3).map(doseRowHtml).join("")}</div>`
+      : "") +
     (ill.length || meds.length || due.length || soon.length || soonVisits.length ? `<div class="h-more">${go(ill.length ? "illness" : meds.length ? "medicine" : soonVisits.length ? "appointment" : "vaccine", "Health")}</div>` : "");
   bindHealth(box);
+  onAll(box, "[data-dose]", (b) => tapDose(b.dataset.dose));
   onAll(box, "[data-h-go]", (b) => {
     hl.view = b.dataset.hGo;
     showTab("health");

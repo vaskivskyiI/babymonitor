@@ -283,6 +283,7 @@ button.h-open { cursor: pointer; }
 .h-chips input:checked + span { background: var(--primary); border-color: var(--primary); color: #fff; }
 .h-chips input:focus-visible + span { outline: 2px solid var(--primary); outline-offset: 2px; }
 .h-more { text-align: right; }
+.h-plan { display: flex; align-items: center; justify-content: space-between; gap: 0.6rem; margin-top: 0.8rem; }
 #home-health:not(:empty) { margin-bottom: 1rem; }
 .h-tip { margin: 0.6rem 0; }
 
