@@ -75,9 +75,26 @@ def test_browsing(linked):
     assert [i["id"] for i in night] == [_id(204)]  # by the local clock, not UTC
     assert c.get("/api/immich/assets?since=yesterday").status_code == 422
     assert c.get("/api/immich/assets?album=../../x").status_code == 422
+    videos = c.get("/api/immich/assets?kind=video").json()
+    assert [i["filename"] for i in videos["items"]] == ["party.mov"] and videos["next"] is None
+    assert {i["kind"] for i in c.get("/api/immich/assets?kind=image").json()["items"]} == {"image"}
+    assert c.get("/api/immich/assets?kind=audio").status_code == 422
     thumb = c.get(f"/api/immich/assets/{_id(1)}/thumb")
     assert thumb.headers["content-type"] == "image/webp"
     assert c.get(f"/api/immich/assets/{_id(999)}/thumb").status_code == 404
+
+
+def test_a_closer_look(linked, immich):
+    c = linked
+    large = c.get(f"/api/immich/assets/{_id(1)}/preview")
+    assert large.headers["content-type"] == "image/jpeg" and len(large.content) > 1000
+    part = c.get(f"/api/immich/assets/{_id(200)}/video", headers={"Range": "bytes=5-9"})
+    assert part.status_code == 206 and part.content == immich.video[5:10] and part.headers["content-type"] == "video/mp4"
+    assert "sandbox" in part.headers["content-security-policy"]
+    assert list((c.folder / "media").iterdir()) == [] and c.get("/api/data-summary").json()["files"] == 0  # only looked at
+    eve, _ = member(c)
+    for what in ("preview", "video"):
+        assert eve.get(f"/api/immich/assets/{_id(200)}/{what}").status_code == 409  # not their library
 
 
 def test_linked_not_copied(linked, immich):

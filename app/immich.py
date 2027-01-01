@@ -23,7 +23,7 @@ import socket
 import ssl
 import uuid
 from datetime import date, timedelta
-from typing import Optional
+from typing import Literal, Optional
 from urllib.parse import urlsplit
 
 import certifi
@@ -420,6 +420,7 @@ def _search(
     person: uuid.UUID | None = None,
     since: date | None = None,
     until: date | None = None,
+    kind: str | None = None,
 ) -> tuple[list[dict], int | None]:
     """Newest first. `since` and `until` are days, both included, by the clock
     of the place where the photo was taken. Immich compares in UTC, so ask for
@@ -431,6 +432,7 @@ def _search(
         size=PAGE,
         order="desc",
         withExif=True,
+        type=kind and kind.upper(),
         albumIds=[str(album)] if album else None,
         personIds=[str(person)] if person else None,
         takenAfter=f"{since - timedelta(days=1)}T00:00:00.000Z" if since and since.year > 1 else None,
@@ -466,10 +468,11 @@ def assets(
     person: uuid.UUID | None = None,
     since: date | None = None,
     until: date | None = None,
+    kind: Literal["image", "video"] | None = None,
     immich: Immich = Depends(own_library),
     db: Session = Depends(get_db),
 ):
-    items, following = _search(immich, db, page, album, person, since, until)
+    items, following = _search(immich, db, page, album, person, since, until, kind)
     return {"items": items, "next": following}
 
 
@@ -576,7 +579,22 @@ def people(immich: Immich = Depends(own_library)):
 
 @router.get("/assets/{asset_id}/thumb")
 def asset_thumb(asset_id: uuid.UUID, immich: Immich = Depends(own_library)):
-    data, kind = immich.picture(f"/assets/{asset_id}/thumbnail", "asset.view", size="thumbnail")
+    return _picture(immich, asset_id, "thumbnail")
+
+
+@router.get("/assets/{asset_id}/preview")
+def asset_preview(asset_id: uuid.UUID, immich: Immich = Depends(own_library)):
+    """A screen-sized one, to look at before choosing."""
+    return _picture(immich, asset_id, "preview")
+
+
+@router.get("/assets/{asset_id}/video")
+def asset_video(asset_id: uuid.UUID, request: Request, immich: Immich = Depends(own_library)):
+    return _pass_on(immich.call("GET", f"/assets/{asset_id}/video/playback", "asset.view", headers=_range(request), stream=True))
+
+
+def _picture(immich: Immich, asset_id: uuid.UUID, size: str) -> Response:
+    data, kind = immich.picture(f"/assets/{asset_id}/thumbnail", "asset.view", size=size)
     if kind not in ("image/jpeg", "image/webp", "image/png"):
         raise HTTPException(404, "No preview")
     headers = {**media_store.HEADERS, "Cache-Control": "private, max-age=86400", "Vary": "Cookie"}
@@ -649,12 +667,37 @@ def _libraries(m: Media, who: Identity, db: Session) -> list[Immich]:
     return [_connect(db, keys[i]) for i in dict.fromkeys([*first, *keys])] if url else []
 
 
+def _range(request: Request) -> dict[str, str]:
+    return {"Range": request.headers["range"]} if "range" in request.headers else {}
+
+
+def _pass_on(res: requests.Response, save_as: str | None = None, fallback_name: str = "file") -> StreamingResponse:
+    """Straight through, chunk by chunk. Shown in the page only if it is a
+    picture or video; anything else can just be saved."""
+    headers = dict(media_store.HEADERS)
+    for name in ("Content-Length", "Content-Range", "Accept-Ranges"):
+        if name in res.headers:
+            headers[name] = res.headers[name]
+    kind = res.headers.get("content-type", "").split(";")[0].strip().lower()
+    if not re.fullmatch(r"(image|video)/[\w.+-]+", kind) or "svg" in kind:
+        kind, save_as = "application/octet-stream", save_as or fallback_name
+    if save_as:
+        name = re.sub(r'[^\w.() -]', "_", save_as, flags=re.ASCII)
+        headers["Content-Disposition"] = f'attachment; filename="{name}"'
+
+    def body():
+        with res:
+            yield from res.iter_content(CHUNK)
+
+    return StreamingResponse(body(), status_code=res.status_code, media_type=kind, headers=headers)
+
+
 def original(m: Media, request: Request, download: bool, db: Session) -> Response:
     """The original, straight through from Immich."""
     path, permission = f"/assets/{m.immich_id}/original", "asset.download"
     if m.kind == "video" and not download:
         path, permission = f"/assets/{m.immich_id}/video/playback", "asset.view"  # in a format browsers play
-    wanted = {"Range": request.headers["range"]} if "range" in request.headers and not download else {}
+    wanted = {} if download else _range(request)
     problem = HTTPException(502, "The original is in Immich, which is not connected")
     for library in _libraries(m, request.state.identity, db):
         try:
@@ -664,19 +707,5 @@ def original(m: Media, request: Request, download: bool, db: Session) -> Respons
             problem = err
     else:
         raise problem
-    headers = dict(media_store.HEADERS)
-    for name in ("Content-Length", "Content-Range", "Accept-Ranges"):
-        if name in res.headers:
-            headers[name] = res.headers[name]
-    kind = res.headers.get("content-type", "").split(";")[0].strip().lower()
-    if not re.fullmatch(r"(image|video)/[\w.+-]+", kind) or "svg" in kind:
-        kind, download = "application/octet-stream", True
-    if download:
-        name = re.sub(r'[^\w.() -]', "_", m.filename or f"{m.uid}.{m.ext}", flags=re.ASCII)
-        headers["Content-Disposition"] = f'attachment; filename="{name}"'
-
-    def body():
-        with res:
-            yield from res.iter_content(CHUNK)
-
-    return StreamingResponse(body(), status_code=res.status_code, media_type=kind, headers=headers)
+    name = m.filename or f"{m.uid}.{m.ext}"
+    return _pass_on(res, name if download else None, name)

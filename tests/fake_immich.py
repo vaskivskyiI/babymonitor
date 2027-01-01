@@ -198,6 +198,8 @@ class FakeImmich:
             found = [a for a in found if a["id"] in self.album_assets and body["albumIds"] == [self.album["id"]]]
         if "personIds" in body:
             found = [a for a in found if uuid.UUID(a["id"]).int % 2]
+        if "type" in body:
+            found = [a for a in found if a["type"] == body["type"]]
         found = [a for a in found if body.get("takenAfter", "") <= a["fileCreatedAt"] <= body.get("takenBefore", "9")]
         page, size = body.get("page", 1), body.get("size", 250)
         items = found[(page - 1) * size : page * size]

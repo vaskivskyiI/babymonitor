@@ -64,7 +64,8 @@ function renderSuggestFilters() {
     .map(([v, l]) => `<button type="button" data-mode="${v}" class="${s.mode === v ? "active" : ""}" aria-pressed="${s.mode === v}">${t(l)}</button>`)
     .join("")}</div>
     ${people.length ? `<div class="imm-row"><select id="sug-person" aria-label="${t("Person")}"><option value="">${t("Everyone")}</option>${people.map((p) => `<option value="${p.id}" ${p.id === s.person ? "selected" : ""}>${esc(p.name)}</option>`).join("")}</select></div>` : ""}
-    ${people.length && !s.person ? `<p class="field-help">${t("Choose your child here, or you'll see everything that was photographed that day.")}</p>` : ""}`;
+    ${people.length && !s.person ? `<p class="field-help">${t("Choose your child here, or you'll see everything that was photographed that day.")}</p>` : ""}
+    <p class="field-help">${t("Press and hold a picture to see it larger.")}</p>`;
   const mayLeave = () => !s.saving && (!s.chosen.size || confirm(t("Discard your selection?")));
   onAll($("suggest-filters"), "[data-mode]", (b) => {
     if (b.dataset.mode === s.mode || !mayLeave()) return;
@@ -260,6 +261,7 @@ function closeSuggestions() {
   hideSuggestions();
 }
 
+peekOnHold($("suggest-list"), (tile) => sug?.rows.find((r) => r.key === tile.closest("[data-row]").dataset.row)?.photos[tile.dataset.i]);
 $("suggest-go").addEventListener("click", saveSuggestions);
 $("suggest-modal-close").addEventListener("click", closeSuggestions);
 document.addEventListener("keydown", (e) => e.key === "Escape" && closeSuggestions());

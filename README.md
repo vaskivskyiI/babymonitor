@@ -83,6 +83,10 @@ records, and **Import from Immich** on the Story page, which makes one moment
 per day out of everything you select. Photos that are already in a moment are
 marked.
 
+In the picker, filter by album, person, dates, and photos or videos. Press and
+hold a preview (or right-click it) to see it large or play the video before
+choosing; nothing is stored here until you add it.
+
 **Suggestions from Immich** (on the Story and Milestones pages) finds what is
 missing:
 
@@ -855,7 +859,7 @@ Interactive OpenAPI docs are available at `/docs` (after signing in).
 
 For people who are signed in, not for API keys: `GET /api/immich` (address,
 connected or not), `PUT /api/immich/url`, `PUT /api/immich/key`,
-`GET /api/immich/assets?page=&album=&person=&since=&until=`, `/albums`,
+`GET /api/immich/assets?page=&album=&person=&since=&until=&kind=`, `/assets/{id}/thumb`, `/preview`, `/video`, `/albums`,
 `/people`, `/suggestions?before=&person=`, `/days?page=&person=`,
 `POST /api/immich/suggestions/{moment_id}/dismiss`, and `POST /api/immich/link` `{"id", "uid"?}`, which returns a file
 like `POST /api/media` does.

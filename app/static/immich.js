@@ -40,6 +40,12 @@ Object.assign(I18N.uk, {
   "The certificate changed just now. Nothing was saved.": "Сертифікат щойно змінився. Нічого не збережено.",
   "The certificate of Immich is not trusted or has changed. An admin has to check it: press Save in Settings → Immich.": "Сертифікат Immich не є довіреним або змінився. Адміністратор має перевірити його: Налаштування → Immich → Зберегти.",
   "No secure connection is possible at this address. Does it start with http:// instead?": "За цією адресою немає захищеного з'єднання. Можливо, вона починається з http://?",
+  "Videos": "Відео",
+  "Select": "Вибрати",
+  "✓ Selected": "✓ Вибрано",
+  "Press and hold a picture to see it larger.": "Натисніть і утримуйте фото, щоб побачити його більшим.",
+  "This video can't be played here.": "Це відео не можна відтворити тут.",
+  "The picture can't be loaded.": "Не вдається завантажити фото.",
   "All albums": "Усі альбоми",
   "Everyone": "Усі люди",
   "Album": "Альбом",
@@ -201,13 +207,26 @@ const immichThumb = (id) => `/api/immich/assets/${id}/thumb`;
 // Resolves to the chosen [{id, kind, filename, taken_at}], or [] when closed.
 function pickFromImmich({ since = "", until = "" } = {}) {
   return new Promise((resolve) => {
-    const p = (immich.pick = { chosen: new Map(), items: [], next: 1, request: 0, since, until, album: "", person: "", resolve, from: document.activeElement });
+    const p = (immich.pick = { chosen: new Map(), items: [], next: 1, request: 0, since, until, album: "", person: "", kind: "", resolve, from: document.activeElement });
     $("immich-modal-backdrop").classList.remove("hidden");
     const bar = $("immich-filters");
-    bar.innerHTML = `<div class="imm-row"><select id="imm-album" aria-label="${t("Album")}"><option value="">${t("All albums")}</option></select>
+    bar.innerHTML = `<div class="segmented" role="group">${[["", "All"], ["image", "Photos"], ["video", "Videos"]]
+      .map(([v, l]) => `<button type="button" data-kind="${v}" class="${v ? "" : "active"}" aria-pressed="${!v}">${t(l)}</button>`)
+      .join("")}</div>
+      <div class="imm-row"><select id="imm-album" aria-label="${t("Album")}"><option value="">${t("All albums")}</option></select>
         <select id="imm-person" aria-label="${t("Person")}"><option value="">${t("Everyone")}</option></select></div>
       <div class="imm-row"><input type="date" id="imm-since" value="${since}" max="${todayIso()}" aria-label="${t("From day")}"><span>–</span><input type="date" id="imm-until" value="${until}" max="${todayIso()}" aria-label="${t("To day")}">
-        <button type="button" class="link-btn" id="imm-clear">${t("Clear dates")}</button></div>`;
+        <button type="button" class="link-btn" id="imm-clear">${t("Clear dates")}</button></div>
+      <p class="field-help">${t("Press and hold a picture to see it larger.")}</p>`;
+    onAll(bar, "[data-kind]", (b) => {
+      if (p.kind === b.dataset.kind) return;
+      p.kind = b.dataset.kind;
+      bar.querySelectorAll("[data-kind]").forEach((x) => {
+        x.classList.toggle("active", x === b);
+        x.setAttribute("aria-pressed", x === b);
+      });
+      searchImmich(true);
+    });
     const filter = (key) => (e) => {
       p[key] = e.target.value;
       searchImmich(true);
@@ -238,7 +257,7 @@ async function searchImmich(fresh) {
   if (fresh) Object.assign(p, { items: [], next: 1 });
   const grid = $("immich-grid");
   if (fresh) grid.innerHTML = `<p class="muted-note" role="status">${t("Loading…")}</p>`;
-  const query = new URLSearchParams(Object.entries({ page: p.next, album: p.album, person: p.person, since: p.since, until: p.until }).filter(([, v]) => v));
+  const query = new URLSearchParams(Object.entries({ page: p.next, album: p.album, person: p.person, since: p.since, until: p.until, kind: p.kind }).filter(([, v]) => v));
   try {
     const found = await api(`/api/immich/assets?${query}`);
     if (immich.pick !== p || mine !== p.request) return;
@@ -319,6 +338,157 @@ document.addEventListener(
   },
   true
 );
+
+// ---------- a closer look before choosing ----------
+
+let peek = null; // {root, itemOf, i, from}
+const peekBox = document.createElement("div");
+peekBox.className = "lightbox peek hidden";
+peekBox.setAttribute("role", "dialog");
+peekBox.setAttribute("aria-modal", "true");
+document.body.append(peekBox);
+
+// Press and hold, or right-click (which is also the menu key of a keyboard),
+// on any preview inside `root`. `itemOf` gives the photo a preview stands for.
+function peekOnHold(root, itemOf) {
+  let timer = null;
+  let start = null;
+  const stop = () => clearTimeout(timer);
+  const open = (tile) => {
+    stop();
+    if (!peek) openPeek(root, itemOf, tile);
+  };
+  root.addEventListener("pointerdown", (e) => {
+    const tile = e.target.closest(".imm-tile");
+    if (!tile || e.button) return;
+    start = [e.clientX, e.clientY];
+    stop();
+    timer = setTimeout(() => {
+      swallowRelease();
+      open(tile);
+    }, 450);
+  });
+  root.addEventListener("pointermove", (e) => start && Math.hypot(e.clientX - start[0], e.clientY - start[1]) > 10 && stop());
+  ["pointerup", "pointercancel", "pointerleave"].forEach((type) => root.addEventListener(type, stop));
+  root.addEventListener("contextmenu", (e) => {
+    const tile = e.target.closest(".imm-tile");
+    if (!tile) return;
+    e.preventDefault();
+    open(tile);
+  });
+}
+
+// Letting go after holding must not count as a tap on whatever is there now.
+function swallowRelease() {
+  const swallow = (e) => {
+    e.preventDefault();
+    e.stopImmediatePropagation();
+  };
+  addEventListener("click", swallow, true);
+  const done = () => setTimeout(() => removeEventListener("click", swallow, true), 50);
+  addEventListener("pointerup", done, { once: true, capture: true });
+  addEventListener("pointercancel", done, { once: true, capture: true });
+}
+
+const peekTiles = () => [...peek.root.querySelectorAll(".imm-tile")]; // the list may have grown meanwhile
+
+function openPeek(root, itemOf, tile) {
+  peek = { root, itemOf, i: 0, from: tile };
+  peek.i = peekTiles().indexOf(tile);
+  peekBox.classList.remove("hidden");
+  drawPeek();
+  peekBox.querySelector(".lb-close").focus();
+}
+
+function drawPeek() {
+  const tiles = peekTiles();
+  const tile = tiles[peek.i];
+  const x = tile && peek.itemOf(tile);
+  if (!x) return closePeek();
+  const file = `/api/immich/assets/${x.id}`;
+  const sub = [x.taken_at && dateText({ date: x.taken_at.slice(0, 10), date_precision: "day", time: x.taken_at.slice(11) }), x.seconds && videoLength(x.seconds), x.here && t("already here")];
+  stopPeekVideo();
+  peekBox.setAttribute("aria-label", t(x.kind === "video" ? "Video" : "Photo"));
+  peekBox.innerHTML = `<div class="lb-stage">${
+    x.kind === "video" ? `<video controls autoplay playsinline poster="${file}/thumb" src="${file}/video"></video>` : `<img src="${file}/thumb" alt="${esc(x.filename || "")}">`
+  }</div>
+    <button type="button" class="lb-btn lb-close" aria-label="${t("Close")}">✕</button>
+    ${peek.i > 0 ? `<button type="button" class="lb-btn lb-prev" aria-label="${t("Previous")}">‹</button>` : ""}
+    ${peek.i < tiles.length - 1 ? `<button type="button" class="lb-btn lb-next" aria-label="${t("Next")}">›</button>` : ""}
+    <div class="lb-caption"><div><strong>${esc(x.filename || "")}</strong><span>${esc(sub.filter(Boolean).join(" · "))}</span></div>
+      <button type="button" class="btn peek-pick"></button></div>`;
+  const shown = peekBox.querySelector(".lb-stage > *");
+  const broken = () => shown.replaceWith(Object.assign(document.createElement("p"), { className: "peek-bad", textContent: t(x.kind === "video" ? "This video can't be played here." : "The picture can't be loaded.") }));
+  if (x.kind === "video") shown.onerror = broken;
+  else {
+    // the small one is there at once; the sharp one takes its place
+    const large = new Image();
+    large.onload = () => (shown.src = large.src);
+    large.onerror = () => shown.isConnected && !shown.naturalWidth && broken();
+    large.src = `${file}/preview`;
+  }
+  const pick = peekBox.querySelector(".peek-pick");
+  const label = () => {
+    const on = peekTiles()[peek.i].getAttribute("aria-pressed") === "true";
+    pick.textContent = t(on ? "✓ Selected" : "Select");
+    pick.setAttribute("aria-pressed", on);
+  };
+  label();
+  pick.onclick = () => {
+    peekTiles()[peek.i].click();
+    label();
+  };
+  peekBox.querySelector(".lb-close").onclick = closePeek;
+  peekBox.querySelector(".lb-prev")?.addEventListener("click", () => stepPeek(-1));
+  peekBox.querySelector(".lb-next")?.addEventListener("click", () => stepPeek(1));
+}
+
+function stepPeek(by) {
+  const i = peek.i + by;
+  if (i < 0 || i >= peekTiles().length) return;
+  peek.i = i;
+  drawPeek();
+  (peekBox.querySelector(by < 0 ? ".lb-prev" : ".lb-next") || peekBox.querySelector(".lb-close")).focus();
+}
+
+// Otherwise it goes on loading in the background.
+function stopPeekVideo() {
+  const video = peekBox.querySelector("video");
+  if (!video) return;
+  video.onerror = null;
+  video.pause();
+  video.removeAttribute("src");
+  video.load();
+}
+
+function closePeek() {
+  const tile = peekTiles()[peek.i] || peek.from;
+  stopPeekVideo();
+  peek = null;
+  peekBox.classList.add("hidden");
+  peekBox.innerHTML = "";
+  if (tile.isConnected) {
+    tile.focus({ preventScroll: true });
+    tile.scrollIntoView({ block: "nearest" });
+  }
+}
+
+peekBox.addEventListener("click", (e) => e.target.classList.contains("lb-stage") && closePeek());
+// on `window`, so before the windows underneath hear of it
+window.addEventListener(
+  "keydown",
+  (e) => {
+    if (!peek) return;
+    const step = { ArrowLeft: -1, ArrowRight: 1 }[e.key];
+    if (e.key !== "Escape" && (!step || e.target.tagName === "VIDEO")) return;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    if (step) stepPeek(step);
+    else closePeek();
+  },
+  true
+);
+peekOnHold($("immich-grid"), (tile) => immich.pick?.items[tile.dataset.i]);
 
 // ---------- using what was picked ----------
 
