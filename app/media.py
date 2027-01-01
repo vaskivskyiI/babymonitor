@@ -254,11 +254,11 @@ async def upload_poster(uid: str, request: Request, db: Session = Depends(get_db
 
 @router.delete("/{uid}")
 def discard(uid: str, db: Session = Depends(get_db)):
-    """Drop an upload that was never saved with a moment. Anything attached is
-    removed by editing its moment instead."""
+    """Drop an upload that was never saved with a moment or health record.
+    Anything attached is removed by editing that entry instead."""
     m = _get(uid, db)
-    if m.moment_id is not None:
-        raise HTTPException(409, "This file belongs to a moment")
+    if m.moment_id is not None or m.health_id is not None:
+        raise HTTPException(409, "This file belongs to a saved entry")
     db.delete(m)
     db.commit()
     delete_files(m)
@@ -343,7 +343,11 @@ def view(uid: str, db: Session = Depends(get_db)):
 def purge_detached(db: Session, older_than: datetime) -> int:
     """Delete files that have belonged to nothing since before `older_than`."""
     rows = (
-        db.execute(select(Media).where(Media.moment_id.is_(None), Media.detached_at < older_than)).scalars().all()
+        db.execute(
+            select(Media).where(
+                Media.moment_id.is_(None), Media.health_id.is_(None), Media.detached_at < older_than
+            )
+        ).scalars().all()
     )
     for m in rows:
         db.delete(m)
@@ -353,17 +357,31 @@ def purge_detached(db: Session, older_than: datetime) -> int:
     return len(rows)
 
 
-def sync_attached(db: Session, moment_id: int, uids: list[str]) -> None:
-    """Make exactly these files, in this order, belong to the moment."""
+def attached(db: Session, owner: str) -> dict[int, list[dict]]:
+    """Files by the id of what they belong to; `owner` is "moment_id" or "health_id"."""
+    column = getattr(Media, owner)
+    files: dict[int, list[dict]] = {}
+    for f in db.execute(select(Media).where(column.is_not(None)).order_by(Media.sort_order, Media.id)).scalars():
+        files.setdefault(getattr(f, owner), []).append(media_out(f))
+    return files
+
+
+def sync_attached(db: Session, owner: str, owner_id: int, uids: list[str]) -> None:
+    """Make exactly these files, in this order, belong to the moment or record."""
     wanted = list(dict.fromkeys(uids))
     found = {m.uid: m for m in db.execute(select(Media).where(Media.uid.in_(wanted))).scalars()} if wanted else {}
     for i, uid in enumerate(wanted):
         m = found.get(uid)
         if m is None:
             raise HTTPException(400, f"Unknown file {uid}")
-        if m.moment_id not in (None, moment_id):
-            raise HTTPException(409, "A file already belongs to another moment")
-        m.moment_id, m.sort_order, m.detached_at = moment_id, i, None
-    for m in db.execute(select(Media).where(Media.moment_id == moment_id)).scalars():
+        if getattr(m, owner) != owner_id and (m.moment_id or m.health_id):
+            raise HTTPException(409, "A file already belongs to another entry")
+        setattr(m, owner, owner_id)
+        m.sort_order, m.detached_at = i, None
+    for m in db.execute(select(Media).where(getattr(Media, owner) == owner_id)).scalars():
         if m.uid not in found:
-            m.moment_id, m.detached_at = None, utcnow()
+            detach(m, utcnow())
+
+
+def detach(m: Media, at: datetime) -> None:
+    m.moment_id, m.health_id, m.detached_at = None, None, at

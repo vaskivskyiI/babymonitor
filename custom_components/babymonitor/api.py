@@ -25,10 +25,12 @@ class BabyMonitorAuthError(BabyMonitorApiError):
 
 
 class BabyMonitorClient:
-    def __init__(self, session: aiohttp.ClientSession, base_url: str, api_key: str = "") -> None:
+    def __init__(self, session: aiohttp.ClientSession, base_url: str, api_key: str = "", child_id: int | None = None) -> None:
         self._session = session
         self._base_url = base_url.rstrip("/")
         self._headers = {"Authorization": f"Bearer {api_key}"} if api_key else {}
+        if child_id is not None:
+            self._headers["X-Child"] = str(child_id)
 
     @property
     def base_url(self) -> str:
@@ -63,6 +65,9 @@ class BabyMonitorClient:
 
     async def get_status(self) -> list[dict]:
         return await self._request("GET", "/api/status")
+
+    async def get_children(self) -> list[dict]:
+        return await self._request("GET", "/api/children")
 
     async def get_profile(self) -> dict:
         return await self._request("GET", "/api/profile")

@@ -1,7 +1,7 @@
 // Minimal service worker: caches the static app shell for installability
 // and faster repeat loads. API requests always go to the network - this
 // app's data must stay live, never served stale.
-const CACHE_NAME = "mychild-shell-v3";
+const CACHE_NAME = "mychild-shell-v4";
 const SHELL_ASSETS = [
   "/",
   "/static/style.css",
@@ -9,6 +9,7 @@ const SHELL_ASSETS = [
   "/static/mychild.css",
   "/static/mychild.js",
   "/static/health.js",
+  "/static/summary.js",
   "/static/account.js",
   "/static/manifest.webmanifest",
   "/static/icon.svg",
@@ -35,7 +36,7 @@ self.addEventListener("activate", (event) => {
 });
 
 // Web Push: the server sends {title, body, tag, url, nid, sid, renotify}. The
-// tag is the chore type, so a newer reminder for the same chore replaces the
+// tag names the child and chore, so a newer reminder for the same thing replaces the
 // old one instead of stacking up. `renotify` is false only for the server's
 // automatic re-send, so that if the original turns up late the copy replaces
 // it without buzzing twice.
@@ -103,7 +104,10 @@ self.addEventListener("notificationclick", (event) => {
   event.waitUntil(
     self.clients.matchAll({ type: "window", includeUncontrolled: true }).then((clients) => {
       for (const client of clients) {
-        if ("focus" in client) return client.focus();
+        if ("focus" in client) {
+          client.postMessage({ type: "open", url }); // app.js goes to the child and page it is about
+          return client.focus();
+        }
       }
       return self.clients.openWindow(url);
     })

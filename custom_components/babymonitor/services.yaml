@@ -7,8 +7,8 @@ log_event:
     fields.
   fields:
     config_entry_id:
-      name: Server
-      description: Which Baby Monitor server (only needed if you have more than one configured).
+      name: Child
+      description: Which child (only needed if you have set up more than one).
       required: false
       selector:
         config_entry:
@@ -48,7 +48,7 @@ update_event:
     template, or use quick_action for simple increments).
   fields:
     config_entry_id:
-      name: Server
+      name: Child
       required: false
       selector:
         config_entry:
@@ -81,7 +81,7 @@ delete_event:
   description: Permanently delete an event.
   fields:
     config_entry_id:
-      name: Server
+      name: Child
       required: false
       selector:
         config_entry:
@@ -103,7 +103,7 @@ quick_action:
     Settings, or the matching button entities.
   fields:
     config_entry_id:
-      name: Server
+      name: Child
       required: false
       selector:
         config_entry:
@@ -126,7 +126,7 @@ refresh:
   description: Force an immediate poll of the Baby Monitor server instead of waiting for the next scheduled update.
   fields:
     config_entry_id:
-      name: Server
+      name: Child
       required: false
       selector:
         config_entry:

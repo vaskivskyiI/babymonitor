@@ -40,23 +40,45 @@ that uploads the video; a format it can't play is stored without a preview.
 ## Health
 
 - **Vaccines**: what was given (dose number, product, batch, place) and what is
-  planned. Planned ones show on the Today page from two weeks before. There is
-  no built-in schedule, as it differs by country: enter your doctor's dates.
+  planned. Planned ones show on the Today page from two weeks before.
+- **Official calendar**: the doses your country recommends, with dates worked
+  out from the birth date. Tap one to record it, plan a date, or cross it out
+  for this child. Slovenia (2026, from
+  [NIJZ](https://nijz.si/nalezljive-bolezni/cepljenje/koledar-cepljenja-predsolskih-in-solskih-otrok-v-sloveniji/))
+  is included; another country is one more file in
+  [app/vaccine_schedules](app/vaccine_schedules/__init__.py). Vaccinations
+  recorded before this version have to be linked to their dose once (edit the
+  record, *Counts as this dose*). It is a guide; your doctor decides.
 - **Illnesses**: start and end, symptoms, doctor's notes, temperature readings
   and the medicines taken.
 - **Medicines**: one tap records a dose. Enter the minimum hours between doses
   and / or the maximum in 24 hours from the label, and the app shows when the
   next one is allowed and asks before recording one that comes too early - also
   when somebody else gave the last one from another phone. It never suggests a
-  dose itself. There are no push reminders for medicines.
+  dose itself.
+- **Push reminders**: switch on *Remind me* on a medicine to be told when its
+  next dose may be given. A planned vaccination is announced at 18:00 the day
+  before. Both can be muted per device under Settings → Push notifications.
+- **Photos and PDFs** can be added to vaccinations, illnesses and medicines.
+- **Summary for the doctor** (🖨️): growth, illnesses, medicines, vaccinations
+  and teeth on one page to print or save as PDF, for the period you choose.
 - **Teeth**: a chart of the 20 baby and 32 permanent teeth with the dates they
   came in and fell out. Typical ages are from the
   [Cleveland Clinic](https://my.clevelandclinic.org/health/articles/11179-teething-teething-syndrome)
   tables ([app/health.py](app/health.py)).
 
 Deleted records can be restored for 30 days, and everything is part of the
-backup. Photos and PDFs can't be attached here; use a *Health* moment in the
-Story for those.
+backup.
+
+## Several children
+
+Add one under Settings → *Add another child*; a switcher then appears at the
+top. Each child has their own diary, milestones, story, health records,
+reminder schedules and choice of tracked items. People, logins, the time zone,
+the competition and pumping are shared. An entry made for the wrong child can
+be moved: edit it and change *Child*. A child can only be removed while nothing
+is recorded for them. Importing a backup matches children by name and birth
+date and adds the ones that are new.
 
 ## Logins
 
@@ -104,7 +126,8 @@ server you create the first account again.
 
 Update as usual (`./babymonitor.sh update`). Same data folder, same database:
 every entry, person, setting and custom type is there on first start. Before
-adding its new tables the app saves a copy as `babymonitor.db.pre-mychild.bak`.
+adding its new tables the app saves a copy as `babymonitor.db.pre-mychild.bak`
+(and `.pre-children.bak` before the change to several children).
 
 To move to a *new* server instead, start MyChild there and import the old
 `babymonitor.db`. Push notifications then need to be enabled again on each
@@ -448,7 +471,8 @@ the server side - and gives you:
    Assistant.
 4. Settings → Devices & Services → **Add Integration** → search "Baby
    Monitor" → enter your server's URL (e.g. `http://192.168.1.50:8000`) and
-   an API key from MyChild (Settings → My account → API keys).
+   an API key from MyChild (Settings → My account → API keys). With several
+   children it asks which one; add the integration again for each other child.
 
 HACS will offer updates here the same way it does for any other custom
 integration, whenever a new release is tagged on the repository.
@@ -670,6 +694,12 @@ done in the app's Settings tab.
 Send `Authorization: Bearer <API key>` with every request. (The web page uses a
 session cookie instead and must add `X-Requested-With: MyChild` to changes.)
 
+A request is about one child: add `?child_id=` or an `X-Child` header, otherwise
+it is the first one. Times without an offset are in the household's time zone,
+and entries in the future are refused.
+
+- `GET /api/children`, `POST /api/children` `{name, birth_date?, birth_weight_g?, sex?, country?}`, `DELETE /api/children/{id}` (only without records)
+
 - `GET /api/auth/state`, `POST /api/auth/setup` / `login` / `logout` / `password`, `GET /api/auth/tokens`, `DELETE /api/auth/tokens/{id}`, `POST /api/auth/keys`, `GET/POST /api/auth/accounts`, `PUT/DELETE /api/auth/accounts/{id}` - logins; apart from `state`, browser sign-in only, not available to API keys
 - `GET /api/chore-types?include_disabled=` - list chore types (built-in + custom) with field schemas, in display order
 - `POST /api/chore-types` - create a custom chore type `{key, label, icon, fields, interval_minutes?}`
@@ -714,9 +744,11 @@ Interactive OpenAPI docs are available at `/docs` (after signing in).
 | Method | Path | Purpose |
 |---|---|---|
 | GET | `/api/health` | All records, plus the teeth with their typical ages (`deleted=true`: the restorable ones) |
-| POST | `/api/health/records` | `{kind, name?, date?, end_date?, at?, parent_uid?, data, notes?, person_id?}`; `kind` is `vaccine`, `illness`, `medicine`, `dose`, `temperature` or `tooth` |
+| POST | `/api/health/records` | `{kind, name?, date?, end_date?, at?, parent_uid?, data, notes?, person_id?, media?}`; `kind` is `vaccine`, `illness`, `medicine`, `dose`, `temperature` or `tooth` |
 | PUT / DELETE | `/api/health/records/{id}` | Change the fields sent (`data` as a whole), delete |
 | POST | `/api/health/records/{id}/restore` | Undo a delete |
+| PUT | `/api/health/schedule` | `{"country": "SI"}` - whose vaccination calendar `GET /api/health` returns (`null`: none) |
+| PUT | `/api/health/schedule/{key}` | `{"skipped": true}` - cross a dose out for this child |
 
 Record a dose now with `{"kind": "dose", "parent_uid": "<uid of the medicine>"}`.
 It answers 409 if that is too early; add `"confirm": true` to record it anyway.

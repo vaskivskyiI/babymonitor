@@ -1,5 +1,7 @@
+import json
 import os
 import sqlite3
+import uuid
 
 from sqlalchemy import create_engine, text
 from sqlalchemy.orm import DeclarativeBase, sessionmaker
@@ -50,6 +52,11 @@ def _migrate_add_columns():
             if "token_id" not in push_cols:
                 conn.execute(text("ALTER TABLE push_subscriptions ADD COLUMN token_id INTEGER"))
                 conn.commit()
+        if "media" in existing_tables:
+            if "health_id" not in {row[1] for row in conn.execute(text("PRAGMA table_info(media)"))}:
+                conn.execute(text("ALTER TABLE media ADD COLUMN health_id INTEGER REFERENCES health_records(id)"))
+                conn.execute(text("CREATE INDEX IF NOT EXISTS ix_media_health_id ON media (health_id)"))
+                conn.commit()
         if "custom_chore_types" in existing_tables:
             custom_cols = {row[1] for row in conn.execute(text("PRAGMA table_info(custom_chore_types)"))}
             if "has_start_end" not in custom_cols:
@@ -75,21 +82,89 @@ def snapshot_db(dest: str) -> None:
 
 
 def _backup_before_upgrade():
-    """One-time safety copy of a Baby Monitor database the first time MyChild
-    opens it (`<db>.pre-mychild.bak`). The upgrade only adds tables - events
-    and settings are neither deleted nor rewritten - this is just a
-    belt-and-braces copy. Errors are not swallowed: better not to start than
-    to upgrade without it."""
-    bak = DB_PATH + ".pre-mychild.bak"
-    if not os.path.exists(DB_PATH) or os.path.getsize(DB_PATH) == 0 or os.path.exists(bak):
+    """A safety copy next to the database, once before each upgrade that
+    reworks existing data. Errors are not swallowed: better not to start than
+    to upgrade without the copy."""
+    if not os.path.exists(DB_PATH) or os.path.getsize(DB_PATH) == 0:
         return
     conn = sqlite3.connect(DB_PATH)
     try:
         tables = {row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
     finally:
         conn.close()
-    if "events" in tables and "moments" not in tables:
-        snapshot_db(bak)
+    if "events" not in tables:
+        return
+    for table, name in (("moments", "pre-mychild"), ("children", "pre-children")):
+        if table not in tables:
+            bak = f"{DB_PATH}.{name}.bak"
+            if not os.path.exists(bak):
+                snapshot_db(bak)
+            return
+
+
+# settings that were one for the household and are now kept per child
+CHILD_SETTINGS = (
+    "interval:", "reminder:", "schedule:", "nudge:", "session_window:", "next_due_override:",
+    "milestones_hidden",
+)
+
+
+def migrate_to_children(path: str) -> None:
+    """Databases from before there could be several children: everything
+    belongs to one, made from the old profile. All in one transaction, and
+    recognized by the children table being empty. Also run on (a copy of) an
+    old file that is being imported, so missing tables are fine."""
+    from app.chore_types.base import REGISTRY, load_builtin_types
+
+    load_builtin_types()
+    shared = [k for k, ct in REGISTRY.items() if not ct.per_child]
+    marks = ",".join("?" * len(shared))
+    conn = sqlite3.connect(path, isolation_level=None)
+    try:
+        conn.execute("PRAGMA trusted_schema = OFF")
+        conn.execute("BEGIN IMMEDIATE")
+        conn.execute(
+            "CREATE TABLE IF NOT EXISTS children (id INTEGER PRIMARY KEY, uid VARCHAR(32), name VARCHAR(64),"
+            " birth_date DATE, birth_weight_g FLOAT, sex VARCHAR(8), country VARCHAR(2), sort_order INTEGER,"
+            " created_at DATETIME)"
+        )
+        tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        owned = [t for t in ("events", "moments", "health_records") if t in tables]
+        for table in owned:
+            if "child_id" not in {r[1] for r in conn.execute(f"PRAGMA table_info({table})")}:
+                conn.execute(f"ALTER TABLE {table} ADD COLUMN child_id INTEGER REFERENCES children(id)")
+            conn.execute(f"CREATE INDEX IF NOT EXISTS ix_{table}_child_id ON {table} (child_id)")
+        if not conn.execute("SELECT 1 FROM children LIMIT 1").fetchone():
+            row = conn.execute("SELECT value FROM settings WHERE key = 'profile'").fetchone() if "settings" in tables else None
+            profile = (json.loads(row[0]) if row and row[0] else None) or {}
+            zone = profile.get("timezone") or "UTC"
+            child = conn.execute(
+                "INSERT INTO children (uid, name, birth_date, birth_weight_g, sex, country, sort_order, created_at)"
+                " VALUES (?, ?, ?, ?, ?, ?, 0, strftime('%Y-%m-%d %H:%M:%f000', 'now'))",
+                (
+                    uuid.uuid4().hex,
+                    *(profile.get(k) or None for k in ("name", "birth_date", "birth_weight_g", "sex")),
+                    "SI" if zone == "Europe/Ljubljana" else None,
+                ),
+            ).lastrowid
+            for table in owned:
+                conn.execute(f"UPDATE {table} SET child_id = ?", (child,))
+            conn.execute(f"UPDATE events SET child_id = NULL WHERE chore_type IN ({marks})", shared)
+            if row:
+                conn.execute("UPDATE settings SET value = ? WHERE key = 'profile'", (json.dumps({"timezone": zone}),))
+            if "settings" in tables:
+                for (key,) in conn.execute("SELECT key FROM settings").fetchall():
+                    if key.startswith(CHILD_SETTINGS) and key.split(":", 1)[-1] not in shared:
+                        conn.execute("UPDATE settings SET key = ? WHERE key = ?", (f"child:{child}:{key}", key))
+                if "chore_type_meta" in tables:
+                    off = [r[0] for r in conn.execute("SELECT key FROM chore_type_meta WHERE NOT enabled")]
+                    conn.execute(
+                        "INSERT INTO settings (key, value) VALUES (?, ?)",
+                        (f"child:{child}:disabled_types", json.dumps({"keys": [k for k in off if k not in shared]})),
+                    )
+        conn.execute("COMMIT")
+    finally:
+        conn.close()  # rolls back whatever wasn't committed
 
 
 def init_db():
@@ -100,3 +175,4 @@ def init_db():
 
     Base.metadata.create_all(bind=engine)
     _migrate_add_columns()
+    migrate_to_children(DB_PATH)

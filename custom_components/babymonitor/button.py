@@ -39,7 +39,7 @@ class BabyMonitorQuickActionButton(BabyMonitorEntity, ButtonEntity):
     ) -> None:
         super().__init__(coordinator, entry_id)
         self._chore_key = chore_key
-        self._index = index
+        self._preset = qa
         # a DB-configured quick action has a stable id; a Python-defined
         # preset doesn't, so fall back to its position for a stable unique_id
         qa_id = qa.get("id", f"i{index}")
@@ -50,9 +50,12 @@ class BabyMonitorQuickActionButton(BabyMonitorEntity, ButtonEntity):
 
     @property
     def _quick_action(self) -> dict | None:
+        """What the button's label says. Presets are re-ranked by use, so the
+        one at the same position may be a different amount by now."""
+        if self._preset.get("id") is None:
+            return self._preset
         ct = self.coordinator.data["chore_types"].get(self._chore_key, {})
-        actions = ct.get("quick_actions", [])
-        return actions[self._index] if self._index < len(actions) else None
+        return next((a for a in ct.get("quick_actions", []) if a.get("id") == self._preset["id"]), None)
 
     async def async_press(self) -> None:
         qa = self._quick_action

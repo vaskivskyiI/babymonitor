@@ -82,7 +82,7 @@ def _get_coordinator(hass: HomeAssistant, call: ServiceCall) -> BabyMonitorCoord
     if not coordinators:
         raise ServiceValidationError("No Baby Monitor server is configured")
     raise ServiceValidationError(
-        "Multiple Baby Monitor servers are configured - specify config_entry_id"
+        "More than one child is set up - specify config_entry_id"
     )
 
 

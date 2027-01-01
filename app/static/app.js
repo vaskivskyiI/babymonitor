@@ -478,7 +478,10 @@ function applyStaticTranslations() {
 const state = {
   tab: "dashboard",
   trackingTab: "history",
-  choreTypes: [],
+  children: [],
+  child: null, // the one this page is about; changing it reloads the page
+  choreTypes: [], // switched on for this child
+  knownTypes: [], // all of them
   currentEdit: null, // {mode: 'create'|'edit', choreType, eventId}
   profile: null,
   lang: getCookie("bm_lang") || detectDefaultLang(),
@@ -515,6 +518,7 @@ function errorText(status, body) {
   try {
     const { detail } = JSON.parse(body);
     if (typeof detail === "string") return t(detail);
+    if (Array.isArray(detail)) return detail.map((d) => d.msg).join("; "); // a value the server can't accept
   } catch (err) {
     /* not JSON */
   }
@@ -524,7 +528,7 @@ function errorText(status, body) {
 async function api(path, opts = {}) {
   const res = await fetch(path, {
     // the server refuses changes without X-Requested-With (see app/auth.py)
-    headers: { "Content-Type": "application/json", "X-Requested-With": "MyChild" },
+    headers: { "Content-Type": "application/json", "X-Requested-With": "MyChild", ...(state.child ? { "X-Child": state.child.id } : {}) },
     ...opts,
   });
   if (res.status === 401) sessionEnded();
@@ -598,7 +602,7 @@ function toLocalInputValue(date) {
 
 function fromLocalInputValue(str) {
   // datetime-local value is local time with no timezone; Date() parses it as local.
-  return new Date(str).toISOString();
+  return str ? new Date(str).toISOString() : null;
 }
 
 // ---------- tabs ----------
@@ -649,17 +653,19 @@ function initTabs() {
 // ---------- dashboard ----------
 
 async function loadChoreTypes() {
-  state.choreTypes = await api("/api/chore-types");
+  // entries of types that are switched off still show up in the history
+  state.knownTypes = await api("/api/chore-types?include_disabled=true");
+  state.choreTypes = state.knownTypes.filter((c) => c.enabled);
 }
 
 function choreType(key) {
-  return state.choreTypes.find((c) => c.key === key);
+  return state.knownTypes.find((c) => c.key === key);
 }
 
 function fmtAge(days) {
   if (days == null) return null;
   const u = state.lang === "uk" ? { d: "д", w: "тиж", mo: "міс", y: "р" } : { d: "d", w: "w", mo: "mo", y: "y" };
-  if (days < 0) return `due in ${Math.abs(days)}${u.d}`;
+  if (days < 0) return `${state.lang === "uk" ? "очікуємо через" : "due in"} ${Math.abs(days)}${u.d}`;
   if (days < 14) return `${days}${u.d}`;
   if (days < 70) {
     const w = Math.floor(days / 7);
@@ -750,7 +756,7 @@ async function loadDashboard() {
       const openBadge = s.open_event_id ? '<span class="live-pill">live</span>' : "";
       lastHtml = `<div class="last-chip">
           <div class="last-chip-text">
-            <div class="last-summary">${tSummary(s.last_event.summary)}${openBadge}</div>
+            <div class="last-summary">${esc(tSummary(s.last_event.summary))}${openBadge}</div>
             <div class="last-time">${fmtRelative(s.last_event.timestamp)}</div>
           </div>
           <button type="button" class="edit-last-btn" data-action="edit-last" title="${t("Edit last entry")}">✏️</button>
@@ -814,12 +820,12 @@ async function loadDashboard() {
       if (s.open_event_id) {
         targetEventId = s.open_event_id;
         buttonsHtml = `<div class="quick-actions-row">
-            <button class="quick-btn end-btn" data-action="quick-end">⏰ ${t("End")} ${t(ct.label)}</button>
+            <button class="quick-btn end-btn" data-action="quick-end">⏰ ${t("End")} ${esc(t(ct.label))}</button>
             <button class="icon-btn more-btn" data-action="end" title="${t("Edit exact time")}">+</button>
           </div>`;
       } else {
         buttonsHtml = `<div class="quick-actions-row">
-            <button class="quick-btn" data-action="quick-start">${ct.icon} ${t("Start")} ${t(ct.label)}</button>
+            <button class="quick-btn" data-action="quick-start">${esc(ct.icon)} ${t("Start")} ${esc(t(ct.label))}</button>
             <button class="icon-btn more-btn" data-action="start" title="${t("Edit exact time")}">+</button>
           </div>`;
       }
@@ -834,7 +840,7 @@ async function loadDashboard() {
       buttonsHtml = `
         <div class="quick-actions-row">
           ${ct.quick_actions
-            .map((qa, i) => `<button class="quick-btn pill" data-quick="${i}">${tSummary(qa.label)}</button>`)
+            .map((qa, i) => `<button class="quick-btn pill" data-quick="${i}">${esc(tSummary(qa.label))}</button>`)
             .join("")}
           <button class="icon-btn more-btn" data-action="new" title="${t("Start a new one")}">+</button>
         </div>`;
@@ -867,11 +873,11 @@ async function loadDashboard() {
     if (ct) {
       const parts = ct.fields
         .filter((f) => f.numeric_stat && (s.today[f.name] || 0) > 0)
-        .map((f) => `${t(f.label)}: ${fmtFieldValue(f, s.today[f.name])}`);
+        .map((f) => esc(`${t(f.label)}: ${fmtFieldValue(f, s.today[f.name])}`));
       if (parts.length) todayHtml = `<div class="today">${t("Today:")} ${parts.join(", ")}</div>`;
     }
     card.innerHTML = `
-      <div class="card-head"><div class="icon">${s.icon}</div><div class="label">${t(s.label)}</div></div>
+      <div class="card-head"><div class="icon">${esc(s.icon)}</div><div class="label">${esc(t(s.label))}</div></div>
       ${lastHtml}
       ${dueHtml}
       ${sinceHtml}
@@ -1071,7 +1077,7 @@ async function confirmNotDuplicate(choreTypeKey) {
     state.lang === "uk"
       ? `Останній запис "${tSummary(last.summary)}" (${t(ct ? ct.label : choreTypeKey)}) зроблено ${ago} хв тому. Додати ще один?`
       : `The last "${tSummary(last.summary)}" (${t(ct ? ct.label : choreTypeKey)}) was recorded ${ago} min ago. Add another one?`;
-  const ans = await askModal(t("Possible duplicate"), text, [
+  const ans = await askModal(t("Possible duplicate"), esc(text), [
     { label: t("Add new anyway"), value: "new", primary: true },
     { label: t("Edit the previous one"), value: "edit" },
     { label: t("Cancel"), value: null },
@@ -1085,8 +1091,9 @@ async function confirmNotDuplicate(choreTypeKey) {
 // something else usually means they woke up - offer to end the sleep first.
 async function confirmSleepOpen(choreTypeKey) {
   const self = choreType(choreTypeKey);
-  if (self && self.has_start_end) return true;
-  const open = state.choreTypes.filter((c) => c.has_start_end);
+  // pumping and the like say nothing about whether the baby is awake
+  if (self && (self.has_start_end || !self.per_child)) return true;
+  const open = state.choreTypes.filter((c) => c.key === "sleep");
   for (const c of open) {
     let st;
     try {
@@ -1154,7 +1161,7 @@ async function askDailyDue(excludeKey) {
       state.lang === "uk"
         ? `${name} зазвичай відбувається близько ${s.usual_time}, а сьогодні ще не записано. Записати зараз?`
         : `${name} is usually done around ${s.usual_time} and isn't logged today. Log it now?`;
-    const ans = await askModal(name, text, [
+    const ans = await askModal(name, esc(text), [
       { label: t("Yes, log it now"), value: true, primary: true },
       { label: t("Not yet"), value: false },
     ]);
@@ -1193,7 +1200,7 @@ function askModal(title, text, buttons) {
     const body = document.getElementById("ask-modal-body");
     body.innerHTML = `${text ? `<p class="ask-text">${text}</p>` : ""}
       <div class="ask-buttons">${buttons
-        .map((b, i) => `<button type="button" class="btn ${b.primary ? "" : "secondary"}" data-i="${i}">${b.label}</button>`)
+        .map((b, i) => `<button type="button" class="btn ${b.primary ? "" : "secondary"}" data-i="${i}">${esc(b.label)}</button>`)
         .join("")}</div>`;
     const done = (v) => {
       backdrop.classList.add("hidden");
@@ -1235,7 +1242,7 @@ async function promptFeedAmount(ev) {
   const what = last && methodName[last.method] ? ` (${t(methodName[last.method])})` : "";
   const choice = await askModal(
     t("How much did the baby eat?"),
-    `${tSummary(ev.summary)}${what} · ${fmtRelative(ev.timestamp)}`,
+    esc(`${tSummary(ev.summary)}${what} · ${fmtRelative(ev.timestamp)}`),
     [
       ...presets.map((m) => ({ label: `${m} ml`, value: m })),
       { label: t("Enter other amount"), value: "other" },
@@ -1584,48 +1591,48 @@ function buildFieldHtml(field, value) {
   const id = `f_${field.name}`;
   if (field.type === "boolean") {
     return `<div class="field field-bool">
-      <input type="checkbox" id="${id}" name="${field.name}" ${val ? "checked" : ""}>
-      <label for="${id}">${t(field.label)}</label>
+      <input type="checkbox" id="${id}" name="${esc(field.name)}" ${val ? "checked" : ""}>
+      <label for="${id}">${esc(t(field.label))}</label>
     </div>`;
   }
   if (field.type === "select") {
     const opts = field.options
-      .map((o) => `<option value="${o.value}" ${val === o.value ? "selected" : ""}>${t(o.label)}</option>`)
+      .map((o) => `<option value="${esc(o.value)}" ${val === o.value ? "selected" : ""}>${esc(t(o.label))}</option>`)
       .join("");
     return `<div class="field">
-      <label for="${id}">${t(field.label)}</label>
-      <select id="${id}" name="${field.name}" ${field.required ? "required" : ""}>${opts}</select>
+      <label for="${id}">${esc(t(field.label))}</label>
+      <select id="${id}" name="${esc(field.name)}" ${field.required ? "required" : ""}>${opts}</select>
     </div>`;
   }
   if (field.type === "textarea") {
     return `<div class="field">
-      <label for="${id}">${t(field.label)}</label>
-      <textarea id="${id}" name="${field.name}">${val || ""}</textarea>
+      <label for="${id}">${esc(t(field.label))}</label>
+      <textarea id="${id}" name="${esc(field.name)}">${esc(val)}</textarea>
     </div>`;
   }
   if (field.type === "number") {
     return `<div class="field">
-      <label for="${id}">${t(field.label)}${field.unit ? ` (${field.unit})` : ""}</label>
-      <input type="number" step="any" inputmode="decimal" id="${id}" name="${field.name}" value="${val ?? ""}">
+      <label for="${id}">${esc(t(field.label))}${field.unit ? ` (${field.unit})` : ""}</label>
+      <input type="number" step="any" inputmode="decimal" id="${id}" name="${esc(field.name)}" value="${val ?? ""}">
     </div>`;
   }
   if (field.type === "datetime") {
     return `<div class="field">
-      <label for="${id}">${t(field.label)}</label>
-      <input type="datetime-local" id="${id}" name="${field.name}" value="${val ? toLocalInputValue(val) : ""}">
+      <label for="${id}">${esc(t(field.label))}</label>
+      <input type="datetime-local" id="${id}" name="${esc(field.name)}" value="${val ? toLocalInputValue(val) : ""}">
     </div>`;
   }
   if (field.type === "number_list") {
     const items = Array.isArray(val) ? val : [];
-    return `<div class="field number-list" data-name="${field.name}">
-      <label>${t(field.label)}${field.unit ? ` (${field.unit})` : ""}</label>
+    return `<div class="field number-list" data-name="${esc(field.name)}">
+      <label>${esc(t(field.label))}${field.unit ? ` (${field.unit})` : ""}</label>
       <div class="number-list-rows"></div>
       <button type="button" class="btn secondary add-row-btn">${t("+ Add value")}</button>
     </div>`;
   }
   if (field.type === "entries") {
-    return `<div class="field entries-field" data-name="${field.name}">
-      <label>${t(field.label)}</label>
+    return `<div class="field entries-field" data-name="${esc(field.name)}">
+      <label>${esc(t(field.label))}</label>
       ${field.help ? `<details class="field-help"><summary>ⓘ ${t("How this works")}</summary>${field.help}</details>` : ""}
       <div class="entries-rows"></div>
       <button type="button" class="btn secondary add-entry-btn">${t("+ Add checkpoint")}</button>
@@ -1633,13 +1640,13 @@ function buildFieldHtml(field, value) {
   }
   // text (default)
   return `<div class="field">
-    <label for="${id}">${t(field.label)}</label>
-    <input type="text" id="${id}" name="${field.name}" value="${val || ""}">
+    <label for="${id}">${esc(t(field.label))}</label>
+    <input type="text" id="${id}" name="${esc(field.name)}" value="${esc(val)}">
   </div>`;
 }
 
 function attachNumberListHandlers(form, field, initialValues, onMutate) {
-  const wrap = form.querySelector(`.number-list[data-name="${field.name}"]`);
+  const wrap = form.querySelector(`.number-list[data-name="${esc(field.name)}"]`);
   const rows = wrap.querySelector(".number-list-rows");
   function addRow(v) {
     const row = document.createElement("div");
@@ -1668,10 +1675,10 @@ function buildEntryRowHtml(entryFields, entry) {
   let html = cell(t("Time"), `<input type="datetime-local" class="entry-timestamp">`, true);
   entryFields.forEach((f) => {
     const val = entry ? entry[f.name] : f.default;
-    const label = `${t(f.label)}${f.unit ? ` (${f.unit})` : ""}`;
+    const label = esc(`${t(f.label)}${f.unit ? ` (${f.unit})` : ""}`);
     if (f.type === "select") {
       const opts = f.options
-        .map((o) => `<option value="${o.value}" ${val === o.value ? "selected" : ""}>${t(o.label)}</option>`)
+        .map((o) => `<option value="${esc(o.value)}" ${val === o.value ? "selected" : ""}>${esc(t(o.label))}</option>`)
         .join("");
       html += cell(label, `<select class="entry-field" data-name="${f.name}">${opts}</select>`);
     } else if (f.type === "number") {
@@ -1684,7 +1691,7 @@ function buildEntryRowHtml(entryFields, entry) {
 }
 
 function attachEntriesHandlers(form, field, initialEntries, onMutate) {
-  const wrap = form.querySelector(`.entries-field[data-name="${field.name}"]`);
+  const wrap = form.querySelector(`.entries-field[data-name="${esc(field.name)}"]`);
   const rows = wrap.querySelector(".entries-rows");
   function addRow(entry) {
     const wrapper = document.createElement("div");
@@ -1781,7 +1788,8 @@ function buildEventData(ct, form) {
   const timestamp = timestampField ? fromLocalInputValue(timestampField.value) : undefined;
   const personField = form.querySelector("#f_person");
   const person_id = personField && personField.value !== "" ? Number(personField.value) : null;
-  return { timestamp, data, person_id };
+  const childField = form.querySelector("#f_child");
+  return { timestamp, data, person_id, ...(childField ? { child_id: Number(childField.value) } : {}) };
 }
 
 // autosaveChain serializes saves across the whole app (only one modal is
@@ -1834,6 +1842,8 @@ function openForm(choreTypeKey, mode, event) {
         ${state.people.map((p) => `<option value="${p.id}">${esc(p.name)}</option>`).join("")}
       </select>
     </div>`;
+  if (event && ct.per_child && state.children.length > 1)
+    html += `<div class="field"><label for="f_child">${t("Child")}</label><select id="f_child">${childOptions(event.child_id)}</select></div>`;
   html += hasEntries
     ? ""
     : `<div class="field">
@@ -1854,7 +1864,7 @@ function openForm(choreTypeKey, mode, event) {
   if (timestampInput) timestampInput.value = toLocalInputValue(event ? event.timestamp : new Date());
 
   const personInput = form.querySelector("#f_person");
-  const defaultPersonId = event && event.person_id != null ? event.person_id : currentPersonId();
+  const defaultPersonId = event ? event.person_id : currentPersonId(); // editing must not claim an unassigned entry
   if (personInput && defaultPersonId != null) personInput.value = String(defaultPersonId);
 
   const delBtn = document.getElementById("delete-btn");
@@ -1935,7 +1945,11 @@ function closeModal() {
 
 async function deleteEvent(id) {
   if (!confirm(t("Delete this event?"))) return;
-  await api(`/api/events/${id}`, { method: "DELETE" });
+  try {
+    await api(`/api/events/${id}`, { method: "DELETE" });
+  } catch (err) {
+    return toast("Error: " + err.message);
+  }
   closeModal();
   toast("Deleted");
   refreshCurrentView();
@@ -1996,8 +2010,8 @@ async function loadHistory() {
     item.className = "history-item";
     item.innerHTML = `
       <div class="history-main">
-        <div><strong>${ev.summary.startsWith(ct.icon) ? "" : `${ct.icon} `}${tSummary(esc(ev.summary))}</strong>${ev.person_name ? ` <span class="person-pill">${esc(ev.person_name)}</span>` : ""}</div>
-        <div class="meta">${d.toLocaleTimeString(locale, { hour: "2-digit", minute: "2-digit" })}${ev.notes ? " · " + esc(ev.notes) : ""}</div>
+        <div><strong>${ev.summary.startsWith(ct.icon) ? "" : `${esc(ct.icon)} `}${tSummary(esc(ev.summary))}</strong>${ev.person_name ? ` <span class="person-pill">${esc(ev.person_name)}</span>` : ""}</div>
+        <div class="meta">${d.toLocaleTimeString(locale, { hour: "2-digit", minute: "2-digit" })}${ev.notes || ev.data.notes ? " · " + esc([ev.notes, ev.data.notes].filter(Boolean).join(" · ")) : ""}</div>
       </div>
       <div class="actions">
         <button class="icon-btn edit-btn" title="${t("Edit")}">✏️</button>
@@ -2083,7 +2097,7 @@ function metricMeta(ct, name) {
     };
   }
   const f = ct && ct.fields.find((x) => x.name === name);
-  const label = f ? t(f.label) : name.replace(/_/g, " ");
+  const label = esc(f ? t(f.label) : name.replace(/_/g, " ")); // goes into HTML everywhere
   const last = !!(f && f.stat_agg === "last");
   if (f && f.display === "duration") {
     return {
@@ -2093,7 +2107,7 @@ function metricMeta(ct, name) {
       range: (a, b) => `${fmtDurationMinutes(a)}–${fmtDurationMinutes(b)}`,
     };
   }
-  const unit = (f && f.unit) || "";
+  const unit = esc((f && f.unit) || "");
   // whole numbers for ml/g - a decimal on "748.4ml" is false precision
   const n = unit === "ml" || unit === "g" ? Math.round : round1;
   return {
@@ -2726,10 +2740,10 @@ function leadersTableHtml(data, period) {
       .filter((b) => !state.competition.hidden.has(b.id) && pts[b.id])
       .map(
         (b) =>
-          `<tr><th class="metric">${t(b.label)}${b.weight !== 1 ? ` <span class="muted">×${b.weight}</span>` : ""}</th>${cells(pts[b.id])}</tr>`
+          `<tr><th class="metric">${esc(t(b.label))}${b.weight !== 1 ? ` <span class="muted">×${b.weight}</span>` : ""}</th>${cells(pts[b.id])}</tr>`
       )
       .join("");
-    if (rows) body += `<tr class="cat"><th colspan="${people.length + 1}">${ct.icon} ${t(ct.label)}</th></tr>${rows}`;
+    if (rows) body += `<tr class="cat"><th colspan="${people.length + 1}">${esc(ct.icon)} ${esc(t(ct.label))}</th></tr>${rows}`;
   });
   return `<section class="comp-section">
       <h2>🏅 ${t("Points by category")} <small>${compPeriodTitle(period)}</small></h2>
@@ -2757,10 +2771,10 @@ function totalsTableHtml(data, period) {
         const total = Object.values(by).reduce((s, v) => s + v, 0);
         if (!total) return "";
         const cells = buckets.map((k) => `<td>${by[k] ? fmtBoardValue(b, by[k]) : "–"}</td>`).join("");
-        return `<tr><th class="metric">${t(b.label)}${b.unit && b.display !== "duration" ? ` <span class="muted">(${esc(b.unit)})</span>` : ""}</th>${cells}<td class="total"><b>${fmtBoardValue(b, total)}</b></td></tr>`;
+        return `<tr><th class="metric">${esc(t(b.label))}${b.unit && b.display !== "duration" ? ` <span class="muted">(${esc(b.unit)})</span>` : ""}</th>${cells}<td class="total"><b>${fmtBoardValue(b, total)}</b></td></tr>`;
       })
       .join("");
-    if (rows) body += `<tr class="cat"><th colspan="${buckets.length + 2}">${ct.icon} ${t(ct.label)}</th></tr>${rows}`;
+    if (rows) body += `<tr class="cat"><th colspan="${buckets.length + 2}">${esc(ct.icon)} ${esc(t(ct.label))}</th></tr>${rows}`;
   });
   if (!body) return "";
   return `<section class="comp-section">
@@ -2798,11 +2812,11 @@ function categoryCardsHtml(data, period) {
             })
             .join("");
           const tie = r.contested && r.leaders.length > 1 ? `<span class="badge">${t("tie")}</span>` : "";
-          return `<div class="comp-metric"><div class="comp-metric-label">${t(b.label)} ${tie}</div>${rows}</div>`;
+          return `<div class="comp-metric"><div class="comp-metric-label">${esc(t(b.label))} ${tie}</div>${rows}</div>`;
         })
         .join("");
       return `<div class="comp-card">
-          <div class="comp-card-head">${ct.icon} ${t(ct.label)}${entries != null ? `<span class="comp-card-total">${entries} ${t("total")}</span>` : ""}</div>
+          <div class="comp-card-head">${esc(ct.icon)} ${esc(t(ct.label))}${entries != null ? `<span class="comp-card-total">${entries} ${t("total")}</span>` : ""}</div>
           ${metricsHtml}
         </div>`;
     })
@@ -2863,7 +2877,7 @@ function renderTypeCards() {
           <button type="button" class="icon-btn" data-move="down" ${i === types.length - 1 ? "disabled" : ""} title="${t("Move down")}">▼</button>
         </div>
         <button type="button" class="ct-card-title">
-          <span class="ct-name">${ct.icon} <strong>${esc(t(ct.label))}</strong>${ct.is_builtin ? "" : ` <span class="custom-pill">${t("custom")}</span>`}</span>
+          <span class="ct-name">${esc(ct.icon)} <strong>${esc(t(ct.label))}</strong>${ct.is_builtin ? "" : ` <span class="custom-pill">${t("custom")}</span>`}${state.children.length > 1 && !ct.per_child ? ` <span class="custom-pill">${t("shared by all children")}</span>` : ""}</span>
           <span class="ct-sum muted">${cardSummary(ct)}</span>
         </button>
         <label class="switch" title="${t("Show on the dashboard")}"><input type="checkbox" class="ct-enabled-toggle" ${ct.enabled ? "checked" : ""}><span class="slider"></span></label>
@@ -2997,12 +3011,7 @@ function renderTypeCards() {
         if (pushToggle.checked) next.delete(ct.key);
         else next.add(ct.key);
         try {
-          const res = await api("/api/push/preferences", {
-            method: "PUT",
-            body: JSON.stringify({ endpoint: state.push.endpoint, muted_types: [...next] }),
-          });
-          state.push = { ...res, endpoint: state.push.endpoint };
-          toast("Saved");
+          await savePushMuted([...next]);
           updatePushScheduleTexts();
         } catch (err) {
           pushToggle.checked = !pushToggle.checked;
@@ -3049,7 +3058,7 @@ function renderCompetitionConfig() {
       <div class="muted ct-hint">${t("Which categories count, and how hard each is (points multiplier). Applies to everyone, on every device.")}</div>
       <div class="cfg-boards">${ct.boards
         .map(
-          (b) => `<span class="cfg-board-wrap"><label class="cfg-board"><input type="checkbox" data-board="${b.id}" ${c.hidden.has(b.id) ? "" : "checked"}> ${t(b.label)}${b.unit && b.display !== "duration" ? ` <span class="muted">(${esc(b.unit)})</span>` : ""}</label><label class="cfg-weight" title="${t("Difficulty (points multiplier)")}">×<input type="number" min="0" max="20" step="0.5" inputmode="decimal" data-weight="${b.id}" data-default="${b.default_weight}" value="${b.weight}"></label></span>`
+          (b) => `<span class="cfg-board-wrap"><label class="cfg-board"><input type="checkbox" data-board="${b.id}" ${c.hidden.has(b.id) ? "" : "checked"}> ${esc(t(b.label))}${b.unit && b.display !== "duration" ? ` <span class="muted">(${esc(b.unit)})</span>` : ""}</label><label class="cfg-weight" title="${t("Difficulty (points multiplier)")}">×<input type="number" min="0" max="20" step="0.5" inputmode="decimal" data-weight="${b.id}" data-default="${b.default_weight}" value="${b.weight}"></label></span>`
         )
         .join("")}</div>`;
     el.querySelectorAll("[data-board]").forEach((box) => {
@@ -3284,8 +3293,8 @@ async function loadStatsOverview() {
     }
     card.innerHTML = `
       <div class="overview-card-head">
-        <span class="overview-icon">${ct.icon}</span>
-        <span class="overview-label">${t(ct.label)}</span>
+        <span class="overview-icon">${esc(ct.icon)}</span>
+        <span class="overview-label">${esc(t(ct.label))}</span>
         ${badge}
       </div>
       ${body}`;
@@ -3304,7 +3313,7 @@ function renderStatsControls() {
   const s = state.stats;
   renderChips(
     document.getElementById("stats-type-chips"),
-    state.choreTypes.map((ct) => ({ v: ct.key, html: `${ct.icon} ${t(ct.label)}` })),
+    state.choreTypes.map((ct) => ({ v: ct.key, html: esc(`${ct.icon} ${t(ct.label)}`) })),
     s.key,
     (v) => loadStats(v)
   );
@@ -3774,6 +3783,96 @@ async function loadFeedingCalculator(overrides = {}) {
   });
 }
 
+// ---------- children ----------
+
+Object.assign(I18N.uk, {
+  "Child": "Дитина",
+  "Unnamed child": "Дитина без імені",
+  "+ Add another child": "+ Додати ще одну дитину",
+  "Remove": "Прибрати",
+  "Each child has their own diary, milestones, health records and reminders. Pumping, people and logins are shared.":
+    "У кожної дитини свій щоденник, досягнення, записи про здоров'я й нагадування. Зціджування, люди та входи – спільні.",
+  "shared by all children": "спільне для всіх дітей",
+  "This child already has records, so it can't be removed": "У цієї дитини вже є записи, тож її не можна прибрати",
+  "💊 Medicines with a reminder": "💊 Ліки з нагадуванням",
+  "💉 Vaccinations, the evening before": "💉 Щеплення, ввечері напередодні",
+  "The time is in the future": "Час у майбутньому",
+  "The end is before the start": "Кінець раніше за початок",
+});
+
+const CHILD_KEY = "mc_child";
+
+// Which child: named in the link (a notification), else the last one chosen
+// on this device, else the first.
+async function loadChildren() {
+  state.children = await api("/api/children");
+  const url = new URL(location.href);
+  const find = (id) => state.children.find((c) => String(c.id) === id);
+  state.child = find(url.searchParams.get("child")) || find(localStorage.getItem(CHILD_KEY)) || state.children[0];
+  localStorage.setItem(CHILD_KEY, state.child.id);
+  if (url.searchParams.has("child")) {
+    url.searchParams.delete("child");
+    history.replaceState(null, "", url);
+  }
+  renderChildSwitch();
+}
+
+// A fresh page for the other child: nothing on it can belong to the first.
+function switchChild(id, hash = location.hash) {
+  if (typeof draft !== "undefined" && draft?.dirty && !confirm(t("Discard what you wrote?"))) return;
+  if (typeof draft !== "undefined") closeDraftUploads();
+  localStorage.setItem(CHILD_KEY, id);
+  location.hash = hash;
+  location.reload();
+}
+
+const childName = (c) => c.name || t("Unnamed child");
+const childOptions = (current) => state.children.map((c) => `<option value="${c.id}" ${c.id === current ? "selected" : ""}>${esc(childName(c))}</option>`).join("");
+
+function renderChildSwitch() {
+  const sel = document.getElementById("child-switch");
+  sel.classList.toggle("hidden", state.children.length < 2);
+  sel.setAttribute("aria-label", t("Child"));
+  sel.innerHTML = childOptions(state.child.id);
+  sel.onchange = () => {
+    switchChild(sel.value);
+    sel.value = state.child.id; // stays if the switch was called off
+  };
+}
+
+// A notification was tapped while the app is open (see sw.js).
+navigator.serviceWorker?.addEventListener("message", (e) => {
+  if (e.data?.type !== "open" || !state.child) return;
+  const url = new URL(e.data.url, location.origin);
+  const id = url.searchParams.get("child");
+  if (id && id !== String(state.child.id)) switchChild(id, url.hash);
+  else showTab(url.hash.slice(1) || "dashboard");
+});
+
+async function addChild() {
+  const form = document.getElementById("add-child-form");
+  const f = form.elements;
+  try {
+    const c = await api("/api/children", {
+      method: "POST",
+      body: JSON.stringify({ name: f.name.value, birth_date: f.birth_date.value || null, sex: f.sex.value || null, country: state.child.country }),
+    });
+    switchChild(c.id);
+  } catch (err) {
+    toast("Error: " + err.message);
+  }
+}
+
+async function removeChild() {
+  if (!confirm(`${t("Remove")} "${childName(state.child)}"?`)) return;
+  try {
+    await api(`/api/children/${state.child.id}`, { method: "DELETE" });
+    switchChild(state.children.find((c) => c.id !== state.child.id).id);
+  } catch (err) {
+    toast("Error: " + err.message);
+  }
+}
+
 // ---------- profile ----------
 
 function detectedTimezone() {
@@ -3807,7 +3906,7 @@ async function loadProfile() {
   const box = document.getElementById("profile-box");
   box.innerHTML = `
     <div class="settings-row profile-row">
-      <div><strong>👶 ${t("Baby profile")}</strong>${p.age_days != null ? ` <span class="age-pill">${p.age_days} ${t("days old")}</span>` : ""}</div>
+      <div><strong>👶 ${state.children.length > 1 ? esc(childName(state.child)) : t("Baby profile")}</strong>${p.age_days != null ? ` <span class="age-pill">${p.age_days} ${t("days old")}</span>` : ""}</div>
       <div class="row">
         <label>${t("Name")} <input type="text" id="profile-name" style="width:120px" value="${esc(p.name || "")}"></label>
         <label>${t("Birth date")} <input type="date" id="profile-birthdate" value="${p.birth_date || ""}"></label>
@@ -3819,10 +3918,25 @@ async function loadProfile() {
             <option value="boy" ${p.sex === "boy" ? "selected" : ""}>${t("Boy")}</option>
           </select>
         </label>
-        <label>${t("Timezone")} <span class="readonly-value" title="${t("Auto-detected from your device")}">${p.timezone} 🌐</span></label>
+        <label>${t("Timezone")} <span class="readonly-value" title="${t("Auto-detected from your device")}">${esc(p.timezone)} 🌐</span></label>
         <button class="btn secondary" id="save-profile-btn">${t("Save")}</button>
+        ${state.children.length > 1 ? `<button type="button" class="link-btn" id="remove-child-btn">${t("Remove")}</button>` : ""}
       </div>
-    </div>`;
+    </div>
+    <details class="add-child"><summary>${t("+ Add another child")}</summary>
+      <form id="add-child-form" class="account-form">
+        <label>${t("Name")} <input type="text" name="name" maxlength="64" required></label>
+        <label>${t("Birth date")} <input type="date" name="birth_date"></label>
+        <label>${t("Sex")} <select name="sex"><option value="">${t("Not specified")}</option><option value="girl">${t("Girl")}</option><option value="boy">${t("Boy")}</option></select></label>
+        <button type="submit" class="btn">${t("Add")}</button>
+      </form>
+      <div class="push-note">${t("Each child has their own diary, milestones, health records and reminders. Pumping, people and logins are shared.")}</div>
+    </details>`;
+  document.getElementById("add-child-form").onsubmit = (e) => {
+    e.preventDefault();
+    addChild();
+  };
+  document.getElementById("remove-child-btn")?.addEventListener("click", removeChild);
   document.getElementById("save-profile-btn").addEventListener("click", async () => {
     try {
       const bw = document.getElementById("profile-birthweight").value;
@@ -3836,7 +3950,10 @@ async function loadProfile() {
         }),
       });
       toast("Saved");
+      await loadChildren();
       await loadProfile();
+      loadHealth(); // the calendar follows the birth date
+      fetchMoments();
     } catch (err) {
       toast("Error: " + err.message);
     }
@@ -3862,14 +3979,14 @@ function fieldBuilderRowHtml(f) {
   const field = f || { name: "", label: "", type: "number", unit: "", numeric_stat: false, options: [] };
   const optionsStr = (field.options || []).map((o) => `${o.value}:${o.label}`).join(", ");
   return `<div class="field-builder-row">
-    <input type="text" class="cf-name" placeholder="field_name" value="${field.name}">
-    <input type="text" class="cf-label" placeholder="Label" value="${field.label}">
+    <input type="text" class="cf-name" placeholder="field_name" value="${esc(field.name)}">
+    <input type="text" class="cf-label" placeholder="Label" value="${esc(field.label)}">
     <select class="cf-type">
       ${FIELD_TYPES.map((t) => `<option value="${t}" ${t === field.type ? "selected" : ""}>${t}</option>`).join("")}
     </select>
-    <input type="text" class="cf-unit" placeholder="unit" value="${field.unit || ""}" style="width:70px">
+    <input type="text" class="cf-unit" placeholder="unit" value="${esc(field.unit || "")}" style="width:70px">
     <label class="cf-numeric"><input type="checkbox" class="cf-numeric-input" ${field.numeric_stat ? "checked" : ""}> track in stats</label>
-    <input type="text" class="cf-options" placeholder="options: value:Label, value2:Label2" value="${optionsStr}">
+    <input type="text" class="cf-options" placeholder="options: value:Label, value2:Label2" value="${esc(optionsStr)}">
     <button type="button" class="icon-btn cf-remove">✕</button>
   </div>`;
 }
@@ -3909,7 +4026,7 @@ function openChoreTypeBuilder(existing) {
       loadDashboard();
     };
   } else {
-    const fieldsRowsHtml = (existing ? existing.fields.filter((f) => !f.computed) : [null]).map(fieldBuilderRowHtml).join("");
+    const fieldsRowsHtml = (existing ? existing.fields.filter((f) => !f.computed && FIELD_TYPES.includes(f.type)) : [null]).map(fieldBuilderRowHtml).join("");
     form.innerHTML = `
       <div class="field"><label>Label</label><input type="text" id="ct-label" value="${esc(existing ? existing.label : "")}" required></div>
       <div class="field"><label>Icon (emoji)</label><input type="text" id="ct-icon" value="${esc(existing ? existing.icon : "🍼")}" required></div>
@@ -4051,7 +4168,7 @@ async function renderQuickActionsSection(ct, entriesField) {
     ? configured
         .map(
           (qa) => `<div class="qa-row" data-id="${qa.id}">
-            <span class="qa-label">${qa.label}</span>
+            <span class="qa-label">${esc(qa.label)}</span>
             <button type="button" class="icon-btn qa-delete-btn" data-id="${qa.id}">🗑️</button>
           </div>`
         )
@@ -4066,7 +4183,7 @@ async function renderQuickActionsSection(ct, entriesField) {
            <div id="qa-add-form" class="qa-add-form hidden">
              <input type="text" id="qa-new-label" placeholder="Label, e.g. Formula +10ml">
              <select id="qa-new-match">
-               ${matchField.options.map((o) => `<option value="${o.value}">${o.label}</option>`).join("")}
+               ${matchField.options.map((o) => `<option value="${esc(o.value)}">${esc(o.label)}</option>`).join("")}
              </select>
              <select id="qa-new-target">
                ${numericFields.map((f) => `<option value="${f.name}">${f.label}${f.unit ? ` (${f.unit})` : ""}</option>`).join("")}
@@ -4265,11 +4382,26 @@ function tp(key, en) {
 
 function pushLogLine(e) {
   const ct = e.key && choreType(e.key);
-  const what = ct ? `${ct.icon} ` : "";
+  const what = ct ? `${esc(ct.icon)} ` : e.key && e.key.startsWith("health") ? "🩺 " : "";
   const kind = tp(`push log: ${e.kind}`, PUSH_LOG_EN[e.kind] || e.kind);
-  const detail = e.detail && !/^due /.test(e.detail) ? ` (${e.detail})` : "";
+  const detail = e.detail && !/^due /.test(e.detail) ? ` (${esc(e.detail)})` : "";
   return `<div class="push-log-row ${e.kind === "error" || e.kind === "gone" ? "bad" : e.kind === "received" ? "good" : ""}">
       <span class="push-log-time">${fmtClockTime(e.t)}</span> ${what}${kind}${detail}</div>`;
+}
+
+// what the health section sends, apart from the chores below
+const HEALTH_PUSH = [
+  ["health_medicine", "💊 Medicines with a reminder"],
+  ["health_vaccine", "💉 Vaccinations, the evening before"],
+];
+
+async function savePushMuted(keys) {
+  const res = await api("/api/push/preferences", {
+    method: "PUT",
+    body: JSON.stringify({ endpoint: state.push.endpoint, muted_types: keys }),
+  });
+  state.push = { ...res, endpoint: state.push.endpoint };
+  toast("Saved");
 }
 
 function renderPushBox() {
@@ -4288,7 +4420,7 @@ function renderPushBox() {
     if (ps) {
       health = ps.loop.running
         ? `<div class="push-health ok">✅ ${t("Server checks every {n} s - last check {s} s ago").replace("{n}", ps.loop.check_every_seconds).replace("{s}", ps.loop.seconds_since_check ?? "?")}</div>`
-        : `<div class="push-health bad">⚠ ${t("Server check is not running - see the server log")}${ps.loop.last_error ? `: ${ps.loop.last_error}` : ""}</div>`;
+        : `<div class="push-health bad">⚠ ${t("Server check is not running - see the server log")}${ps.loop.last_error ? `: ${esc(ps.loop.last_error)}` : ""}</div>`;
     }
     const log = ps && ps.recent.length
       ? `<details class="push-log"><summary>${t("Delivery log")}</summary>${ps.recent.slice(0, 8).map(pushLogLine).join("")}</details>`
@@ -4303,6 +4435,7 @@ function renderPushBox() {
       </div>
       <div class="push-note">${t("Test in 1 min: lock your phone right after tapping it - if it arrives, reminders will reach you while it sleeps.")}</div>
       ${log}
+      ${HEALTH_PUSH.map(([key, label]) => `<label class="switch-label"><input type="checkbox" data-push-health="${key}" ${(state.push.muted_types || []).includes(key) ? "" : "checked"}> ${t(label)}</label>`).join("")}
       <div class="push-note">${t("Choose which chores notify this device in the list below.")}</div>
       <div class="push-note">${t("Not arriving while the phone is locked? On Android, set battery usage for the browser (or installed app) to Unrestricted. On iPhone, the app must be added to the Home Screen.")}</div>`;
   } else {
@@ -4323,6 +4456,18 @@ function renderPushBox() {
     renderPushBox();
     renderReminderRows();
   };
+  box.querySelectorAll("[data-push-health]").forEach((inp) =>
+    inp.addEventListener("change", async () => {
+      const key = inp.dataset.pushHealth;
+      const muted = (state.push.muted_types || []).filter((k) => k !== key);
+      try {
+        await savePushMuted(inp.checked ? muted : [...muted, key]);
+      } catch (err) {
+        inp.checked = !inp.checked;
+        toast(t("Error: ") + err.message);
+      }
+    })
+  );
   const enableBtn = box.querySelector("#push-enable-btn");
   if (enableBtn) enableBtn.addEventListener("click", guard(enablePush));
   const disableBtn = box.querySelector("#push-disable-btn");
@@ -4538,11 +4683,12 @@ initTabs();
 
 // Called by account.js once someone is signed in.
 async function startApp() {
+  await loadChildren();
   await Promise.all([loadChoreTypes(), loadPeople()]);
   await loadDashboard();
   loadHomeExtras();
   loadHealth();
-  setInterval(loadDashboard, 30000);
+  setInterval(() => loadDashboard().catch(() => {}), 30000); // offline for a moment: the next try will do
   // If this browser is subscribed but the server has lost it (database reset,
   // subscription rotated), quietly register it again - otherwise reminders
   // stop without any sign of it until Settings is next opened.

@@ -19,7 +19,7 @@
 <body class="signed-out">
 <div id="auth-screen" class="auth-screen"></div>
 <header class="topbar">
-  <h1>👶 MyChild</h1>
+  <h1><span>👶 MyChild</span> <select id="child-switch" class="child-switch hidden"></select></h1>
   <nav class="tabs" aria-label="Main">
     <button class="tab-btn active" data-tab="dashboard"><span class="tab-ico" aria-hidden="true">🏠</span><span class="tab-label" data-i18n="Today">Today</span></button>
     <button class="tab-btn" data-tab="story"><span class="tab-ico" aria-hidden="true">📖</span><span class="tab-label" data-i18n="Story">Story</span></button>
@@ -192,12 +192,15 @@
 
 <div id="lightbox" class="lightbox hidden" role="dialog" aria-modal="true" aria-label="Photo"></div>
 
+<div id="print-sheet" class="print-sheet hidden" role="dialog" aria-modal="true"></div>
+
 <div id="action-toast" class="toast action-toast hidden" role="status"></div>
 <div id="toast" class="toast hidden"></div>
 
 <script src="/static/app.js?v={{ asset_version }}"></script>
 <script src="/static/mychild.js?v={{ asset_version }}"></script>
 <script src="/static/health.js?v={{ asset_version }}"></script>
+<script src="/static/summary.js?v={{ asset_version }}"></script>
 <script src="/static/account.js?v={{ asset_version }}"></script>
 </body>
 </html>

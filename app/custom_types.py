@@ -33,7 +33,9 @@ class DynamicChoreType(ChoreType):
         self.key = key
         self.label = label
         self.icon = icon
-        self.fields = list(fields)
+        # editing a start/end type used to save its own "ended_at" as a field
+        own = {"ended_at", "duration_minutes"} if has_start_end else set()
+        self.fields = [f for f in fields if f.name not in own]
         self.default_interval_minutes = interval_minutes
         self.interval_configurable = True
         self.has_start_end = has_start_end

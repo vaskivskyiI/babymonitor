@@ -19,7 +19,33 @@ Object.assign(I18N.uk, {
   "reminder": "нагадування",
   "Nothing here yet. Copy the past ones from the vaccination card, and add the next date your doctor gave you.":
     "Тут ще порожньо. Перепишіть зроблені з картки щеплень і додайте наступну дату, яку назвав лікар.",
-  "Which vaccines are due and when differs by country. Follow your doctor's plan.": "Які щеплення й коли робити, залежить від країни. Дотримуйтеся плану вашого лікаря.",
+  "The calendar is a guide. Your doctor decides what your child gets and when.": "Календар – лише орієнтир. Що й коли робити вашій дитині, вирішує лікар.",
+  "Official calendar": "Офіційний календар",
+  "Calendar of": "Календар країни",
+  "None": "Немає",
+  "Time for these, not recorded yet": "Уже пора, але ще не записано",
+  "Coming up": "Далі за календарем",
+  "Not for my child": "Не для моєї дитини",
+  "Put back into the calendar": "Повернути до календаря",
+  "Show all ({n})": "Показати всі ({n})",
+  "mandatory": "обов'язкове",
+  "recommended": "рекомендоване",
+  "from": "від",
+  "until": "до",
+  "depends on the date of dose {n}": "залежить від дати дози {n}",
+  "at any age": "у будь-якому віці",
+  "at birth": "від народження",
+  "Already given": "Уже зроблено",
+  "Plan a date": "Запланувати дату",
+  "Add the birth date in Settings to see the dates.": "Додайте дату народження в Налаштуваннях, щоб бачити дати.",
+  "Taken from the {year} calendar:": "За календарем {year} року:",
+  "Counts as this dose of the calendar": "Це доза з календаря",
+  "From the calendar: {names}": "За календарем: {names}",
+  "Remind me when the next dose may be given": "Нагадати, коли можна дати наступну дозу",
+  "Enter the hours between doses to get reminders": "Для нагадувань вкажіть години між дозами",
+  "reminders on": "нагадування ввімкнено",
+  "Summary for the doctor": "Звіт для лікаря",
+  "In Settings, switch on notifications to get the reminders on this device.": "Щоб отримувати нагадування на цьому пристрої, увімкніть сповіщення в Налаштуваннях.",
   "Vaccine": "Вакцина",
   "Planned, not given yet": "Заплановано, ще не зроблено",
   "Date": "Дата",
@@ -137,7 +163,7 @@ const hl = {
   view: getCookie("mc_health") || "vaccine", // vaccine | illness | medicine | tooth
   teeth: null, // baby | permanent
   open: new Set(), // unfolded details, kept across redraws
-  form: null, // {kind, rec, preset, dirty}
+  form: null, // the open form: mychild.js's `draft`
 };
 
 // Suggestions only - anything can be typed.
@@ -201,7 +227,7 @@ function renderHealth() {
   const views = [["vaccine", "Vaccines"], ["illness", "Illnesses"], ["medicine", "Medicines"], ["tooth", "Teeth"]];
   const add = { vaccine: "+ Vaccination", illness: "+ Illness", medicine: "+ Medicine" }[hl.view];
   body.innerHTML = `
-    <div class="ms-top"><h2 class="page-title">${t("Health")}</h2>${add && canEdit() ? `<button type="button" class="btn" data-h-add="${hl.view}">${t(add)}</button>` : ""}</div>
+    <div class="ms-top"><h2 class="page-title">${t("Health")}</h2><button type="button" class="icon-btn h-print" data-h-print title="${t("Summary for the doctor")}" aria-label="${t("Summary for the doctor")}">🖨️</button>${add && canEdit() ? `<button type="button" class="btn" data-h-add="${hl.view}">${t(add)}</button>` : ""}</div>
     <div class="segmented h-views" role="group">${views
       .map(([v, l]) => `<button type="button" data-h-view="${v}" class="${hl.view === v ? "active" : ""}" aria-pressed="${hl.view === v}">${t(l)}</button>`)
       .join("")}</div>
@@ -215,6 +241,9 @@ function renderHealth() {
     hl.teeth = b.dataset.hTeeth;
     renderHealth();
   });
+  onAll(body, "[data-h-print]", openSummary);
+  onAll(body, "[data-dose]", (b) => tapDose(b.dataset.dose));
+  $("h-country")?.addEventListener("change", (e) => hRun(() => api("/api/health/schedule", { method: "PUT", body: JSON.stringify({ country: e.target.value || null }) })));
   onAll(body, "[data-tooth]", (b) => tapTooth(Number(b.dataset.tooth)));
   bindHealth(body);
 }
@@ -229,6 +258,11 @@ function bindHealth(root) {
     // straight to the form: batch number and product are on the card right now
     openHealthForm("vaccine", { ...r, date: todayIso(), data: { ...r.data, planned: false } });
   });
+  root.querySelectorAll("[data-h-files]").forEach((box) => {
+    const r = hById(box.dataset.hFiles);
+    const items = r.media.map((file) => ({ file, title: r.name, sub: r.date ? hDay(r.date) : "", open: () => openHealthForm(r.kind, r) }));
+    onAll(box, "[data-file]", (b) => openLightbox(items, b.dataset.file));
+  });
   onAll(root, "[data-h-end]", (b) => {
     const r = hById(b.dataset.hEnd);
     endRecord(r);
@@ -237,8 +271,9 @@ function bindHealth(root) {
 }
 
 async function endRecord(r) {
-  if (await hRun(() => hSave(`/${r.id}`, "PUT", { end_date: hl.data.today })))
-    actionToast(`${r.name}: ${t(r.kind === "illness" ? "Recovered" : "Finish")} ✓`, t("Undo"), () => hRun(() => hSave(`/${r.id}`, "PUT", { end_date: r.end_date })));
+  const data = r.kind === "medicine" ? { ...r.data, remind: false } : r.data; // done: no more reminders either
+  if (await hRun(() => hSave(`/${r.id}`, "PUT", { end_date: hl.data.today, data })))
+    actionToast(`${r.name}: ${t(r.kind === "illness" ? "Recovered" : "Finish")} ✓`, t("Undo"), () => hRun(() => hSave(`/${r.id}`, "PUT", { end_date: r.end_date, data: r.data })));
 }
 
 // A row that opens its form, or just shows the same to a viewer.
@@ -248,8 +283,10 @@ function hRowHtml(r, title, lines, icon, action = "") {
     .map((l) => `<small>${esc(l)}</small>`)
     .join("")}</span>`;
   const main = canEdit() ? `<button type="button" class="h-open" data-h-edit="${r.id}">${text}</button>` : `<div class="h-open">${text}</div>`;
-  return `<div class="ms-row h-row">${main}${canEdit() ? action : ""}</div>`;
+  return `<div class="ms-row h-row">${main}${canEdit() ? action : ""}</div>${hFilesHtml(r)}`;
 }
+
+const hFilesHtml = (r) => (r.media.length ? `<div class="h-files" data-h-files="${r.id}">${r.media.map((f) => tileHtml(f, r.name)).join("")}</div>` : "");
 
 const hSection = (title, rows) => (rows.length ? `<h3 class="h-title">${t(title)}</h3><div class="ms-list">${rows.join("")}</div>` : "");
 const hEmpty = (icon, text) => `<div class="empty"><div class="empty-ico" aria-hidden="true">${icon}</div><p>${t(text)}</p></div>`;
@@ -264,6 +301,85 @@ function plannedRowHtml(r) {
   return hRowHtml(r, vaccineTitle(r), [when, r.data.place], days < 0 ? "⏰" : "📅", `<button type="button" class="btn" data-h-given="${r.id}">${t("Mark as given")}</button>`);
 }
 const vaccineTitle = (r) => `${r.name}${r.data.dose_no ? ` · ${t("dose")} ${r.data.dose_no}` : ""}`;
+
+// ----- the country's calendar -----
+
+const schedule = () => hl.data.schedule;
+const inLang = (x) => x[state.lang] || x.en;
+const doseTitle = (d) => `${inLang(d.name)}${d.dose_no ? ` · ${t("dose")} ${d.dose_no}` : ""}`;
+const openDoses = () => (schedule()?.doses || []).filter((d) => !d.record_id && !d.skipped);
+const isTime = (d) => !!d.from && d.from <= hl.data.today;
+
+function monthsShort(m) {
+  if (!m) return t("at birth");
+  return m % 12 === 0 && m >= 24 ? nYears(m / 12) : nMonths(m);
+}
+
+function doseWhen(d) {
+  if (d.from) return d.to ? `${hDay(d.from)} – ${hDay(d.to)}` : `${t("from")} ${hDay(d.from)}`;
+  if (d.after) return fill("depends on the date of dose {n}", { n: d.after_dose_no });
+  if (d.from_months == null) return t("at any age");
+  return [d.from_months, d.to_months].filter((m) => m != null).map(monthsShort).join(" – ");
+}
+
+function doseRowHtml(d) {
+  return `<div class="ms-row h-row"><button type="button" class="h-open" data-dose="${d.key}"><span class="ms-ico" aria-hidden="true">${d.skipped ? "➖" : isTime(d) ? "⏳" : "💉"}</span>
+    <span class="ms-main"><strong>${esc(doseTitle(d))}</strong><small>${esc(doseWhen(d))} · ${t(d.mandatory ? "mandatory" : "recommended")}</small></span></button></div>`;
+}
+
+// The first few rows; the rest is a tap away.
+function someDosesHtml(key, title, doses, shown) {
+  if (!doses.length) return "";
+  const rest = doses.slice(shown);
+  return `${shown ? `<h3 class="h-title">${t(title)}</h3><div class="ms-list">${doses.slice(0, shown).map(doseRowHtml).join("")}</div>` : ""}${
+    rest.length
+      ? `<details class="h-fold" data-h-open="${key}" ${hl.open.has(key) ? "open" : ""}><summary>${shown ? fill("Show all ({n})", { n: doses.length }) : `${t(title)} (${rest.length})`}</summary><div class="ms-list">${rest.map(doseRowHtml).join("")}</div></details>`
+      : ""
+  }`;
+}
+
+function calendarHtml() {
+  const s = schedule();
+  const open = openDoses();
+  const country = `<label class="h-country">${t("Calendar of")} <select id="h-country" ${canEdit() ? "" : "disabled"}><option value="">${t("None")}</option>${hl.data.countries
+    .map((c) => `<option value="${c.code}" ${s?.country === c.code ? "selected" : ""}>${esc(inLang(c.name))}</option>`)
+    .join("")}</select></label>`;
+  return `${s && !hl.data.birth_date ? `<p class="notice">${t("Add the birth date in Settings to see the dates.")}</p>` : ""}
+    ${someDosesHtml("cal-now", "Time for these, not recorded yet", open.filter(isTime), 5)}
+    ${someDosesHtml("cal-next", "Coming up", open.filter((d) => !isTime(d)), 4)}
+    ${someDosesHtml("cal-skip", "Not for my child", (s?.doses || []).filter((d) => d.skipped && !d.record_id), 0)}
+    <div class="h-source"><h3 class="h-title">${t("Official calendar")}</h3>${country}
+      <p class="field-help">${s ? `${fill("Taken from the {year} calendar:", { year: s.year })} <a href="${s.source.url}" target="_blank" rel="noopener">${esc(s.source.label)}</a>. ` : ""}${t("The calendar is a guide. Your doctor decides what your child gets and when.")}</p></div>`;
+}
+
+async function tapDose(key) {
+  const d = schedule().doses.find((x) => x.key === key);
+  const info = [
+    d.name.local && d.name.local !== inLang(d.name) ? `<i>${esc(d.name.local)}</i>` : "",
+    `${esc(doseWhen(d))} · ${t(d.mandatory ? "mandatory" : "recommended")}`,
+    ...d.notes.map((n) => esc(inLang(n))),
+  ].filter(Boolean);
+  const buttons = d.skipped
+    ? [{ label: t("Put back into the calendar"), value: "back", primary: true }]
+    : [
+        { label: t("Already given"), value: "given", primary: isTime(d) },
+        { label: t("Plan a date"), value: "plan", primary: !isTime(d) },
+        { label: t("Not for my child"), value: "skip" },
+      ];
+  const choice = await askModal(`💉 ${doseTitle(d)}`, info.join("<br><br>"), canEdit() ? buttons : []);
+  if (!choice) return;
+  if (choice === "skip" || choice === "back") {
+    const skip = (skipped) => hRun(() => api(`/api/health/schedule/${encodeURIComponent(key)}`, { method: "PUT", body: JSON.stringify({ skipped }) }));
+    if ((await skip(choice === "skip")) && choice === "skip") actionToast(`${doseTitle(d)}: ${t("Not for my child")}`, t("Undo"), () => skip(false));
+    return;
+  }
+  const planned = choice === "plan";
+  openHealthForm("vaccine", null, {
+    name: inLang(d.name),
+    date: planned && d.from > hl.data.today ? d.from : hl.data.today,
+    data: { schedule_key: d.key, dose_no: d.dose_no, planned },
+  });
+}
 
 function vaccinesHtml() {
   const given = hRecords("vaccine").filter((r) => !r.data.planned);
@@ -282,8 +398,8 @@ function vaccinesHtml() {
       )
     );
   return (
-    (html || hEmpty("💉", "Nothing here yet. Copy the past ones from the vaccination card, and add the next date your doctor gave you.")) +
-    `<p class="field-help ms-note">${t("Which vaccines are due and when differs by country. Follow your doctor's plan.")}</p>`
+    (html || (openDoses().length ? "" : hEmpty("💉", "Nothing here yet. Copy the past ones from the vaccination card, and add the next date your doctor gave you."))) +
+    calendarHtml()
   );
 }
 
@@ -320,6 +436,7 @@ function illnessCardHtml(r) {
     ${meds.length ? `<p class="h-fact">💊 ${esc(meds.map((m) => m.name).join(", "))}</p>` : ""}
     ${r.data.doctor ? `<p class="h-fact">🩺 ${esc(r.data.doctor)}</p>` : ""}
     ${r.notes ? `<p class="h-notes">${esc(r.notes)}</p>` : ""}
+    ${hFilesHtml(r)}
     ${
       canEdit() && !r.end_date
         ? `<div class="h-actions"><button type="button" class="btn" data-h-add="temperature" data-parent="${r.uid}">${t("+ Temperature")}</button>
@@ -360,13 +477,14 @@ function doseLinesHtml(m, s = doseState(m)) {
 function medicineCardHtml(m) {
   const s = doseState(m);
   const illness = hl.data.records.find((r) => r.uid === m.parent_uid);
-  const meta = [m.data.dose, m.data.every_hours && fill("every {n} h", { n: m.data.every_hours }), illness?.name].filter(Boolean).join(" · ");
+  const meta = [m.data.dose, m.data.every_hours && fill("every {n} h", { n: m.data.every_hours }), illness?.name, m.data.remind && `🔔 ${t("reminders on")}`].filter(Boolean).join(" · ");
   const started = m.date <= hl.data.today;
   return `<article class="h-card now">
     <div class="h-head"><div><h3>${esc(m.name)}</h3><div class="muted-note">${esc(meta)}</div></div>${editButton(m)}</div>
     ${doseLinesHtml(m, s)}
     ${m.end_date ? `<p class="h-fact">${t("Last day")}: ${esc(hDay(m.end_date))}</p>` : ""}
     ${m.notes ? `<p class="h-notes">${esc(m.notes)}</p>` : ""}
+    ${hFilesHtml(m)}
     ${
       canEdit() && started
         ? `<div class="h-actions"><button type="button" class="btn ${s.next ? "secondary" : ""}" data-h-give="${m.id}">${t("Give now")}</button>
@@ -538,6 +656,7 @@ function toothSaved(r) {
 const HEALTH_FORMS = {
   vaccine: [
     { f: "name", l: "Vaccine", type: "text", required: true, list: () => VACCINES[state.lang] || VACCINES.en },
+    { f: "schedule_key", l: "Counts as this dose of the calendar", type: "select", data: true, options: calendarOptions },
     { f: "planned", l: "Planned, not given yet", type: "check", data: true },
     { f: "date", l: "Date", type: "date", required: true },
     { f: "dose_no", l: "Dose number", type: "number", min: 1, max: 20, step: 1, data: true },
@@ -560,6 +679,7 @@ const HEALTH_FORMS = {
     { f: "every_hours", l: "At least this many hours between doses", type: "number", min: 0.5, max: 720, step: 0.5, data: true },
     { f: "max_24h", l: "At most this many doses in 24 hours", type: "number", min: 1, max: 48, step: 1, data: true,
       help: "Copy these from the label or your doctor. MyChild then warns when a dose comes too early, also when someone else gave the last one." },
+    { f: "remind", l: "Remind me when the next dose may be given", type: "check", data: true },
     { f: "date", l: "First day", type: "date", required: true },
     { f: "end_date", l: "Last day", type: "date", help: "Leave empty if there is no end." },
     { f: "parent_uid", l: "For", type: "select", options: () => hRecords("illness").map((r) => [r.uid, `${r.name}, ${hDay(r.date)}`]) },
@@ -585,6 +705,16 @@ const HEALTH_FORMS = {
   ],
 };
 
+const FORMS_WITH_FILES = ["vaccine", "illness", "medicine"];
+
+// Doses nobody recorded yet, and the one this record already stands for.
+function calendarOptions(current) {
+  const doses = (schedule()?.doses || []).filter((d) => d.key === current || (!d.record_id && !d.skipped));
+  const items = doses.map((d) => [d.key, doseTitle(d)]);
+  // from another country's calendar, chosen earlier: must not get lost
+  return current && !items.some(([v]) => v === current) ? [[current, current], ...items] : items;
+}
+
 function healthFieldHtml(x, value) {
   const id = `hf-${x.f}`;
   const label = `<label for="${id}">${t(x.l)}${x.unit ? `, ${x.unit}` : ""}</label>`;
@@ -596,7 +726,7 @@ function healthFieldHtml(x, value) {
     number: () => `<input type="number" inputmode="decimal" ${attrs} min="${x.min}" max="${x.max}" step="${x.step}" value="${esc(value)}">`,
     date: () => `<input type="date" ${attrs} value="${esc(value)}">`,
     datetime: () => `<input type="datetime-local" ${attrs} value="${toLocalInputValue(value)}">`,
-    select: () => `<select ${attrs}>${options(x.options())}</select>`,
+    select: () => `<select ${attrs}>${options(x.options(value))}</select>`,
     person: () => `<select ${attrs}>${options(state.people.map((p) => [p.id, p.name]))}</select>`,
   }[x.type];
   if (x.type === "check") return `<label class="switch-label h-check"><input type="checkbox" id="${id}" ${value ? "checked" : ""}> ${t(x.l)}</label>`;
@@ -629,12 +759,13 @@ function openHealthForm(kind, rec = null, preset = {}) {
     data: preset.data || (kind === "dose" && parent?.data.dose ? { amount: parent.data.dose } : {}),
   };
   const fields = HEALTH_FORMS[kind];
-  hl.form = { dirty: false };
+  hl.form = draft = { pre: "hf", dirty: false, files: draftFiles(r.media || []) };
   const title = kind === "tooth" ? toothName(hl.data.teeth.find((x) => x.code === r.data.code)) : ["dose", "temperature"].includes(kind) ? `${t(HEALTH_KINDS[kind].label)}: ${parent.name}` : t(HEALTH_KINDS[kind].label);
   $("health-modal-title").textContent = `${HEALTH_KINDS[kind].icon} ${title}`;
   const form = $("health-form");
   form.innerHTML = `${kind === "tooth" ? `<p class="field-help">${toothWindow(hl.data.teeth.find((x) => x.code === r.data.code))}</p>` : ""}
     ${fields.map((x) => healthFieldHtml(x, (x.data ? r.data : r)[x.f])).join("")}
+    ${FORMS_WITH_FILES.includes(kind) ? filesFieldHtml("hf") : ""}
     <div class="form-actions">
       ${rec ? `<button type="button" class="btn danger" id="hf-delete">${t("Delete")}</button>` : ""}
       <button type="button" class="btn secondary" id="hf-cancel">${t("Cancel")}</button>
@@ -643,6 +774,7 @@ function openHealthForm(kind, rec = null, preset = {}) {
   const sync = () =>
     form.querySelectorAll("[data-when]").forEach((el) => el.classList.toggle("hidden", !$(`hf-${el.dataset.when}`).checked));
   sync();
+  renderDraftFiles();
   form.oninput = () => {
     hl.form.dirty = true;
     sync();
@@ -653,6 +785,12 @@ function openHealthForm(kind, rec = null, preset = {}) {
       const same = hRecords("vaccine").filter((v) => v.name.toLowerCase() === e.target.value.trim().toLowerCase());
       if (same.length && !$("hf-dose_no").value) $("hf-dose_no").value = same.length + 1;
     });
+  $("hf-schedule_key")?.addEventListener("change", (e) => {
+    const d = schedule()?.doses.find((x) => x.key === e.target.value);
+    if (!d) return;
+    if (!$("hf-name").value.trim()) $("hf-name").value = inLang(d.name);
+    $("hf-dose_no").value = d.dose_no ?? "";
+  });
   $("hf-cancel").onclick = closeHealthForm;
   $("hf-delete")?.addEventListener("click", async () => {
     if (!(await hRun(() => hSave(`/${rec.id}`, "DELETE")))) return;
@@ -664,19 +802,29 @@ function openHealthForm(kind, rec = null, preset = {}) {
     const body = { data: { ...r.data } };
     fields.forEach((x) => ((x.data ? body.data : body)[x.f] = healthFieldValue(x)));
     if (!rec) Object.assign(body, { kind, person_id: body.person_id === undefined ? r.person_id : body.person_id, parent_uid: body.parent_uid ?? (kind === "medicine" ? null : (preset.parent_uid ?? null)) });
+    if (kind === "medicine" && body.data.remind && !body.data.every_hours) {
+      toast(t("Enter the hours between doses to get reminders"));
+      return $("hf-every_hours").focus();
+    }
     const button = $("hf-save");
+    const d = draft;
     button.disabled = true;
     try {
+      if (FORMS_WITH_FILES.includes(kind) && !(body.media = await draftMedia(d, button))) return;
       const saved = rec ? await hSave(`/${rec.id}`, "PUT", body) : kind === "dose" ? await saveDose(body) : await hSave("", "POST", body);
       if (!saved) return; // a dose that was not recorded after all
+      draftSaved(d);
       hideHealthForm();
       await loadHealth();
+      if (kind === "medicine" && body.data.remind) await loadPushState();
+      if (kind === "medicine" && body.data.remind && !state.push) return toast(t("In Settings, switch on notifications to get the reminders on this device."));
       if (kind === "tooth") toothSaved(saved);
       else toast("Saved");
     } catch (err) {
       failed(err);
     } finally {
       button.disabled = false;
+      button.textContent = t("Save");
     }
   };
   $("health-modal-backdrop").classList.remove("hidden");
@@ -687,6 +835,7 @@ function openHealthForm(kind, rec = null, preset = {}) {
 
 function hideHealthForm() {
   hl.form = null;
+  closeDraftUploads();
   $("health-modal-backdrop").classList.add("hidden");
   document.body.classList.remove("modal-open");
 }
@@ -705,6 +854,9 @@ function renderHomeHealth() {
   const meds = hRecords("medicine").filter((m) => isCurrent(m) && m.date <= hl.data.today);
   const ill = hRecords("illness").filter((r) => !r.end_date);
   const due = plannedVaccines().filter((r) => daysBetween(hl.data.today, r.date) <= PLAN_AHEAD_DAYS);
+  // from the calendar: what comes up soon or has just become possible. Older
+  // ones may simply not be recorded here, so they don't nag on this page.
+  const soon = openDoses().filter((d) => d.from && daysBetween(hl.data.today, d.from) <= PLAN_AHEAD_DAYS && daysBetween(d.from, hl.data.today) <= 60);
   const go = (view, label) => `<button type="button" class="link-btn" data-h-go="${view}">${t(label)}</button>`;
   box.innerHTML =
     ill
@@ -724,7 +876,8 @@ function renderHomeHealth() {
       })
       .join("") +
     (due.length ? `<div class="ms-list">${due.map(plannedRowHtml).join("")}</div>` : "") +
-    (ill.length || meds.length || due.length ? `<div class="h-more">${go(ill.length ? "illness" : meds.length ? "medicine" : "vaccine", "Health")}</div>` : "");
+    (soon.length ? `<p class="h-fact">💉 ${esc(fill("From the calendar: {names}", { names: soon.map(doseTitle).join("; ") }))}</p>` : "") +
+    (ill.length || meds.length || due.length || soon.length ? `<div class="h-more">${go(ill.length ? "illness" : meds.length ? "medicine" : "vaccine", "Health")}</div>` : "");
   bindHealth(box);
   onAll(box, "[data-h-go]", (b) => {
     hl.view = b.dataset.hGo;

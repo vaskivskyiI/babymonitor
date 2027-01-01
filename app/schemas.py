@@ -1,7 +1,7 @@
 from datetime import date, datetime
-from typing import Any, Optional
+from typing import Annotated, Any, Literal, Optional
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field, model_validator
 
 
 class EventCreate(BaseModel):
@@ -10,6 +10,7 @@ class EventCreate(BaseModel):
     data: dict[str, Any] = {}
     notes: Optional[str] = None
     person_id: Optional[int] = None
+    child_id: Optional[int] = None  # default: the child the request is about
 
 
 class EventUpdate(BaseModel):
@@ -17,6 +18,7 @@ class EventUpdate(BaseModel):
     data: Optional[dict[str, Any]] = None
     notes: Optional[str] = None
     person_id: Optional[int] = None
+    child_id: Optional[int] = None
     # person_id is nullable, so "clear the person" and "field wasn't sent"
     # both look like `person_id=None` - only re-assign it when the client
     # actually included the key (checked via model_fields_set in the route).
@@ -33,6 +35,7 @@ class EventOut(BaseModel):
     data: dict[str, Any]
     notes: Optional[str] = None
     summary: str = ""
+    child_id: Optional[int] = None
     person_id: Optional[int] = None
     person_name: Optional[str] = None
 
@@ -171,13 +174,40 @@ class ProfileUpdate(BaseModel):
     timezone: Optional[str] = None
 
 
+class CustomFieldOption(BaseModel):
+    value: str = Field(min_length=1, max_length=100)
+    label: str = Field(max_length=100)
+
+
 class CustomFieldIn(BaseModel):
-    name: str
-    label: str
-    type: str  # text | number | boolean | select | textarea
-    unit: Optional[str] = None
+    name: str = Field(pattern=r"^\w[\w \-]*$", max_length=64)
+    label: str = Field(max_length=100)
+    type: Literal["text", "number", "boolean", "select", "textarea"]
+    unit: Optional[str] = Field(default=None, max_length=20)
     numeric_stat: bool = False
-    options: Optional[list[dict]] = None  # [{value,label}]
+    options: Optional[list[CustomFieldOption]] = None
+
+    @model_validator(mode="after")
+    def _usable(self):
+        if self.type == "select" and not self.options:
+            raise ValueError("a select field needs options")
+        if self.name in RESERVED_FIELDS:
+            raise ValueError(f"'{self.name}' is a name the app uses itself")
+        return self
+
+
+# set by the app for every entry, or for those with a start and an end
+RESERVED_FIELDS = {"timestamp", "person_id", "ended_at", "duration_minutes"}
+
+
+def _unique_names(fields):
+    names = [f.name for f in fields or []]
+    if len(names) != len(set(names)):
+        raise ValueError("two fields have the same name")
+    return fields
+
+
+CustomFields = Annotated[list[CustomFieldIn], AfterValidator(_unique_names)]
 
 
 class NudgeUpdate(BaseModel):
@@ -197,7 +227,7 @@ class CustomChoreTypeCreate(BaseModel):
     key: str
     label: str
     icon: str
-    fields: list[CustomFieldIn] = []
+    fields: CustomFields = []
     interval_minutes: Optional[int] = None
     has_start_end: bool = False
 
@@ -205,7 +235,7 @@ class CustomChoreTypeCreate(BaseModel):
 class CustomChoreTypeUpdate(BaseModel):
     label: Optional[str] = None
     icon: Optional[str] = None
-    fields: Optional[list[CustomFieldIn]] = None
+    fields: Optional[CustomFields] = None
     interval_minutes: Optional[int] = None
     has_start_end: Optional[bool] = None
 

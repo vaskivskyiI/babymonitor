@@ -7,11 +7,12 @@ kind lives in `data` and is checked by the model for that kind below. Doses
 belong to a medicine and temperatures to an illness through `parent_uid`; a
 medicine may also belong to an illness.
 
-Nothing here suggests a dose or a vaccination date: how often a medicine may
-be given is what the parents entered from its label or their doctor.
+Nothing here suggests a dose: how often a medicine may be given is what the
+parents entered from its label or their doctor. The typical ages for
+vaccinations come from the country's official calendar (app/vaccine_schedules).
 """
 from datetime import date as date_type
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, time, timedelta, timezone
 from typing import Any, Literal, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -19,9 +20,12 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.api import _get_profile_dict, _profile_timezone
+from app.api import _get_profile_dict, _profile_timezone, _set_setting
+from app import media as media_store
+from app.children import child_key, current_child
 from app.db import get_db
-from app.models import HealthRecord, Person, as_utc, utcnow
+from app.models import Child, HealthRecord, Media, Person, Setting, as_utc, utcnow
+from app.vaccine_schedules import SCHEDULES, doses_for
 
 router = APIRouter(prefix="/api/health")
 
@@ -81,6 +85,7 @@ class VaccineData(_Data):
     batch: Optional[str] = None
     place: Optional[str] = None
     planned: bool = False
+    schedule_key: Optional[str] = None  # which dose of the official calendar this is
 
 
 class IllnessData(_Data):
@@ -92,6 +97,9 @@ class MedicineData(_Data):
     dose: Optional[str] = None
     every_hours: Optional[float] = Field(default=None, gt=0, le=720)
     max_24h: Optional[int] = Field(default=None, ge=1, le=48)
+    # push when the next dose may be given. Off unless asked for: `every_hours`
+    # is the shortest allowed gap, and medicine "as needed" must not nag
+    remind: bool = False
 
 
 class DoseData(_Data):
@@ -132,6 +140,7 @@ class RecordIn(BaseModel):
     data: dict[str, Any] = {}
     notes: Optional[str] = None
     person_id: Optional[int] = None
+    media: list[str] = []  # media uids, in display order
     # a dose that comes too early is refused unless this says "yes, really"
     confirm: bool = False
 
@@ -147,6 +156,7 @@ class RecordPatch(BaseModel):
     data: Optional[dict[str, Any]] = None
     notes: Optional[str] = None
     person_id: Optional[int] = None
+    media: Optional[list[str]] = None
 
 
 def _today(db: Session) -> date_type:
@@ -155,6 +165,7 @@ def _today(db: Session) -> date_type:
 
 def _outs(db: Session, rows: list[HealthRecord]) -> list[dict]:
     names = {p.id: p.name for p in db.execute(select(Person)).scalars()}
+    files = media_store.attached(db, "health_id")
     return [
         {
             "id": r.id,
@@ -172,22 +183,28 @@ def _outs(db: Session, rows: list[HealthRecord]) -> list[dict]:
             "created_at": as_utc(r.created_at),
             "updated_at": as_utc(r.updated_at),
             "deleted_at": as_utc(r.deleted_at),
+            "media": files.get(r.id, []),
         }
         for r in rows
     ]
 
 
-def _live(db: Session, uid: str | None, kind: str) -> HealthRecord | None:
+def _live(db: Session, child_id: int, uid: str | None, kind: str) -> HealthRecord | None:
     return db.execute(
         select(HealthRecord).where(
-            HealthRecord.uid == uid, HealthRecord.kind == kind, HealthRecord.deleted_at.is_(None)
+            HealthRecord.child_id == child_id,
+            HealthRecord.uid == uid,
+            HealthRecord.kind == kind,
+            HealthRecord.deleted_at.is_(None),
         )
     ).scalars().first()
 
 
 def _check_tooth_free(db: Session, r: HealthRecord) -> None:
     for other in db.execute(
-        select(HealthRecord).where(HealthRecord.kind == "tooth", HealthRecord.deleted_at.is_(None))
+        select(HealthRecord).where(
+            HealthRecord.child_id == r.child_id, HealthRecord.kind == "tooth", HealthRecord.deleted_at.is_(None)
+        )
     ).scalars():
         if other.id != r.id and (other.data or {}).get("code") == r.data["code"]:
             raise HTTPException(409, "This tooth is already recorded")
@@ -206,19 +223,21 @@ def _validate(db: Session, r: HealthRecord) -> None:
     if r.kind in NAMED and not r.name:
         raise HTTPException(400, "Enter a name")
     wanted = PARENT_KIND.get(r.kind)
-    if r.parent_uid and (wanted is None or _live(db, r.parent_uid, wanted) is None):
+    if r.parent_uid and (wanted is None or _live(db, r.child_id, r.parent_uid, wanted) is None):
         raise HTTPException(400, f"parent_uid must be an existing {wanted or 'record'}")
+    birth = db.get(Child, r.child_id).birth_date
     if r.kind in TIMED:
         if not r.parent_uid:
             raise HTTPException(400, f"A {r.kind} belongs to a {wanted}")
         r.at = r.at or utcnow()
         if r.at.tzinfo is None:
             raise HTTPException(400, "at needs a timezone")
-        r.at = r.at.astimezone(timezone.utc)  # SQLite keeps the digits but not the offset
         if r.at > utcnow() + timedelta(minutes=5):
             raise HTTPException(400, "The time is in the future")
         r.date = r.at.astimezone(_profile_timezone(_get_profile_dict(db))).date()
         r.end_date = None
+        if birth and r.date < birth:
+            raise HTTPException(400, "The date is before the birth")
         return
     r.at = None
     today = _today(db)
@@ -230,6 +249,8 @@ def _validate(db: Session, r: HealthRecord) -> None:
         # without a date: it is there, but nobody remembers since when
     elif r.date is None:
         r.date = today
+    if birth and r.date and r.date < birth:
+        raise HTTPException(400, "The date is before the birth")
     if r.kind in ("vaccine", "tooth", "illness") and not r.data.get("planned") and r.date and r.date > today:
         raise HTTPException(400, "The date is in the future")
     if r.kind in ("tooth", "illness") and r.end_date and r.end_date > today:
@@ -243,7 +264,7 @@ def _validate(db: Session, r: HealthRecord) -> None:
 def _check_dose_timing(db: Session, dose: HealthRecord) -> None:
     """Two parents must not both give the same medicine: looked up here, at the
     moment of saving, as the other phone's screen may be minutes old."""
-    med = _live(db, dose.parent_uid, "medicine")
+    med = _live(db, dose.child_id, dose.parent_uid, "medicine")
     data = med.data or {}
     gap = timedelta(hours=data.get("every_hours") or 0.5)
     at = as_utc(dose.at)
@@ -295,7 +316,10 @@ def health(
     rows = list(
         db.execute(
             select(HealthRecord)
-            .where(HealthRecord.deleted_at.is_not(None) if deleted else HealthRecord.deleted_at.is_(None))
+            .where(
+                HealthRecord.child_id == current_child(db).id,
+                HealthRecord.deleted_at.is_not(None) if deleted else HealthRecord.deleted_at.is_(None),
+            )
             .order_by(HealthRecord.date.desc(), HealthRecord.at.desc(), HealthRecord.id.desc())
         ).scalars()
     )
@@ -308,20 +332,90 @@ def health(
         "today": _today(db),
         "birth_date": _get_profile_dict(db).get("birth_date"),
         "records": _outs(db, rows),
+        "schedule": _schedule(db, rows),
+        "countries": [{"code": code, "name": s["name"]} for code, s in SCHEDULES.items()],
         "teeth": list(TEETH.values()),
         "teeth_source": TEETH_SOURCE,
     }
 
 
+# ---------- the country's vaccination calendar ----------
+
+SKIPPED_KEY = "vaccines_skipped"
+
+
+class CountryIn(BaseModel):
+    country: Optional[str] = None
+
+
+class SkipIn(BaseModel):
+    skipped: bool
+
+
+def _skipped(db: Session) -> list[str]:
+    s = db.get(Setting, child_key(db, SKIPPED_KEY))
+    return list((s.value or {}).get("keys", [])) if s else []
+
+
+def _schedule(db: Session, rows: list[HealthRecord]) -> dict | None:
+    """The calendar's doses for this child: when each is due, which are
+    recorded or planned, and which the parents crossed out."""
+    child = current_child(db)
+    if child.country not in SCHEDULES:
+        return None
+    calendar = SCHEDULES[child.country]
+    # a planned dose counts too: what follows it is calculated from that date
+    linked = {}
+    for r in sorted((r for r in rows if r.kind == "vaccine"), key=lambda r: bool(r.data.get("planned"))):
+        linked.setdefault(r.data.get("schedule_key"), r)
+    doses = doses_for(child.country, child.birth_date, {k: r.date for k, r in linked.items() if k})
+    skipped = set(_skipped(db))
+    for d in doses:
+        d["skipped"] = d["key"] in skipped
+        d["record_id"] = linked[d["key"]].id if d["key"] in linked else None
+    return {
+        "country": child.country,
+        "name": calendar["name"],
+        "year": calendar["year"],
+        "source": calendar["source"],
+        "doses": doses,
+    }
+
+
+@router.put("/schedule")
+def set_country(body: CountryIn, db: Session = Depends(get_db)):
+    if body.country and body.country not in SCHEDULES:
+        raise HTTPException(400, "There is no calendar for this country yet")
+    current_child(db).country = body.country or None
+    db.commit()
+    return {"ok": True}
+
+
+@router.put("/schedule/{key}")
+def skip_dose(key: str, body: SkipIn, db: Session = Depends(get_db)):
+    """Cross a dose of the calendar out for this child, or bring it back."""
+    if key.split(":")[0] not in SCHEDULES:
+        raise HTTPException(404, "Unknown dose")
+    keys = [k for k in _skipped(db) if k != key] + ([key] if body.skipped else [])
+    _set_setting(db, child_key(db, SKIPPED_KEY), {"keys": keys})
+    db.commit()
+    return {"ok": True}
+
+
+# ---------- records ----------
+
+
 @router.post("/records")
 def create_record(body: RecordIn, db: Session = Depends(get_db)):
-    r = HealthRecord(**body.model_dump(exclude={"confirm"}))
+    r = HealthRecord(child_id=current_child(db).id, **body.model_dump(exclude={"confirm", "media"}))
     _validate(db, r)
     if r.kind == "tooth":
         _check_tooth_free(db, r)
     if r.kind == "dose" and not body.confirm:
         _check_dose_timing(db, r)
     db.add(r)
+    db.flush()
+    media_store.sync_attached(db, "health_id", r.id, body.media)
     db.commit()
     return _outs(db, [r])[0]
 
@@ -329,12 +423,13 @@ def create_record(body: RecordIn, db: Session = Depends(get_db)):
 @router.put("/records/{record_id}")
 def update_record(record_id: int, body: RecordPatch, db: Session = Depends(get_db)):
     r = _get(db, record_id)
-    for field in body.model_fields_set:
+    for field in body.model_fields_set - {"media"}:
         setattr(r, field, getattr(body, field))
-    r.at = as_utc(r.at) if r.at and "at" not in body.model_fields_set else r.at
     _validate(db, r)
     if r.kind == "tooth":
         _check_tooth_free(db, r)
+    if body.media is not None:
+        media_store.sync_attached(db, "health_id", r.id, body.media)
     db.commit()
     return _outs(db, [r])[0]
 
@@ -359,13 +454,64 @@ def restore_record(record_id: int, db: Session = Depends(get_db)):
     return _outs(db, [r])[0]
 
 
+# ---------- reminders (sent by app/push.py) ----------
+
+
+def next_dose_at(med: HealthRecord, given: list[datetime]) -> datetime | None:
+    """When the next dose may be given, by the gap and daily limit entered."""
+    data = med.data or {}
+    if not given or not data.get("every_hours"):
+        return None
+    given = sorted(given)
+    due = given[-1] + timedelta(hours=data["every_hours"])
+    limit = data.get("max_24h")
+    if limit and len(given) >= limit:
+        due = max(due, given[-limit] + timedelta(hours=24))
+    return due
+
+
+def due_reminders(db: Session, tz) -> list[dict]:
+    """For the current child: medicines with a reminder, and planned
+    vaccinations, announced at 18:00 the day before."""
+    rows = list(
+        db.execute(
+            select(HealthRecord).where(
+                HealthRecord.child_id == current_child(db).id,
+                HealthRecord.deleted_at.is_(None),
+                HealthRecord.kind.in_(("medicine", "dose", "vaccine")),
+            )
+        ).scalars()
+    )
+    given: dict[str, list[datetime]] = {}
+    for r in rows:
+        if r.kind == "dose":
+            given.setdefault(r.parent_uid, []).append(r.at)
+    out = []
+    for r in rows:
+        if r.kind == "medicine" and r.data.get("remind"):
+            due = next_dose_at(r, given.get(r.uid, []))
+            if due and not (r.end_date and due.astimezone(tz).date() > r.end_date):
+                out.append({"record": r, "due": due, "last": max(given[r.uid])})
+        elif r.kind == "vaccine" and r.data.get("planned") and r.date:
+            eve = datetime.combine(r.date - timedelta(days=1), time(18), tzinfo=tz).astimezone(timezone.utc)
+            if r.updated_at < eve:  # planned or moved later than that: they know
+                out.append({"record": r, "due": eve, "last": None})
+    return out
+
+
 def purge_expired(db: Session, cutoff: datetime) -> None:
     """Really delete what was deleted before `cutoff`, with its doses/readings."""
+
+    def remove(r: HealthRecord) -> None:
+        for f in db.execute(select(Media).where(Media.health_id == r.id)).scalars():
+            media_store.detach(f, cutoff - timedelta(days=1))  # its time was up with the record's
+        db.delete(r)
+
     for r in db.execute(select(HealthRecord).where(HealthRecord.deleted_at < cutoff)).scalars().all():
         for child in db.execute(select(HealthRecord).where(HealthRecord.parent_uid == r.uid)).scalars().all():
             if child.kind in TIMED:
-                db.delete(child)
+                remove(child)
             else:
                 child.parent_uid = None  # a medicine outlives the illness it was for
-        db.delete(r)
+        remove(r)
     db.commit()

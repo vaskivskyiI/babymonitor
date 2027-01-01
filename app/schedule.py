@@ -31,7 +31,7 @@ def normalize(raw: Optional[dict]) -> dict:
     out: dict = {"mode": mode}
     if mode == "interval":
         m = raw.get("interval_minutes")
-        out["interval_minutes"] = int(m) if isinstance(m, (int, float)) and m > 0 else None
+        out["interval_minutes"] = max(1, round(m)) if isinstance(m, (int, float)) and m > 0 else None
         if out["interval_minutes"] is None:
             out = {"mode": "off"}
     elif mode == "times":
@@ -100,17 +100,26 @@ def next_due(schedule: dict, last_ts: Optional[datetime], now: datetime, tz) -> 
         # one round every N days, counted from the last event's day
         if last_ts is None:
             return _at(today, schedule["times"][0], tz)
-        return _at(last_ts.astimezone(tz).date() + timedelta(days=every), schedule["times"][0], tz)
+        day = last_ts.astimezone(tz).date()
+        next_round = _at(day + timedelta(days=every), schedule["times"][0], tz)
+        # the later times of the round that has begun, unless the next one has too
+        slots = _slots(schedule, day, 1, tz)
+        rest = [s for i, s in enumerate(slots) if i and s - _early(slots, i) > last_ts]
+        return rest[0] if rest and now < next_round else next_round
 
     start = (last_ts.astimezone(tz).date() if last_ts else today) - timedelta(days=1)
     slots = _slots(schedule, start, (today - start).days + 3, tz)
+    missed = None
     for i, slot in enumerate(slots):
         if last_ts is not None and slot - _early(slots, i) <= last_ts:
             continue  # this slot was already covered by the last event
         if last_ts is None and slot < now:
             continue  # nothing logged yet: the next upcoming aimed time
-        return slot
-    return None
+        if slot <= now:
+            missed = slot  # the latest one counts: a forgotten morning must not silence the evening
+            continue
+        return missed or slot
+    return missed
 
 
 def slots_today(schedule: dict, event_times: list[datetime], now: datetime, tz) -> list[dict]:

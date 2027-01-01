@@ -123,6 +123,10 @@ class ChoreType:
     # instead of "Start X".
     has_start_end: bool = False
 
+    # False for something that isn't about one child (pumping): its events and
+    # schedule are then shared by the whole household, see app/children.py
+    per_child: bool = True
+
     def compute_derived(self, data: dict, timestamp: datetime) -> dict:
         """Hook to fill in computed fields (e.g. amount from weights, or
         duration from timestamp/end fields) before saving. `timestamp` is

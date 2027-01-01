@@ -9,7 +9,7 @@ from homeassistant.core import callback
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
 from .api import BabyMonitorApiError, BabyMonitorAuthError, BabyMonitorClient
-from .const import CONF_API_KEY, CONF_BASE_URL, CONF_SCAN_INTERVAL, DEFAULT_SCAN_INTERVAL, DOMAIN
+from .const import CONF_API_KEY, CONF_BASE_URL, CONF_CHILD_ID, CONF_SCAN_INTERVAL, DEFAULT_SCAN_INTERVAL, DOMAIN
 
 STEP_USER_SCHEMA = vol.Schema(
     {
@@ -25,11 +25,15 @@ class BabyMonitorConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
 
     VERSION = 1
 
+    def __init__(self) -> None:
+        self._data: dict[str, Any] = {}
+        self._children: list[dict] = []
+
     async def _try(self, base_url: str, api_key: str) -> str | None:
         """Error key for the form, or None when the server accepts the key."""
         client = BabyMonitorClient(async_get_clientsession(self.hass), base_url, api_key)
         try:
-            await client.get_profile()
+            self._children = await client.get_children()
         except BabyMonitorAuthError:
             return "invalid_auth"
         except BabyMonitorApiError:
@@ -46,12 +50,33 @@ class BabyMonitorConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             api_key = user_input[CONF_API_KEY].strip()
             error = await self._try(base_url, api_key)
             if error is None:
-                await self.async_set_unique_id(base_url)
-                self._abort_if_unique_id_configured()
-                return self.async_create_entry(title="Baby Monitor", data={CONF_BASE_URL: base_url, CONF_API_KEY: api_key})
+                self._data = {CONF_BASE_URL: base_url, CONF_API_KEY: api_key}
+                if len(self._children) > 1:
+                    return await self.async_step_child()
+                return await self._create(self._children[0])
             errors["base"] = error
 
         return self.async_show_form(step_id="user", data_schema=STEP_USER_SCHEMA, errors=errors)
+
+    async def _create(self, child: dict):
+        # the first child keeps the id entries had before there could be more
+        base_url = self._data[CONF_BASE_URL]
+        first = child["id"] == self._children[0]["id"]
+        await self.async_set_unique_id(base_url if first else f"{base_url}#{child['id']}")
+        self._abort_if_unique_id_configured()
+        name = child.get("name")
+        return self.async_create_entry(
+            title=f"MyChild ({name})" if name else "MyChild", data={**self._data, CONF_CHILD_ID: child["id"]}
+        )
+
+    async def async_step_child(self, user_input: dict[str, Any] | None = None):
+        """One entry per child; add the integration again for the next one."""
+        names = {str(c["id"]): c.get("name") or f"#{c['id']}" for c in self._children}
+        if user_input is not None:
+            return await self._create(next(c for c in self._children if str(c["id"]) == user_input[CONF_CHILD_ID]))
+        return self.async_show_form(
+            step_id="child", data_schema=vol.Schema({vol.Required(CONF_CHILD_ID): vol.In(names)})
+        )
 
     async def async_step_reauth(self, entry_data: dict[str, Any]):
         """The key stopped working - or the server was updated to a version

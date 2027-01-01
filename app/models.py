@@ -4,6 +4,7 @@ from datetime import datetime, timezone
 
 from sqlalchemy import JSON, Boolean, Date, DateTime, Float, ForeignKey, Integer, String, Text
 from sqlalchemy.orm import Mapped, mapped_column
+from sqlalchemy.types import TypeDecorator
 
 from app.db import Base
 
@@ -22,6 +23,35 @@ def as_utc(dt: datetime | None) -> datetime | None:
     return dt.astimezone(timezone.utc)
 
 
+class UTCDateTime(TypeDecorator):
+    """SQLite keeps the digits of a datetime but not its offset, so 10:00+02:00
+    would come back as 10:00 UTC. Convert before storing; attach UTC on reading."""
+
+    impl = DateTime
+    cache_ok = True
+
+    def process_bind_param(self, value, dialect):
+        return None if value is None else as_utc(value).replace(tzinfo=None)
+
+    def process_result_value(self, value, dialect):
+        return as_utc(value)
+
+
+class Child(Base):
+    __tablename__ = "children"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    uid: Mapped[str] = mapped_column(String(32), unique=True, default=lambda: new_uid())
+    name: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    birth_date: Mapped[date_type | None] = mapped_column(Date, nullable=True)
+    birth_weight_g: Mapped[float | None] = mapped_column(Float, nullable=True)
+    sex: Mapped[str | None] = mapped_column(String(8), nullable=True)  # boy | girl
+    # whose vaccination calendar applies (app/vaccine_schedules); empty = none
+    country: Mapped[str | None] = mapped_column(String(2), nullable=True)
+    sort_order: Mapped[int] = mapped_column(Integer, default=0)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+
+
 class Person(Base):
     """A household member events can be attributed to: a name and a color for
     UI badges. A person who uses the app has an Account; one who doesn't (a
@@ -33,7 +63,7 @@ class Person(Base):
     name: Mapped[str] = mapped_column(String(64))
     color: Mapped[str | None] = mapped_column(String(16), nullable=True)
     sort_order: Mapped[int] = mapped_column(Integer, default=0)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
 
 
 class Account(Base):
@@ -46,7 +76,7 @@ class Account(Base):
     password_hash: Mapped[str] = mapped_column(String(255))
     role: Mapped[str] = mapped_column(String(16), default="member")  # admin | member | viewer
     person_id: Mapped[int | None] = mapped_column(ForeignKey("people.id", ondelete="SET NULL"), nullable=True)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
 
 
 class AuthToken(Base):
@@ -60,19 +90,21 @@ class AuthToken(Base):
     kind: Mapped[str] = mapped_column(String(16))
     name: Mapped[str] = mapped_column(String(120))
     token_hash: Mapped[str] = mapped_column(String(64), unique=True)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
-    last_used_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+    last_used_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
 
 
 class Event(Base):
     __tablename__ = "events"
 
     id: Mapped[int] = mapped_column(primary_key=True)
+    # empty for types that concern the whole household (see app/children.py)
+    child_id: Mapped[int | None] = mapped_column(ForeignKey("children.id"), nullable=True, index=True)
     chore_type: Mapped[str] = mapped_column(String(64), index=True)
-    timestamp: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    timestamp: Mapped[datetime] = mapped_column(UTCDateTime, index=True)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), default=utcnow, onupdate=utcnow
+        UTCDateTime, default=utcnow, onupdate=utcnow
     )
     data: Mapped[dict] = mapped_column(JSON, default=dict)
     notes: Mapped[str | None] = mapped_column(Text, nullable=True)
@@ -105,7 +137,7 @@ class PushSubscription(Base):
     # the signed-in browser it belongs to; signing that out removes it. Empty
     # for devices registered before logins existed, until they next sign in.
     token_id: Mapped[int | None] = mapped_column(Integer, nullable=True, index=True)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
 
 
 class ChoreTypeMeta(Base):
@@ -136,7 +168,7 @@ class CustomChoreType(Base):
     interval_minutes: Mapped[int | None] = mapped_column(Integer, nullable=True)
     # logged as a start (event time) and an end (`ended_at`), with a computed duration - like sleep
     has_start_end: Mapped[bool] = mapped_column(Boolean, default=False)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
 
 
 class QuickActionDef(Base):
@@ -179,6 +211,7 @@ class Moment(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     # stable across servers, so importing the same backup twice adds nothing
     uid: Mapped[str] = mapped_column(String(32), unique=True, default=new_uid)
+    child_id: Mapped[int | None] = mapped_column(ForeignKey("children.id"), nullable=True, index=True)
     kind: Mapped[str] = mapped_column(String(32), index=True)
     catalog_key: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
     category: Mapped[str | None] = mapped_column(String(32), nullable=True)
@@ -192,10 +225,10 @@ class Moment(Base):
     person_id: Mapped[int | None] = mapped_column(
         ForeignKey("people.id", ondelete="SET NULL"), nullable=True, index=True
     )
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
-    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow, onupdate=utcnow)
     # deleted moments stay restorable for a while (see moments.purge_expired)
-    deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    deleted_at: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True)
 
 
 class Media(Base):
@@ -210,6 +243,10 @@ class Media(Base):
     moment_id: Mapped[int | None] = mapped_column(
         ForeignKey("moments.id", ondelete="SET NULL"), nullable=True, index=True
     )
+    # or to a health record (the vaccination card, a rash) - never to both
+    health_id: Mapped[int | None] = mapped_column(
+        ForeignKey("health_records.id", ondelete="SET NULL"), nullable=True, index=True
+    )
     kind: Mapped[str] = mapped_column(String(16))  # image | video | document
     mime: Mapped[str] = mapped_column(String(64))
     ext: Mapped[str] = mapped_column(String(8))
@@ -222,10 +259,10 @@ class Media(Base):
     has_thumb: Mapped[bool] = mapped_column(Boolean, default=False)
     has_view: Mapped[bool] = mapped_column(Boolean, default=False)
     sort_order: Mapped[int] = mapped_column(Integer, default=0)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
-    # not attached to a moment since then (upload never saved, or removed from
-    # its moment); the file is cleaned up after a grace period
-    detached_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True, default=utcnow)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+    # not attached to anything since then (upload never saved, or removed from
+    # its entry); the file is cleaned up after a grace period
+    detached_at: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True, default=utcnow)
 
 
 class HealthRecord(Base):
@@ -236,16 +273,17 @@ class HealthRecord(Base):
 
     id: Mapped[int] = mapped_column(primary_key=True)
     uid: Mapped[str] = mapped_column(String(32), unique=True, default=new_uid)  # as in Moment
+    child_id: Mapped[int | None] = mapped_column(ForeignKey("children.id"), nullable=True, index=True)
     kind: Mapped[str] = mapped_column(String(16), index=True)
     parent_uid: Mapped[str | None] = mapped_column(String(32), nullable=True, index=True)
     name: Mapped[str | None] = mapped_column(String(300), nullable=True)
     # calendar days, like Moment.date; `at` is the exact time of doses and readings
     date: Mapped[date_type | None] = mapped_column(Date, nullable=True)
     end_date: Mapped[date_type | None] = mapped_column(Date, nullable=True)
-    at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    at: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True)
     data: Mapped[dict] = mapped_column(JSON, default=dict)
     notes: Mapped[str | None] = mapped_column(Text, nullable=True)
     person_id: Mapped[int | None] = mapped_column(ForeignKey("people.id", ondelete="SET NULL"), nullable=True)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
-    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
-    deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow, onupdate=utcnow)
+    deleted_at: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True)

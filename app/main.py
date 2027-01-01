@@ -17,6 +17,8 @@ from app.media import router as media_router
 from app.models import ChoreTypeMeta, QuickActionDef
 from app.moments import purge_expired
 from app.moments import router as moments_router
+from app.children import ChildMiddleware
+from app.children import router as children_router
 from app.health import router as health_router
 from app.push import ensure_vapid_keys, reminder_loop
 from app.push import router as push_router
@@ -24,8 +26,10 @@ from app.push import router as push_router
 load_builtin_types()
 
 app = FastAPI(title="MyChild")
-app.add_middleware(AuthMiddleware)
+app.add_middleware(ChildMiddleware)
+app.add_middleware(AuthMiddleware)  # added last = runs first
 app.include_router(auth_router)
+app.include_router(children_router)
 app.include_router(api_router)
 app.include_router(push_router)
 app.include_router(moments_router)

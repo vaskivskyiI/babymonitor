@@ -1,0 +1,181 @@
+"""
+The children, and which one a request is about.
+
+Every request concerns one child: the one named by the `X-Child` header (the
+web page) or a `child_id` query parameter (scripts, Home Assistant), else the
+first child. `ChildMiddleware` notes the choice and `current_child()` looks it
+up, so the code in between doesn't have to pass it along.
+
+What belongs to a child: its events, moments, health records, which chore
+types it uses and their schedules. What belongs to the household: people and
+logins, the definition of custom types, the timezone, the competition - and
+events of types that aren't about one child (pumping), which have no child_id
+and show up for all of them.
+"""
+from contextlib import contextmanager
+from contextvars import ContextVar
+from datetime import date
+from typing import Optional
+from urllib.parse import parse_qs
+
+from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel, Field
+from sqlalchemy import func, or_, select
+from sqlalchemy.orm import Session
+
+from app.chore_types.base import REGISTRY
+from app.db import get_db
+from app.vaccine_schedules import SCHEDULES
+from app.models import Child, Event, HealthRecord, Moment, Setting, utcnow
+
+router = APIRouter(prefix="/api/children")
+
+_requested: ContextVar[Optional[int]] = ContextVar("requested_child", default=None)
+
+
+class ChildMiddleware:
+    """Plain ASGI, like AuthMiddleware: a context variable set here reaches
+    the endpoint, also when that runs in a worker thread."""
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http":
+            return await self.app(scope, receive, send)
+        raw = dict(scope["headers"]).get(b"x-child", b"").decode("latin-1")
+        raw = raw or parse_qs(scope.get("query_string", b"").decode("latin-1")).get("child_id", [""])[0]
+        token = _requested.set(int(raw) if raw.isascii() and raw.isdigit() and len(raw) < 10 else -1 if raw else None)
+        try:
+            await self.app(scope, receive, send)
+        finally:
+            _requested.reset(token)
+
+
+@contextmanager
+def as_child(child_id: int):
+    """For code outside a request (the reminder loop)."""
+    token = _requested.set(child_id)
+    try:
+        yield
+    finally:
+        _requested.reset(token)
+
+
+def all_children(db: Session) -> list[Child]:
+    return list(db.execute(select(Child).order_by(Child.sort_order, Child.id)).scalars())
+
+
+def current_child(db: Session) -> Child:
+    wanted = _requested.get()
+    child = db.get(Child, wanted) if wanted is not None else next(iter(all_children(db)), None)
+    if child is None:
+        raise HTTPException(404, "Unknown child")
+    return child
+
+
+def get_child(db: Session, child_id: int) -> Child:
+    child = db.get(Child, child_id)
+    if child is None:
+        raise HTTPException(404, "Unknown child")
+    return child
+
+
+def is_shared(chore_type: str) -> bool:
+    ct = REGISTRY.get(chore_type)
+    return ct is not None and not ct.per_child
+
+
+def child_events(db: Session):
+    """Condition: events of the current child, or of the whole household."""
+    return or_(Event.child_id == current_child(db).id, Event.child_id.is_(None))
+
+
+def child_key(db: Session, name: str, chore_type: str | None = None) -> str:
+    """Key in `settings` for something that differs per child; for a shared
+    chore type it is one for the household."""
+    key = f"{name}:{chore_type}" if chore_type else name
+    return key if chore_type and is_shared(chore_type) else f"child:{current_child(db).id}:{key}"
+
+
+def disabled_types(db: Session, child_id: int) -> set[str]:
+    row = db.get(Setting, f"child:{child_id}:disabled_types")
+    return set((row.value or {}).get("keys", [])) if row else set()
+
+
+def set_disabled_types(db: Session, child_id: int, keys: set[str]) -> None:
+    key = f"child:{child_id}:disabled_types"
+    row = db.get(Setting, key)
+    if row is None:
+        row = Setting(key=key, value={})
+        db.add(row)
+    row.value = {"keys": sorted(keys)}
+
+
+# ---------- API ----------
+
+OLDER_AFTER_DAYS = 4 * 365
+NOT_FOR_OLDER = {"diaper", "feeding"}
+
+
+class ChildIn(BaseModel):
+    name: str = Field(min_length=1, max_length=64)
+    birth_date: Optional[date] = None
+    birth_weight_g: Optional[float] = Field(default=None, gt=0, lt=10000)
+    sex: Optional[str] = Field(default=None, pattern="^(boy|girl)?$")
+    country: Optional[str] = None
+
+
+def child_out(c: Child) -> dict:
+    return {
+        "id": c.id,
+        "name": c.name,
+        "birth_date": c.birth_date,
+        "birth_weight_g": c.birth_weight_g,
+        "sex": c.sex,
+        "country": c.country,
+    }
+
+
+@router.get("")
+def list_children(db: Session = Depends(get_db)):
+    return [child_out(c) for c in all_children(db)]
+
+
+@router.post("")
+def create_child(body: ChildIn, db: Session = Depends(get_db)):
+    name = body.name.strip()
+    if not name:
+        raise HTTPException(400, "Enter a name")
+    last = db.execute(select(func.max(Child.sort_order))).scalar()
+    child = Child(
+        name=name,
+        birth_date=body.birth_date,
+        birth_weight_g=body.birth_weight_g,
+        sex=body.sex or None,
+        country=body.country if body.country in SCHEDULES else None,
+        sort_order=0 if last is None else last + 1,
+    )
+    db.add(child)
+    db.flush()
+    if body.birth_date and (utcnow().date() - body.birth_date).days > OLDER_AFTER_DAYS:
+        set_disabled_types(db, child.id, NOT_FOR_OLDER & set(REGISTRY))  # can be switched on in Settings
+    db.commit()
+    return child_out(child)
+
+
+@router.delete("/{child_id}")
+def delete_child(child_id: int, db: Session = Depends(get_db)):
+    """Only one without any records - added by mistake. There is no way to
+    delete a child's whole history with one button."""
+    child = get_child(db, child_id)
+    if len(all_children(db)) == 1:
+        raise HTTPException(409, "There must be at least one child")
+    for model in (Event, Moment, HealthRecord):
+        if db.execute(select(model.id).where(model.child_id == child_id).limit(1)).first():
+            raise HTTPException(409, "This child already has records, so it can't be removed")
+    for s in db.execute(select(Setting).where(Setting.key.startswith(f"child:{child_id}:", autoescape=True))).scalars().all():
+        db.delete(s)
+    db.delete(child)
+    db.commit()
+    return {"ok": True}

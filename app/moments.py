@@ -11,14 +11,16 @@ from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 from app import health
 from app import media as media_store
 from app.api import _effective_chore_types, _get_profile_dict, _profile_timezone, _set_setting
+from app.children import child_events, child_key, current_child, get_child
 from app.db import get_db
 from app.milestones import BY_KEY, CATALOG, CATEGORIES, CATEGORY_KEYS, SOURCES
+from app.vaccine_schedules import add_months
 from app.models import Event, Media, Moment, Person, Setting, as_utc, utcnow
 
 router = APIRouter(prefix="/api")
@@ -58,6 +60,7 @@ class MomentPatch(BaseModel):
     favorite: Optional[bool] = None
     person_id: Optional[int] = None
     media: Optional[list[str]] = None
+    child_id: Optional[int] = None
 
 
 class HiddenIn(BaseModel):
@@ -73,13 +76,6 @@ def _birth(db: Session) -> date | None:
     return date.fromisoformat(raw) if raw else None
 
 
-def add_months(d: date, months: int) -> date:
-    """Same day N months on; the 31st becomes the last day of a short month."""
-    y, m = divmod(d.year * 12 + d.month - 1 + months, 12)
-    first_next = date(y + (m == 11), (m + 1) % 12 + 1, 1)
-    return date(y, m + 1, min(d.day, (first_next - timedelta(days=1)).day))
-
-
 def age_in_months(birth: date, on: date) -> int:
     """Completed months; negative before birth."""
     months = (on.year - birth.year) * 12 + on.month - birth.month
@@ -88,16 +84,13 @@ def age_in_months(birth: date, on: date) -> int:
 
 def _outs(db: Session, rows: list[Moment]) -> list[dict]:
     """Serialize many moments with two lookups in total, not two per moment."""
-    files: dict[int, list[dict]] = defaultdict(list)
-    wanted = {m.id for m in rows}
-    for f in db.execute(select(Media).where(Media.moment_id.is_not(None)).order_by(Media.sort_order, Media.id)).scalars():
-        if f.moment_id in wanted:
-            files[f.moment_id].append(media_store.media_out(f))
+    files = media_store.attached(db, "moment_id")
     names = {p.id: p.name for p in db.execute(select(Person)).scalars()}
     return [
         {
             "id": m.id,
             "uid": m.uid,
+            "child_id": m.child_id,
             "kind": m.kind,
             "catalog_key": m.catalog_key,
             "category": m.category,
@@ -113,7 +106,7 @@ def _outs(db: Session, rows: list[Moment]) -> list[dict]:
             "created_at": as_utc(m.created_at),
             "updated_at": as_utc(m.updated_at),
             "deleted_at": as_utc(m.deleted_at),
-            "media": files[m.id],
+            "media": files.get(m.id, []),
         }
         for m in rows
     ]
@@ -146,8 +139,10 @@ def _get(db: Session, moment_id: int) -> Moment:
     return m
 
 
-def _recorded(db: Session, key: str, other_than: int | None = None) -> Moment | None:
-    stmt = select(Moment).where(Moment.catalog_key == key, Moment.deleted_at.is_(None))
+def _recorded(db: Session, child_id: int, key: str, other_than: int | None = None) -> Moment | None:
+    stmt = select(Moment).where(
+        Moment.child_id == child_id, Moment.catalog_key == key, Moment.deleted_at.is_(None)
+    )
     if other_than is not None:
         stmt = stmt.where(Moment.id != other_than)
     return db.execute(stmt).scalars().first()
@@ -161,7 +156,10 @@ def list_moments(
     deleted: bool = Query(False, description="the recently deleted ones instead"),
     db: Session = Depends(get_db),
 ):
-    stmt = select(Moment).where(Moment.deleted_at.is_not(None) if deleted else Moment.deleted_at.is_(None))
+    stmt = select(Moment).where(
+        Moment.child_id == current_child(db).id,
+        Moment.deleted_at.is_not(None) if deleted else Moment.deleted_at.is_(None),
+    )
     if kind:
         stmt = stmt.where(Moment.kind == kind)
     if since:
@@ -175,6 +173,7 @@ def list_moments(
 @router.post("/moments")
 def create_moment(body: MomentIn, db: Session = Depends(get_db)):
     m = Moment(
+        child_id=current_child(db).id,
         kind="milestone" if body.catalog_key else body.kind,
         catalog_key=body.catalog_key,
         category=BY_KEY[body.catalog_key]["category"] if body.catalog_key in BY_KEY else body.category,
@@ -190,11 +189,11 @@ def create_moment(body: MomentIn, db: Session = Depends(get_db)):
     _validate(m)
     if not (m.catalog_key or m.title or m.story or body.media):
         raise HTTPException(400, "Write something or add a photo first")
-    if m.catalog_key and _recorded(db, m.catalog_key):
+    if m.catalog_key and _recorded(db, m.child_id, m.catalog_key):
         raise HTTPException(409, "This milestone is already recorded")
     db.add(m)
     db.flush()
-    media_store.sync_attached(db, m.id, body.media)
+    media_store.sync_attached(db, "moment_id", m.id, body.media)
     db.commit()
     return _outs(db, [m])[0]
 
@@ -222,9 +221,13 @@ def update_moment(moment_id: int, body: MomentPatch, db: Session = Depends(get_d
             m.kind = body.kind
         if "category" in sent:
             m.category = body.category or None
+    if body.child_id is not None and body.child_id != m.child_id:  # recorded for the wrong child
+        m.child_id = get_child(db, body.child_id).id
+        if m.catalog_key and _recorded(db, m.child_id, m.catalog_key, other_than=m.id):
+            raise HTTPException(409, "This milestone is already recorded")
     _validate(m)
     if body.media is not None:
-        media_store.sync_attached(db, m.id, body.media)
+        media_store.sync_attached(db, "moment_id", m.id, body.media)
     db.commit()
     return _outs(db, [m])[0]
 
@@ -242,7 +245,7 @@ def delete_moment(moment_id: int, db: Session = Depends(get_db)):
 @router.post("/moments/{moment_id}/restore")
 def restore_moment(moment_id: int, db: Session = Depends(get_db)):
     m = _get(db, moment_id)
-    if m.catalog_key and _recorded(db, m.catalog_key, other_than=m.id):
+    if m.catalog_key and _recorded(db, m.child_id, m.catalog_key, other_than=m.id):
         raise HTTPException(409, "This milestone has been recorded again since")
     m.deleted_at = None
     db.commit()
@@ -254,10 +257,17 @@ def purge_expired(db: Session) -> None:
     cutoff = utcnow() - timedelta(days=KEEP_DELETED_DAYS)
     for m in db.execute(select(Moment).where(Moment.deleted_at < cutoff)).scalars().all():
         for f in db.execute(select(Media).where(Media.moment_id == m.id)).scalars():
-            f.moment_id, f.detached_at = None, m.deleted_at
+            media_store.detach(f, m.deleted_at)
         db.delete(m)
     db.commit()
     health.purge_expired(db, cutoff)
+    # what was sent and received for reminders long past
+    for s in db.execute(
+        select(Setting).where(or_(Setting.key.startswith("push_ack:"), Setting.key.startswith("push_notified:")))
+    ).scalars().all():
+        if (s.value.get("at") or s.value.get("due_at") or "") < cutoff.isoformat():
+            db.delete(s)
+    db.commit()
     media_store.purge_detached(db, cutoff)
 
 
@@ -265,7 +275,7 @@ def purge_expired(db: Session) -> None:
 
 
 def _hidden(db: Session) -> list[str]:
-    s = db.get(Setting, HIDDEN_KEY)
+    s = db.get(Setting, child_key(db, HIDDEN_KEY))
     return list((s.value or {}).get("keys", [])) if s else []
 
 
@@ -273,7 +283,9 @@ def _hidden(db: Session) -> list[str]:
 def milestones(db: Session = Depends(get_db)):
     """The typical milestones, which of them are recorded, and the custom ones."""
     rows = db.execute(
-        select(Moment).where(Moment.kind == "milestone", Moment.deleted_at.is_(None)).order_by(Moment.date, Moment.id)
+        select(Moment)
+        .where(Moment.child_id == current_child(db).id, Moment.kind == "milestone", Moment.deleted_at.is_(None))
+        .order_by(Moment.date, Moment.id)
     ).scalars().all()
     outs = _outs(db, rows)
     by_key = {o["catalog_key"]: o for o in outs if o["catalog_key"]}
@@ -295,7 +307,7 @@ def hide_milestone(key: str, body: HiddenIn, db: Session = Depends(get_db)):
     if key not in BY_KEY:
         raise HTTPException(404, "Unknown milestone")
     keys = [k for k in _hidden(db) if k != key] + ([key] if body.hidden else [])
-    _set_setting(db, HIDDEN_KEY, {"keys": keys})
+    _set_setting(db, child_key(db, HIDDEN_KEY), {"keys": keys})
     db.commit()
     return {"ok": True}
 
@@ -312,13 +324,15 @@ def _tracking_digest(db: Session) -> dict:
     types = {ct.key: ct for ct in _effective_chore_types(db, enabled_only=False)}
     profile = _get_profile_dict(db)
     stamp = (
-        str(db.get_bind().url),
-        db.execute(select(func.count(Event.id), func.max(Event.updated_at), func.max(Event.id))).one()._tuple(),
+        db.execute(
+            select(func.count(Event.id), func.max(Event.updated_at), func.max(Event.id)).where(child_events(db))
+        ).one()._tuple(),
         tuple((k, ct.label, ct.icon) for k, ct in types.items()),
         tuple(sorted((k, str(v)) for k, v in profile.items())),
     )
-    if _digest_cache.get("stamp") == stamp:
-        return _digest_cache["value"]
+    child_id = current_child(db).id
+    if child_id in _digest_cache and _digest_cache[child_id][0] == stamp:
+        return _digest_cache[child_id][1]
 
     tz = _profile_timezone(profile)
     birth = _birth(db)
@@ -337,7 +351,11 @@ def _tracking_digest(db: Session) -> dict:
     longest: dict | None = None
     weight_marks = [2, 3, 4] if birth_weight else []
 
-    rows = db.execute(select(Event.chore_type, Event.timestamp, Event.data).order_by(Event.timestamp, Event.id))
+    rows = db.execute(
+        select(Event.chore_type, Event.timestamp, Event.data)
+        .where(child_events(db))
+        .order_by(Event.timestamp, Event.id)
+    )
     for key, ts, data in rows:
         ct = types.get(key)
         if ct is None:
@@ -375,11 +393,11 @@ def _tracking_digest(db: Session) -> dict:
         highlights.append(longest)
     highlights.sort(key=lambda h: h["date"])
     value = {"months": months, "highlights": highlights}
-    _digest_cache.update(stamp=stamp, value=value)
+    _digest_cache[child_id] = (stamp, value)
     return value
 
 
-_digest_cache: dict = {}
+_digest_cache: dict[int, tuple] = {}
 
 
 @router.get("/story")
@@ -420,7 +438,7 @@ def calendar(year: int = Query(ge=1900, le=2200), month: int = Query(ge=1, le=12
     end = datetime(nxt.year, nxt.month, 1, tzinfo=tz).astimezone(timezone.utc)
     days: dict[str, dict[str, int]] = defaultdict(lambda: defaultdict(int))
     for key, ts in db.execute(
-        select(Event.chore_type, Event.timestamp).where(Event.timestamp >= start, Event.timestamp < end)
+        select(Event.chore_type, Event.timestamp).where(child_events(db), Event.timestamp >= start, Event.timestamp < end)
     ):
         days[as_utc(ts).astimezone(tz).date().isoformat()][key] += 1
     return {"days": days}

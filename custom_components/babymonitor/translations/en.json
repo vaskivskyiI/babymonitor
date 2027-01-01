@@ -9,6 +9,13 @@
           "api_key": "API key"
         }
       },
+      "child": {
+        "title": "Which child?",
+        "description": "Add the integration once more for each further child.",
+        "data": {
+          "child_id": "Child"
+        }
+      },
       "reauth_confirm": {
         "title": "New API key needed",
         "description": "MyChild now needs an API key. Create one in the app under Settings → My account → API keys and paste it here.",
@@ -22,7 +29,7 @@
       "invalid_auth": "The server did not accept this API key."
     },
     "abort": {
-      "already_configured": "This MyChild server is already configured.",
+      "already_configured": "This child is already set up.",
       "reauth_successful": "The new API key works."
     }
   },

@@ -32,14 +32,14 @@ def test_backup_round_trip(make_app):
 
     b = make_app("b")
     b.post("/api/moments", json={"title": "mine"})
-    b.put("/api/profile", json={"name": "Kept"})
+    b.put("/api/profile", json={"name": "mia", "sex": "girl"})
     r = do_import(b, backup, "x.zip")
     assert r.status_code == 200, r.text
     assert (r.json()["moments"], r.json()["files"], r.json()["events"]) == (1, 1, 4)
     got = next(m for m in b.get("/api/moments").json() if m["catalog_key"] == "walks")
     assert b.get(got["media"][0]["url"]).content == photo
     assert got["media"][0]["thumb_url"]
-    assert b.get("/api/profile").json()["name"] == "Kept"
+    assert b.get("/api/profile").json()["name"] == "mia"
     assert b.get("/api/profile").json()["birth_date"] == "2026-01-10"
     assert do_import(b, backup).json() == {}
     assert list(b.folder.glob("*.pre-import-*.bak"))

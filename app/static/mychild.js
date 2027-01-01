@@ -42,6 +42,9 @@ Object.assign(I18N.uk, {
   "Make this the cover": "Зробити обкладинкою",
   "Cover": "Обкладинка",
   "Remove": "Прибрати",
+  "Add photos or PDFs": "Додати фото або PDF",
+  "Open record": "Відкрити запис",
+  "children": "дітей",
   "Discard what you wrote?": "Відкинути написане?",
   "Some files did not upload. Save without them?": "Деякі файли не завантажилися. Зберегти без них?",
   "Write something or add a photo first": "Спершу напишіть щось або додайте фото",
@@ -930,9 +933,12 @@ document.addEventListener("click", (e) => {
 
 // ---------- add / edit a moment ----------
 
-// The open form's state. Files upload as soon as they are picked; each entry:
+// The open form's state (a moment's or a health record's; `pre` is the prefix
+// of its element ids). Files upload as soon as they are picked; each entry:
 // {id, file?, uid?, kind, thumb?, name, progress, error, isNew}
 let draft = null;
+
+const draftFiles = (media) => media.map((f) => ({ id: f.uid, uid: f.uid, kind: f.kind, thumb: f.thumb_url, name: f.filename, progress: 1 }));
 
 // What a viewer gets instead of the form: the moment itself.
 function showMoment(m) {
@@ -961,20 +967,20 @@ function openMomentForm(moment = null, preset = {}) {
     media: [],
   };
   draft = {
+    pre: "mf",
     moment,
     base: m,
     kind: m.kind,
     dirty: false,
     dateTouched: !!moment,
-    files: m.media.map((f) => ({ id: f.uid, uid: f.uid, kind: f.kind, thumb: f.thumb_url, name: f.filename, progress: 1 })),
+    files: draftFiles(m.media),
   };
   const typical = m.catalog_key && typicalByKey()[m.catalog_key];
   $("moment-modal-title").textContent = typical ? `${typical.icon} ${typicalTitle(typical)}` : t(moment ? "Edit moment" : "New moment");
   const details = m.place || m.time || (moment && m.person_id != null);
   $("moment-form").innerHTML = `
     ${typical ? "" : chipsHtml(KINDS.map((k) => ({ v: k.key, l: `${k.icon} ${t(k.label)}` })), draft.kind, "mkind", t("Category"))}
-    <div id="mf-files" class="mf-files"></div>
-    <input type="file" id="mf-input" accept="image/*,video/*,application/pdf" multiple hidden>
+    ${filesFieldHtml("mf")}
     <div class="field"><label for="mf-title" id="mf-title-label"></label><input type="text" id="mf-title" maxlength="300" value="${esc(m.title || "")}"></div>
     <div class="field" id="mf-cat-field"><label for="mf-category">${t("Category")}</label><select id="mf-category"><option value="">–</option>${(mc.miles?.categories || [])
       .map((c) => `<option value="${c.key}" ${m.category === c.key ? "selected" : ""}>${c.icon} ${state.lang === "uk" ? c.uk : c.en}</option>`)
@@ -996,6 +1002,7 @@ function openMomentForm(moment = null, preset = {}) {
       <div class="field"><label for="mf-person">${t("Written by")}</label><select id="mf-person"><option value="">${t("Unassigned")}</option>${state.people
         .map((p) => `<option value="${p.id}" ${p.id === m.person_id ? "selected" : ""}>${esc(p.name)}</option>`)
         .join("")}</select></div>
+      ${moment && state.children.length > 1 ? `<div class="field"><label for="mf-child">${t("Child")}</label><select id="mf-child">${childOptions(m.child_id)}</select></div>` : ""}
     </details>
     <label class="switch-label mf-fav"><input type="checkbox" id="mf-favorite" ${m.favorite ? "checked" : ""}> ♥ ${t("Favorite")}</label>
     <div class="form-actions">
@@ -1017,10 +1024,6 @@ function openMomentForm(moment = null, preset = {}) {
   $("mf-date").addEventListener("input", () => {
     draft.dateTouched = true;
     $("mf-date-note").textContent = "";
-  });
-  $("mf-input").addEventListener("change", (e) => {
-    addFiles([...e.target.files]);
-    e.target.value = "";
   });
   $("mf-cancel").onclick = () => closeMomentForm();
   $("mf-delete")?.addEventListener("click", deleteDraftMoment);
@@ -1046,22 +1049,30 @@ function syncFormLabels() {
   );
 }
 
+const filesFieldHtml = (pre) => `<div id="${pre}-files" class="mf-files"></div><input type="file" id="${pre}-input" accept="image/*,video/*,application/pdf" multiple hidden>`;
+
 function renderDraftFiles() {
-  const box = $("mf-files");
-  if (!box || !draft) return;
+  const box = draft && $(`${draft.pre}-files`);
+  if (!box) return;
+  const moment = draft.pre === "mf"; // the first picture of a moment is its cover
+  const input = $(`${draft.pre}-input`);
+  input.onchange = () => {
+    addFiles([...input.files]);
+    input.value = "";
+  };
   box.innerHTML = `${draft.files
     .map(
       (f, i) => `<div class="mf-file ${f.error ? "bad" : ""}" data-id="${f.id}">
       ${f.thumb ? `<img src="${f.thumb}" alt="${esc(f.name || "")}">` : `<span class="tile-file">${f.kind === "document" ? "📄" : f.kind === "video" ? "🎞️" : "🖼️"}<small>${esc(f.name || "")}</small></span>`}
       ${f.error ? `<span class="mf-err">${esc(f.error)}</span>` : f.progress < 1 ? `<progress max="1" value="${f.progress}" aria-label="${t("Uploading…")}"></progress>` : ""}
-      ${i === 0 && draft.files.length > 1 ? `<span class="mf-cover">${t("Cover")}</span>` : ""}
-      ${i > 0 ? `<button type="button" class="mf-first" title="${t("Make this the cover")}" aria-label="${t("Make this the cover")}">⇤</button>` : ""}
+      ${moment && i === 0 && draft.files.length > 1 ? `<span class="mf-cover">${t("Cover")}</span>` : ""}
+      ${moment && i > 0 ? `<button type="button" class="mf-first" title="${t("Make this the cover")}" aria-label="${t("Make this the cover")}">⇤</button>` : ""}
       <button type="button" class="mf-remove" title="${t("Remove")}" aria-label="${t("Remove")}">✕</button>
     </div>`
     )
     .join("")}
-    <button type="button" class="mf-add ${draft.files.length ? "small" : ""}"><span aria-hidden="true">📷</span>${draft.files.length ? "＋" : t("Add photos or videos")}</button>`;
-  box.querySelector(".mf-add").onclick = () => $("mf-input").click();
+    <button type="button" class="mf-add ${draft.files.length ? "small" : ""}"><span aria-hidden="true">${moment ? "📷" : "📎"}</span>${draft.files.length ? "＋" : t(moment ? "Add photos or videos" : "Add photos or PDFs")}</button>`;
+  box.querySelector(".mf-add").onclick = () => input.click();
   box.querySelectorAll(".mf-file").forEach((el) => {
     const f = draft.files.find((x) => String(x.id) === el.dataset.id);
     el.querySelector(".mf-remove").onclick = () => {
@@ -1156,7 +1167,7 @@ function uploadOne(f, d) {
 
 // Use the photo's own date until the user picks one.
 function suggestDate(out, d) {
-  if (d !== draft || d.dateTouched || !out.taken_at) return;
+  if (d !== draft || d.pre !== "mf" || d.dateTouched || !out.taken_at) return;
   const day = out.taken_at.slice(0, 10);
   if (day > todayIso()) return;
   d.dateTouched = true;
@@ -1199,6 +1210,24 @@ async function uploadPoster(f) {
   }
 }
 
+// Waits for the form's uploads and gives the ids of its files; null when the
+// form was closed meanwhile or something failed and it should not be saved.
+async function draftMedia(d, btn) {
+  if (d.files.some((f) => f.isNew && f.progress < 1 && !f.error)) {
+    btn.textContent = t("Uploading…");
+    await Promise.all(d.files.map((f) => f.done));
+    if (d !== draft) return null;
+  }
+  if (d.files.some((f) => f.error) && !confirm(t("Some files did not upload. Save without them?"))) return null;
+  return d.files.filter((f) => f.uid && !f.error).map((f) => f.uid);
+}
+
+// The files belong to what was saved now - nothing to clean up.
+function draftSaved(d) {
+  d.files.forEach((f) => f.preview && URL.revokeObjectURL(f.preview));
+  if (d === draft) draft = null;
+}
+
 async function saveMoment() {
   const d = draft;
   const val = (id) => $(id).value.trim();
@@ -1213,6 +1242,7 @@ async function saveMoment() {
     person_id: $("mf-person").value ? Number($("mf-person").value) : null,
     favorite: $("mf-favorite").checked,
   };
+  if ($("mf-child")) payload.child_id = Number($("mf-child").value);
   if (!typical) {
     payload.kind = d.kind;
     payload.category = d.kind === "milestone" ? $("mf-category").value || null : null;
@@ -1225,17 +1255,11 @@ async function saveMoment() {
   const btn = $("mf-save");
   btn.disabled = true;
   try {
-    if (d.files.some((f) => f.isNew && f.progress < 1 && !f.error)) {
-      btn.textContent = t("Uploading…");
-      await Promise.all(d.files.map((f) => f.done));
-      if (d !== draft) return; // closed meanwhile
-    }
-    if (d.files.some((f) => f.error) && !confirm(t("Some files did not upload. Save without them?"))) return;
-    payload.media = d.files.filter((f) => f.uid && !f.error).map((f) => f.uid);
+    payload.media = await draftMedia(d, btn);
+    if (!payload.media) return;
     if (d.moment) await api(`/api/moments/${d.moment.id}`, { method: "PUT", body: JSON.stringify(payload) });
     else await api("/api/moments", { method: "POST", body: JSON.stringify({ ...payload, catalog_key: typical || null }) });
-    d.files.forEach((f) => f.preview && URL.revokeObjectURL(f.preview));
-    draft = null; // the files belong to the moment now - nothing to clean up
+    draftSaved(d);
     hideMomentModal();
     toast("Saved");
     await momentsChanged();
@@ -1282,6 +1306,7 @@ function closeMomentForm() {
 
 // ---------- full-screen viewer ----------
 
+// items: {file, moment}, or {file, title, sub, open()} for what isn't a moment
 const viewer = { items: [], i: 0, from: null };
 
 function openLightbox(items, uid) {
@@ -1309,8 +1334,9 @@ function stepLightbox(by) {
 }
 
 function renderLightbox() {
-  const { file, moment } = viewer.items[viewer.i];
-  const title = momentTitle(moment);
+  const { file, moment, ...own } = viewer.items[viewer.i];
+  const title = moment ? momentTitle(moment) : own.title;
+  const sub = moment ? [dateText(moment), ageText(birthIso(), moment.date, moment.date_precision)].filter(Boolean).join(" · ") : own.sub;
   const media =
     file.kind === "video"
       ? `<video src="${file.url}" ${file.thumb_url ? `poster="${file.thumb_url}"` : ""} controls playsinline autoplay></video>`
@@ -1322,15 +1348,16 @@ function renderLightbox() {
     <button type="button" class="lb-btn lb-close" aria-label="${t("Close")}">✕</button>
     ${viewer.i > 0 ? `<button type="button" class="lb-btn lb-prev" aria-label="${t("Previous")}">‹</button>` : ""}
     ${viewer.i < viewer.items.length - 1 ? `<button type="button" class="lb-btn lb-next" aria-label="${t("Next")}">›</button>` : ""}
-    <div class="lb-caption"><div><strong>${esc(title)}</strong><span>${esc([dateText(moment), ageText(birthIso(), moment.date, moment.date_precision)].filter(Boolean).join(" · "))}</span></div>
-      <button type="button" class="lb-link lb-open">${t("Open moment")}</button>
+    <div class="lb-caption"><div><strong>${esc(title)}</strong><span>${esc(sub)}</span></div>
+      <button type="button" class="lb-link lb-open">${t(moment ? "Open moment" : "Open record")}</button>
       <a class="lb-link" href="${file.url}?download=true" download>${t("Download original")}</a></div>`;
   box.querySelector(".lb-close").onclick = closeLightbox;
   box.querySelector(".lb-prev")?.addEventListener("click", () => stepLightbox(-1));
   box.querySelector(".lb-next")?.addEventListener("click", () => stepLightbox(1));
   box.querySelector(".lb-open").onclick = () => {
     closeLightbox();
-    openMomentForm(moment);
+    if (moment) openMomentForm(moment);
+    else own.open();
   };
 }
 
@@ -1472,6 +1499,7 @@ async function importFile(file) {
     if (!res.ok) throw new Error(errorText(res.status, await res.text()));
     const r = await res.json();
     const parts = [
+      ["children", "children"],
       ["events", "diary entries"],
       ["moments", "moments"],
       ["health", "health records"],
@@ -1485,6 +1513,7 @@ async function importFile(file) {
       .filter(([k]) => r[k])
       .map(([k, l]) => `${r[k]} ${t(l)}`);
     text = parts.length ? `✅ ${t("Import finished")}: ${parts.join(", ")}.` : t("Nothing new - everything in this file is already here.");
+    await loadChildren();
     await Promise.all([loadChoreTypes(), loadPeople(), fetchMoments()]);
     await loadDashboard();
     renderHomeExtras();

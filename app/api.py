@@ -11,6 +11,16 @@ from sqlalchemy.orm import Session
 
 from app.chore_types.base import REGISTRY, ChoreType, FieldDef, FieldOption
 from app import schedule as sched
+from app.children import (
+    all_children,
+    child_events,
+    child_key,
+    current_child,
+    disabled_types,
+    get_child,
+    is_shared,
+    set_disabled_types,
+)
 from app.custom_types import DynamicChoreType
 from app.db import get_db
 from app.feeding_guidance import feeding_guidance
@@ -93,6 +103,12 @@ def _all_chore_type_metas(db: Session) -> dict[str, ChoreTypeMeta]:
     return {m.key: m for m in db.execute(select(ChoreTypeMeta)).scalars().all()}
 
 
+def _disabled_keys(db: Session, metas: dict[str, ChoreTypeMeta]) -> set[str]:
+    """Types switched off for the current child; shared ones for everybody."""
+    shared_off = {k for k, m in metas.items() if is_shared(k) and not m.enabled}
+    return disabled_types(db, current_child(db).id) | shared_off
+
+
 def _effective_chore_types(db: Session, enabled_only: bool = True) -> list[ChoreType]:
     """Builtin + custom chore types, merged, with label/icon overrides
     applied and sorted/filtered per ChoreTypeMeta."""
@@ -107,13 +123,14 @@ def _effective_chore_types(db: Session, enabled_only: bool = True) -> list[Chore
         return (m.sort_order if m else 10_000, ct.key)
 
     items.sort(key=sort_key)
+    off = _disabled_keys(db, metas) if enabled_only else set()
 
     result = []
     for ct in items:
+        if ct.key in off:
+            continue
         m = metas.get(ct.key)
         if m:
-            if enabled_only and not m.enabled:
-                continue
             if m.label_override:
                 ct.label = m.label_override
             if m.icon_override:
@@ -123,7 +140,7 @@ def _effective_chore_types(db: Session, enabled_only: bool = True) -> list[Chore
 
 
 def _interval_minutes(db: Session, ct) -> int | None:
-    setting = db.get(Setting, f"interval:{ct.key}")
+    setting = db.get(Setting, child_key(db, "interval", ct.key))
     if setting and setting.value and "interval_minutes" in setting.value:
         return setting.value["interval_minutes"]
     return ct.default_interval_minutes
@@ -133,7 +150,7 @@ def _reminder_enabled(db: Session, key: str) -> bool:
     """Master on/off for a chore type's reminder, independent of its interval
     (so turning it off keeps the configured interval for when it's turned
     back on). Defaults to on."""
-    setting = db.get(Setting, f"reminder:{key}")
+    setting = db.get(Setting, child_key(db, "reminder", key))
     if setting and setting.value and "enabled" in setting.value:
         return bool(setting.value["enabled"])
     return True
@@ -142,21 +159,21 @@ def _reminder_enabled(db: Session, key: str) -> bool:
 def _push_lead_minutes(db: Session, key: str) -> int:
     """How many minutes before the due time the push notification goes out
     (0 = at the due time). Shares the `reminder:{key}` row with the on/off flag."""
-    setting = db.get(Setting, f"reminder:{key}")
+    setting = db.get(Setting, child_key(db, "reminder", key))
     if setting and setting.value:
         return int(setting.value.get("lead_minutes") or 0)
     return 0
 
 
 def _update_reminder_setting(db: Session, key: str, **changes) -> None:
-    setting = db.get(Setting, f"reminder:{key}")
+    setting = db.get(Setting, child_key(db, "reminder", key))
     value = dict(setting.value) if setting and setting.value else {}
     value.update(changes)
-    _set_setting(db, f"reminder:{key}", value)
+    _set_setting(db, child_key(db, "reminder", key), value)
 
 
 def _last_event(db: Session, key: str) -> Event | None:
-    stmt = select(Event).where(Event.chore_type == key).order_by(Event.timestamp.desc()).limit(1)
+    stmt = select(Event).where(Event.chore_type == key, child_events(db)).order_by(Event.timestamp.desc()).limit(1)
     return db.execute(stmt).scalars().first()
 
 
@@ -165,7 +182,7 @@ def _next_due_override(db: Session, key: str, last: Event | None) -> tuple[datet
     longer gap after a night feed) as (due, when it was set). It's tied to
     the event it was set for, so logging the next event drops it and the
     normal interval applies again."""
-    setting = db.get(Setting, f"next_due_override:{key}")
+    setting = db.get(Setting, child_key(db, "next_due_override", key))
     if not setting or not setting.value:
         return None
     if setting.value.get("event_id") != (last.id if last else None):
@@ -185,7 +202,7 @@ def _schedule_for(db: Session, ct) -> dict:
     """The chore type's reminder schedule: what was configured in the app, or -
     for anything never touched - exactly what it did before schedules existed
     (its interval setting / default, or once-per-calendar-day)."""
-    s = db.get(Setting, f"schedule:{ct.key}")
+    s = db.get(Setting, child_key(db, "schedule", ct.key))
     if s and s.value and s.value.get("mode"):
         return sched.normalize(s.value)
     return sched.from_legacy(_interval_minutes(db, ct), ct.daily_reminder)
@@ -209,7 +226,7 @@ def _usual_minute(db: Session, ct, tz: ZoneInfo) -> int | None:
     since = _now() - timedelta(days=USUAL_DAYS)
     first_of_day: dict[date, int] = {}
     for (ts,) in db.execute(
-        select(Event.timestamp).where(Event.chore_type == ct.key, Event.timestamp >= since).order_by(Event.timestamp)
+        select(Event.timestamp).where(Event.chore_type == ct.key, child_events(db), Event.timestamp >= since).order_by(Event.timestamp)
     ):
         local = as_utc(ts).astimezone(tz)
         first_of_day.setdefault(local.date(), local.hour * 60 + local.minute)
@@ -230,7 +247,7 @@ def _nudge_cfg(db: Session, key: str) -> dict:
     """"Usually done about now" reminders for once-a-day items: on/off and the
     window around the usual time (minutes before / after) in which logging
     something else triggers the question."""
-    s = db.get(Setting, f"nudge:{key}")
+    s = db.get(Setting, child_key(db, "nudge", key))
     cfg = dict(NUDGE_DEFAULT)
     if s and s.value:
         cfg.update({k: s.value[k] for k in NUDGE_DEFAULT if k in s.value})
@@ -247,7 +264,7 @@ def update_nudge(key: str, body: NudgeUpdate, db: Session = Depends(get_db)):
         cfg["before_minutes"] = body.before_minutes
     if body.after_minutes is not None:
         cfg["after_minutes"] = body.after_minutes
-    _set_setting(db, f"nudge:{ct.key}", cfg)
+    _set_setting(db, child_key(db, "nudge", ct.key), cfg)
     db.commit()
     return cfg
 
@@ -290,7 +307,7 @@ def _compute_next_due(db: Session, ct, last: Event | None, tz: ZoneInfo) -> tupl
 def _session_window_minutes(db: Session, ct) -> int | None:
     if not ct.session_window_configurable:
         return None
-    setting = db.get(Setting, f"session_window:{ct.key}")
+    setting = db.get(Setting, child_key(db, "session_window", ct.key))
     if setting and setting.value and "session_window_minutes" in setting.value:
         return setting.value["session_window_minutes"]
     return ct.default_session_window_minutes
@@ -372,8 +389,16 @@ def delete_person(person_id: int, db: Session = Depends(get_db)):
 
 
 def _get_profile_dict(db: Session) -> dict:
+    """The current child's details plus the household's timezone."""
     setting = db.get(Setting, PROFILE_KEY)
-    return dict(setting.value) if setting and setting.value else {}
+    child = current_child(db)
+    return {
+        "name": child.name,
+        "birth_date": child.birth_date.isoformat() if child.birth_date else None,
+        "birth_weight_g": child.birth_weight_g,
+        "sex": child.sex,
+        "timezone": (setting.value or {}).get("timezone") if setting else None,
+    }
 
 
 def _profile_timezone(profile: dict) -> ZoneInfo:
@@ -409,21 +434,15 @@ def get_profile(db: Session = Depends(get_db)):
 
 @router.put("/profile", response_model=ProfileOut)
 def update_profile(body: ProfileUpdate, db: Session = Depends(get_db)):
-    value = _get_profile_dict(db)
-    fields_set = body.model_fields_set
-    if "name" in fields_set:
-        value["name"] = body.name
-    if "birth_date" in fields_set:
-        value["birth_date"] = body.birth_date.isoformat() if body.birth_date else None
-    if "birth_weight_g" in fields_set:
-        value["birth_weight_g"] = body.birth_weight_g
-    if "timezone" in fields_set:
-        value["timezone"] = body.timezone or "UTC"
-    if "sex" in fields_set:
-        if body.sex not in (None, "", "boy", "girl"):
-            raise HTTPException(400, "sex must be 'boy', 'girl' or empty")
-        value["sex"] = body.sex or None
-    _set_setting(db, PROFILE_KEY, value)
+    child = current_child(db)
+    sent = body.model_fields_set
+    if "sex" in sent and body.sex not in (None, "", "boy", "girl"):
+        raise HTTPException(400, "sex must be 'boy', 'girl' or empty")
+    for field in ("name", "birth_date", "birth_weight_g", "sex"):
+        if field in sent:
+            setattr(child, field, getattr(body, field) or None)
+    if "timezone" in sent:
+        _set_setting(db, PROFILE_KEY, {"timezone": body.timezone or "UTC"})
     db.commit()
     return get_profile(db)
 
@@ -439,7 +458,7 @@ def calculator_feeding(
     if age_days is None:
         age_days = _age_days(profile, _now().astimezone(tz))
     if weight_g is None:
-        stmt = select(Event).where(Event.chore_type == "weight").order_by(Event.timestamp.desc()).limit(1)
+        stmt = select(Event).where(Event.chore_type == "weight", child_events(db)).order_by(Event.timestamp.desc()).limit(1)
         last_weight = db.execute(stmt).scalars().first()
         if last_weight:
             weight_g = last_weight.data.get("weight_g")
@@ -493,7 +512,7 @@ def _event_amounts(db: Session, chore_type: str, field: str) -> list:
     since = _now() - timedelta(days=COMMON_LOOKBACK_DAYS)
     stmt = (
         select(Event)
-        .where(Event.chore_type == chore_type, Event.timestamp >= since)
+        .where(Event.chore_type == chore_type, child_events(db), Event.timestamp >= since)
         .order_by(Event.timestamp.asc())
     )
     out = []
@@ -581,7 +600,7 @@ def record_usage(body: UsageIn, db: Session = Depends(get_db)):
 
 @router.get("/chore-types")
 def list_chore_types(include_disabled: bool = False, db: Session = Depends(get_db)):
-    metas = _all_chore_type_metas(db)
+    off = _disabled_keys(db, _all_chore_type_metas(db))
     result = []
     for ct in _effective_chore_types(db, enabled_only=not include_disabled):
         schedule = _schedule_for(db, ct)
@@ -594,7 +613,8 @@ def list_chore_types(include_disabled: bool = False, db: Session = Depends(get_d
             builtin_qa = ct.amount_quick_actions(_ranked_amounts(db, ct))
         d["quick_actions"] = builtin_qa + _configured_quick_actions(db, ct.key)
         d["is_builtin"] = ct.key in REGISTRY
-        d["enabled"] = metas[ct.key].enabled if ct.key in metas else True
+        d["enabled"] = ct.key not in off
+        d["per_child"] = ct.per_child
         d["reminder_enabled"] = _reminder_enabled(db, ct.key)
         d["push_lead_minutes"] = _push_lead_minutes(db, ct.key)
         result.append(d)
@@ -695,7 +715,12 @@ def update_chore_type_meta(key: str, body: ChoreTypeMetaUpdate, db: Session = De
         m = ChoreTypeMeta(key=key, sort_order=0)
         db.add(m)
     if body.enabled is not None:
-        m.enabled = body.enabled
+        if is_shared(key):
+            m.enabled = body.enabled
+        else:
+            child_id = current_child(db).id
+            off = disabled_types(db, child_id)
+            set_disabled_types(db, child_id, off - {key} if body.enabled else off | {key})
     if "label_override" in body.model_fields_set:
         m.label_override = body.label_override
     if "icon_override" in body.model_fields_set:
@@ -732,6 +757,9 @@ def delete_custom_chore_type(key: str, db: Session = Depends(get_db)):
         db.delete(meta)
     for qa in db.execute(select(QuickActionDef).where(QuickActionDef.chore_type_key == key)).scalars().all():
         db.delete(qa)
+    # its schedule and reminder settings, for every child
+    for s in db.execute(select(Setting).where(Setting.key.endswith(f":{key}", autoescape=True))).scalars().all():
+        db.delete(s)
     db.commit()
     return {"ok": True, "deleted_events": len(deleted_events)}
 
@@ -746,16 +774,16 @@ def update_settings(key: str, body: SettingsUpdate, db: Session = Depends(get_db
         if body.interval_minutes != _interval_minutes(db, ct):
             # a new interval should take effect right away, not be shadowed
             # by an older one-off next-due override
-            override = db.get(Setting, f"next_due_override:{ct.key}")
+            override = db.get(Setting, child_key(db, "next_due_override", ct.key))
             if override is not None:
                 db.delete(override)
-        _set_setting(db, f"interval:{ct.key}", {"interval_minutes": body.interval_minutes})
-        current = db.get(Setting, f"schedule:{ct.key}")
+        _set_setting(db, child_key(db, "interval", ct.key), {"interval_minutes": body.interval_minutes})
+        current = db.get(Setting, child_key(db, "schedule", ct.key))
         if current and current.value and current.value.get("mode") == "interval" and body.interval_minutes:
-            _set_setting(db, f"schedule:{ct.key}", {"mode": "interval", "interval_minutes": body.interval_minutes})
+            _set_setting(db, child_key(db, "schedule", ct.key), {"mode": "interval", "interval_minutes": body.interval_minutes})
     if ct.session_window_configurable and "session_window_minutes" in fields_set:
         _set_setting(
-            db, f"session_window:{ct.key}", {"session_window_minutes": body.session_window_minutes}
+            db, child_key(db, "session_window", ct.key), {"session_window_minutes": body.session_window_minutes}
         )
     if body.reminder_enabled is not None:
         _update_reminder_setting(db, ct.key, enabled=body.reminder_enabled)
@@ -778,12 +806,12 @@ def update_schedule(key: str, body: ScheduleUpdate, db: Session = Depends(get_db
     schedule = sched.normalize(body.model_dump())
     if body.mode != schedule["mode"] and body.mode != "off":
         raise HTTPException(400, "Incomplete schedule: an interval needs minutes, aimed times need at least one time")
-    _set_setting(db, f"schedule:{ct.key}", schedule)
+    _set_setting(db, child_key(db, "schedule", ct.key), schedule)
     # keep the older per-type interval setting in step for anything still reading it
     if schedule["mode"] == "interval":
-        _set_setting(db, f"interval:{ct.key}", {"interval_minutes": schedule["interval_minutes"]})
+        _set_setting(db, child_key(db, "interval", ct.key), {"interval_minutes": schedule["interval_minutes"]})
     # a new schedule takes effect right away, not shadowed by an older one-off override
-    override = db.get(Setting, f"next_due_override:{ct.key}")
+    override = db.get(Setting, child_key(db, "next_due_override", ct.key))
     if override is not None:
         db.delete(override)
     db.commit()
@@ -797,7 +825,7 @@ def update_next_due(key: str, body: NextDueUpdate, db: Session = Depends(get_db)
     event is logged."""
     ct = _get_chore_type(key, db)
     tz = _profile_timezone(_get_profile_dict(db))
-    existing = db.get(Setting, f"next_due_override:{ct.key}")
+    existing = db.get(Setting, child_key(db, "next_due_override", ct.key))
     if body.due_at is None:
         if existing is not None:
             db.delete(existing)
@@ -805,7 +833,7 @@ def update_next_due(key: str, body: NextDueUpdate, db: Session = Depends(get_db)
         last = _last_event(db, ct.key)
         _set_setting(
             db,
-            f"next_due_override:{ct.key}",
+            child_key(db, "next_due_override", ct.key),
             {
                 "due_at": as_utc(body.due_at).isoformat(),
                 "event_id": last.id if last else None,
@@ -816,13 +844,59 @@ def update_next_due(key: str, body: NextDueUpdate, db: Session = Depends(get_db)
     return _status_for(ct, db, tz)
 
 
+def _with_zone(value: datetime, tz: ZoneInfo) -> datetime:
+    """A time without an offset means the household's clock, not UTC."""
+    return (value if value.tzinfo else value.replace(tzinfo=tz)).astimezone(timezone.utc)
+
+
+def _localize_data(ct, data: dict, tz: ZoneInfo) -> dict:
+    """The same for the times inside an event, which are kept as text."""
+
+    def fixed(raw):
+        if not isinstance(raw, str) or not raw:
+            return raw
+        try:
+            value = datetime.fromisoformat(raw.replace("Z", "+00:00"))
+        except ValueError:
+            raise HTTPException(400, f"Not a date and time: {raw[:40]}")
+        return raw if value.tzinfo else _with_zone(value, tz).isoformat()
+
+    out = dict(data)
+    for f in ct.fields:
+        if f.type == "datetime" and f.name in out:
+            out[f.name] = fixed(out[f.name])
+        elif f.type == "entries" and isinstance(out.get(f.name), list):
+            out[f.name] = [
+                {**e, "timestamp": fixed(e.get("timestamp"))} if isinstance(e, dict) else e for e in out[f.name]
+            ]
+    return out
+
+
+def _check_times(ct, data: dict, timestamp: datetime) -> None:
+    # an event in the future would be "the last one" until then and hold back every reminder
+    if timestamp > _now() + timedelta(minutes=5):
+        raise HTTPException(400, "The time is in the future")
+    if ct.has_start_end and data.get("ended_at"):
+        if datetime.fromisoformat(data["ended_at"].replace("Z", "+00:00")) < timestamp - timedelta(minutes=1):
+            raise HTTPException(400, "The end is before the start")
+
+
+def _event_child(db: Session, ct, wanted: int | None) -> int | None:
+    if not ct.per_child:
+        return None
+    return get_child(db, wanted).id if wanted is not None else current_child(db).id
+
+
 @router.post("/events", response_model=EventOut)
 def create_event(body: EventCreate, db: Session = Depends(get_db)):
     ct = _get_chore_type(body.chore_type, db)
-    timestamp = body.timestamp or _now()
-    data = ct.compute_derived(dict(body.data), timestamp)
-    timestamp = ct.event_timestamp(data, timestamp)
+    tz = _profile_timezone(_get_profile_dict(db))
+    timestamp = _with_zone(body.timestamp, tz) if body.timestamp else _now()
+    data = ct.compute_derived(_localize_data(ct, body.data, tz), timestamp)
+    timestamp = as_utc(ct.event_timestamp(data, timestamp))
+    _check_times(ct, data, timestamp)
     event = Event(
+        child_id=_event_child(db, ct, body.child_id),
         chore_type=ct.key,
         timestamp=timestamp,
         data=data,
@@ -843,7 +917,7 @@ def list_events(
     limit: int = Query(100, le=20000),
     db: Session = Depends(get_db),
 ):
-    stmt = select(Event).order_by(Event.timestamp.desc()).limit(limit)
+    stmt = select(Event).where(child_events(db)).order_by(Event.timestamp.desc()).limit(limit)
     if chore_type:
         stmt = stmt.where(Event.chore_type == chore_type)
     if since:
@@ -868,15 +942,20 @@ def update_event(event_id: int, body: EventUpdate, db: Session = Depends(get_db)
     if not event:
         raise HTTPException(404, "Event not found")
     ct = _get_chore_type(event.chore_type, db)
-    if body.timestamp is not None:
-        event.timestamp = body.timestamp
-    if body.data is not None:
-        event.data = ct.compute_derived(dict(body.data), as_utc(event.timestamp))
-        event.timestamp = ct.event_timestamp(event.data, as_utc(event.timestamp))
+    if body.timestamp is not None or body.data is not None:
+        tz = _profile_timezone(_get_profile_dict(db))
+        timestamp = _with_zone(body.timestamp, tz) if body.timestamp else as_utc(event.timestamp)
+        # also when only the start moved: the duration follows from it
+        data = ct.compute_derived(_localize_data(ct, event.data if body.data is None else body.data, tz), timestamp)
+        timestamp = as_utc(ct.event_timestamp(data, timestamp))
+        _check_times(ct, data, timestamp)
+        event.data, event.timestamp = data, timestamp
     if body.notes is not None:
         event.notes = body.notes
     if "person_id" in body.model_fields_set:
         event.person_id = body.person_id
+    if body.child_id is not None:  # logged for the wrong child
+        event.child_id = _event_child(db, ct, body.child_id)
     db.commit()
     db.refresh(event)
     return _event_out(ct, event, db)
@@ -918,7 +997,7 @@ def _last_true(ct, db: Session) -> dict:
         return {}
     remaining = set(ct.last_true_groups)
     found: dict = {}
-    stmt = select(Event).where(Event.chore_type == ct.key).order_by(Event.timestamp.desc()).limit(500)
+    stmt = select(Event).where(Event.chore_type == ct.key, child_events(db)).order_by(Event.timestamp.desc()).limit(500)
     for e in db.execute(stmt).scalars():
         for group in list(remaining):
             if any(e.data.get(f) for f in ct.last_true_groups[group]):
@@ -956,7 +1035,7 @@ def _status_for(ct, db: Session, tz: ZoneInfo) -> StatusOut:
     # filtered back out below since it didn't start today and isn't split.
     lookback_start = today_start - timedelta(days=3)
     today_stmt = select(Event).where(
-        Event.chore_type == ct.key, Event.timestamp >= lookback_start, Event.timestamp < today_end
+        Event.chore_type == ct.key, child_events(db), Event.timestamp >= lookback_start, Event.timestamp < today_end
     )
     candidate_events = db.execute(today_stmt).scalars().all()
     today: dict[str, float] = {}
@@ -982,7 +1061,7 @@ def _status_for(ct, db: Session, tz: ZoneInfo) -> StatusOut:
     if schedule.get("mode") == "times" and schedule.get("every_days", 1) == 1:
         since = _now() - timedelta(days=2)
         stamps = db.execute(
-            select(Event.timestamp).where(Event.chore_type == ct.key, Event.timestamp >= since)
+            select(Event.timestamp).where(Event.chore_type == ct.key, child_events(db), Event.timestamp >= since)
         ).scalars().all()
         slots_today = sched.slots_today(schedule, [as_utc(x) for x in stamps], _now(), tz)
 
@@ -998,7 +1077,7 @@ def _status_for(ct, db: Session, tz: ZoneInfo) -> StatusOut:
     extra: dict = {}
     if ct.wants_status_extra:
         recent = db.execute(
-            select(Event).where(Event.chore_type == ct.key).order_by(Event.timestamp.desc()).limit(8)
+            select(Event).where(Event.chore_type == ct.key, child_events(db)).order_by(Event.timestamp.desc()).limit(8)
         ).scalars().all()
         extra = ct.status_extra(recent, _now())
 
@@ -1119,7 +1198,13 @@ def competition(db: Session = Depends(get_db)):
     # only ever add points - see compStandings() in app.js.
     daily: dict[str, dict[str, dict[str, float]]] = defaultdict(lambda: defaultdict(lambda: defaultdict(float)))
     scores: dict[str, dict[str, dict[str, float]]] = {p: {} for p in COMPETITION_PERIODS}
-    for ct in _effective_chore_types(db, enabled_only=True):
+    # across all children: a type counts as long as one of them uses it
+    metas = _all_chore_type_metas(db)
+    off_for_all = set.intersection(*(disabled_types(db, c.id) for c in all_children(db)))
+    off_for_all |= {k for k, m in metas.items() if is_shared(k) and not m.enabled}
+    for ct in _effective_chore_types(db, enabled_only=False):
+        if ct.key in off_for_all:
+            continue
         events = db.execute(select(Event).where(Event.chore_type == ct.key)).scalars().all()
 
         # "last"-aggregated fields (e.g. weight_g, height_cm) are point-in-
@@ -1282,7 +1367,7 @@ def _growth_percentiles(db: Session, profile: dict, sex: str, tz: ZoneInfo, sinc
             continue
         metric, factor, _ = growth
         by_day: dict[date, float] = {}
-        stmt = select(Event).where(Event.chore_type == key).order_by(Event.timestamp.asc())
+        stmt = select(Event).where(Event.chore_type == key, child_events(db)).order_by(Event.timestamp.asc())
         for e in db.execute(stmt).scalars():
             v = e.data.get(field)
             if isinstance(v, (int, float)) and not isinstance(v, bool) and v > 0:
@@ -1326,7 +1411,7 @@ def stats(
 
     if all_time:
         first_stmt = (
-            select(Event).where(Event.chore_type == ct.key).order_by(Event.timestamp.asc()).limit(1)
+            select(Event).where(Event.chore_type == ct.key, child_events(db)).order_by(Event.timestamp.asc()).limit(1)
         )
         first = db.execute(first_stmt).scalars().first()
         since = as_utc(first.timestamp) if first else now
@@ -1340,7 +1425,7 @@ def stats(
 
     stmt = (
         select(Event)
-        .where(Event.chore_type == ct.key, Event.timestamp >= history_start)
+        .where(Event.chore_type == ct.key, child_events(db), Event.timestamp >= history_start)
         .order_by(Event.timestamp.asc())
     )
     events = db.execute(stmt).scalars().all()
@@ -1388,7 +1473,7 @@ def stats(
     floor = profile.get("birth_date")
     if floor:
         since_date = max(since_date, date.fromisoformat(floor))
-    first_ts = db.execute(select(func.min(Event.timestamp)).where(Event.chore_type == ct.key)).scalar()
+    first_ts = db.execute(select(func.min(Event.timestamp)).where(Event.chore_type == ct.key, child_events(db))).scalar()
     if first_ts is not None:
         since_date = max(since_date, as_utc(first_ts).astimezone(tz).date())
     since_date = min(since_date, today)

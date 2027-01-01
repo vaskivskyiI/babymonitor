@@ -6,7 +6,8 @@ Two halves:
     subscription, choose which chore types they want notifications for, and
     see what the server has done on their behalf;
   * a background loop (`reminder_loop`) that sends a notification when a
-    chore type's reminder comes due - the same due time the dashboard shows,
+    child's medicine dose or planned vaccination (app/health.py) or a chore
+    type's reminder comes due - the same due time the dashboard shows,
     incl. a reminder switched off or a one-off override - optionally a few
     minutes early (the chore's "push lead time").
 
@@ -32,7 +33,10 @@ import os
 import threading
 import time
 from collections import deque
+from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
+from datetime import time as clock
+from typing import Callable
 
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import ec
@@ -50,10 +54,14 @@ from app.api import (
     _profile_timezone,
     _push_lead_minutes,
     _reminder_enabled,
+    _schedule_for,
     _set_setting,
+    _usual_minute,
 )
 from app.auth import current
+from app.children import all_children, as_child, current_child
 from app.db import SessionLocal, get_db
+from app.health import due_reminders
 from app.models import PushSubscription, Setting, as_utc
 from app.schemas import PushAck, PushEndpoint, PushPreferences, PushResubscribe, PushSubscribe, PushTest
 
@@ -79,6 +87,7 @@ CHECK_EVERY_SECONDS = 30
 # firing the moment reminders are first turned on or the server comes back
 # after days offline - the dashboard already shows those as overdue.
 MAX_LATE = timedelta(minutes=30)
+ANY_TIME_MINUTE = 10 * 60  # once-a-day items without a usual time yet: 10:00
 RETRY_AFTER_SECONDS = 60  # a send the push service rejected/timed out on is tried again
 MAX_ATTEMPTS = 6
 RESEND_AFTER_SECONDS = 240  # no receipt from the device this long after a send -> one more
@@ -145,6 +154,8 @@ def ensure_vapid_keys() -> None:
 _TITLE_UK = {
     "Diaper Change": "Зміна підгузка",
     "Feeding": "Годування",
+    "Bath": "Купання",
+    "Water": "Вода",
     "Height": "Зріст",
     "Probiotic": "Пробіотик",
     "Pumping": "Зціджування",
@@ -218,89 +229,170 @@ def notify_at_for(due: datetime, lead_minutes: int, armed_at: datetime | None) -
     return at
 
 
-def _ttl_for(due: datetime, now: datetime) -> int:
-    """Keep a message queued until the reminder stops being useful."""
-    return int(min(MAX_TTL_SECONDS, max(MIN_TTL_SECONDS, (due + MAX_LATE - now).total_seconds())))
+@dataclass
+class Reminder:
+    """Something to announce, whatever it is about. `id` names it across
+    children ("2:feeding"); `mute` is what a device switches off in Settings."""
+
+    id: str
+    mute: str
+    due: datetime
+    notify_at: datetime
+    text: Callable[[str, datetime], tuple[str, str]]  # (language, now) -> title, body
+    url: str = "/"
+    max_late: timedelta = MAX_LATE
+
+    @property
+    def nid(self) -> str:
+        return f"{self.id}|{self.due.isoformat()}"
+
+
+def _for_child(title: str, child, several: bool) -> str:
+    return f"{title} · {child.name}" if several and child.name else title
+
+
+def _chore_reminder_id(ct, child) -> str:
+    return f"{child.id}:{ct.key}" if ct.per_child else ct.key
+
+
+def _chore_reminder(db: Session, ct, child, several: bool, tz, now: datetime) -> Reminder | None:
+    last = _last_event(db, ct.key)
+    info = _next_due_info(db, ct, last, tz)
+    due = info["due"]
+    if due is None:
+        return None
+    if _schedule_for(db, ct).get("mode") == "calendar_day" and not info["overridden"]:
+        # due "some time today", on every day it's missing: say so around the
+        # time it is usually done instead of at midnight
+        minute = _usual_minute(db, ct, tz)
+        day = max(due, now).astimezone(tz).date()
+        due = datetime.combine(day, clock(*divmod(ANY_TIME_MINUTE if minute is None else minute, 60)), tzinfo=tz)
+        due = due.astimezone(timezone.utc)
+
+    def text(lang: str, now: datetime) -> tuple[str, str]:
+        title, body = _message(lang, ct.label, ct.icon, as_utc(last.timestamp) if last else None, now, due)
+        return _for_child(title, child, several and ct.per_child), body
+
+    return Reminder(
+        id=_chore_reminder_id(ct, child),
+        mute=ct.key,
+        due=due,
+        notify_at=notify_at_for(due, _push_lead_minutes(db, ct.key), info["armed_at"]),
+        text=text,
+        url=f"/?child={child.id}",
+    )
+
+
+def _health_reminder(item: dict, child, several: bool) -> Reminder:
+    r, due = item["record"], item["due"]
+    name, dose_no = r.name, r.data.get("dose_no")
+    extra = r.data.get("dose") if r.kind == "medicine" else r.data.get("place")
+
+    def text(lang: str, now: datetime) -> tuple[str, str]:
+        uk = lang == "uk"
+        if r.kind == "medicine":
+            title, body = f"💊 {name}", "Можна дати наступну дозу" if uk else "The next dose can be given"
+            ago = _fmt_ago((now - item["last"]).total_seconds() / 60, lang)
+            tail = f"востаннє {ago} тому" if uk else f"last {ago} ago"
+        else:
+            title, body = f"💉 {name}", "Щеплення завтра" if uk else "Vaccination tomorrow"
+            tail = (f"доза {dose_no}" if uk else f"dose {dose_no}") if dose_no else None
+        return _for_child(title, child, several), " · ".join(x for x in (body, extra, tail) if x)
+
+    return Reminder(
+        id=f"{child.id}:health_{r.id}",
+        mute=f"health_{r.kind}",
+        due=due,
+        notify_at=due,
+        text=text,
+        url=f"/?child={child.id}#health",
+        # an evening's notice is still useful a few hours late
+        max_late=timedelta(hours=4) if r.kind == "vaccine" else MAX_LATE,
+    )
+
+
+def _all_reminders(db: Session, now: datetime) -> list[Reminder]:
+    out: dict[str, Reminder] = {}  # by id: what the household shares comes up for every child
+    children = all_children(db)
+    for child in children:
+        with as_child(child.id):
+            tz = _profile_timezone(_get_profile_dict(db))
+            for ct in _effective_chore_types(db, enabled_only=True):
+                if _chore_reminder_id(ct, child) not in out:
+                    r = _chore_reminder(db, ct, child, len(children) > 1, tz, now)
+                    if r:
+                        out[r.id] = r
+            for item in due_reminders(db, tz):
+                r = _health_reminder(item, child, len(children) > 1)
+                out[r.id] = r
+    return list(out.values())
 
 
 def check_reminders(now: datetime | None = None) -> None:
-    """One pass over all chore types: push those whose notify time has come,
-    retry failed sends, and re-send once if the device never confirmed."""
+    """One pass over everything that reminds: push what has come due, retry
+    failed sends, and re-send once if the device never confirmed."""
     db = SessionLocal()
     try:
         now = now or datetime.now(timezone.utc)
-        now_ts = now.timestamp()
-        tz = _profile_timezone(_get_profile_dict(db))
-        subs: list[PushSubscription] | None = None  # loaded lazily
-        for ct in _effective_chore_types(db, enabled_only=True):
-            last = _last_event(db, ct.key)
-            info = _next_due_info(db, ct, last, tz)
-            due = info["due"]
-            if due is None:
-                continue
-            notify_at = notify_at_for(due, _push_lead_minutes(db, ct.key), info["armed_at"])
-            if now < notify_at or now - due > MAX_LATE:
-                continue
-
-            nid = f"{ct.key}|{due.isoformat()}"
-            marker_key = f"push_notified:{ct.key}"
-            marker = db.get(Setting, marker_key)
-            state = marker.value if marker and marker.value.get("due_at") == due.isoformat() else None
-            if state is not None and "sent" not in state:
-                continue  # marker from before per-device tracking: already handled
-            sent: dict = dict(state["sent"]) if state else {}
-            if state is None:
-                _set_setting(db, marker_key, {"due_at": due.isoformat(), "sent": sent})
-                db.commit()
-
-            if subs is None:
-                subs = db.execute(select(PushSubscription)).scalars().all()
-            last_ts = as_utc(last.timestamp) if last else None
-            ttl = _ttl_for(due, now)
-            for sub in list(subs):
-                if ct.key in (sub.muted_types or []):
-                    continue
-                ack = db.get(Setting, f"push_ack:{sub.id}:{ct.key}")
-                if ack and ack.value.get("nid") == nid:
-                    continue  # the device confirmed it has this one
-                st = sent.get(str(sub.id))
-                if st is None:
-                    kind = "sent"
-                elif not st["ok"]:
-                    if st["n"] >= MAX_ATTEMPTS or now_ts - st["last"] < RETRY_AFTER_SECONDS:
-                        continue
-                    kind = "retry"
-                else:
-                    if st["n"] >= MAX_UNACKED_SENDS or now_ts - st["last"] < RESEND_AFTER_SECONDS:
-                        continue
-                    kind = "resend"
-
-                title, body = _message(sub.lang, ct.label, ct.icon, last_ts, now, due)
-                payload = {
-                    "title": title,
-                    "body": body,
-                    "tag": ct.key,
-                    "url": "/",
-                    "nid": nid,
-                    "sid": sub.id,
-                    # a re-send must not buzz again if the first one turns up
-                    # late - with the same tag it replaces it quietly - while a
-                    # first send should always alert, even over an old one
-                    "renotify": kind != "resend",
-                }
-                outcome, detail = _send(sub, payload, ttl)
-                if outcome == "gone":
-                    _record("gone", ct.key, sub.id, "push service dropped this device - removed")
-                    db.delete(sub)
-                    subs.remove(sub)
-                    db.commit()
-                    continue
-                sent[str(sub.id)] = {"n": (st["n"] if st else 0) + 1, "last": now_ts, "ok": outcome == "ok"}
-                _set_setting(db, marker_key, {"due_at": due.isoformat(), "sent": sent})
-                db.commit()
-                _record(kind if outcome == "ok" else "error", ct.key, sub.id, detail or f"due {due.isoformat()}")
+        for reminder in _all_reminders(db, now):
+            if reminder.notify_at <= now <= reminder.due + reminder.max_late:
+                _deliver(db, reminder, now)
     finally:
         db.close()
+
+
+def _deliver(db: Session, reminder: Reminder, now: datetime) -> None:
+    due = reminder.due.isoformat()
+    now_ts = now.timestamp()
+    marker_key = f"push_notified:{reminder.id}"
+    marker = db.get(Setting, marker_key)
+    state = marker.value if marker and marker.value.get("due_at") == due else None
+    sent: dict = dict(state["sent"]) if state else {}
+    if state is None:
+        _set_setting(db, marker_key, {"due_at": due, "sent": sent})
+        db.commit()
+    ttl = int(min(MAX_TTL_SECONDS, max(MIN_TTL_SECONDS, (reminder.due + reminder.max_late - now).total_seconds())))
+    for sub in db.execute(select(PushSubscription)).scalars().all():
+        if reminder.mute in (sub.muted_types or []):
+            continue
+        ack = db.get(Setting, f"push_ack:{sub.id}:{reminder.id}")
+        if ack and ack.value.get("nid") == reminder.nid:
+            continue  # the device confirmed it has this one
+        st = sent.get(str(sub.id))
+        if st is None:
+            kind = "sent"
+        elif not st["ok"]:
+            if st["n"] >= MAX_ATTEMPTS or now_ts - st["last"] < RETRY_AFTER_SECONDS:
+                continue
+            kind = "retry"
+        else:
+            if st["n"] >= MAX_UNACKED_SENDS or now_ts - st["last"] < RESEND_AFTER_SECONDS:
+                continue
+            kind = "resend"
+
+        title, body = reminder.text(sub.lang, now)
+        payload = {
+            "title": title,
+            "body": body,
+            "tag": reminder.id,
+            "url": reminder.url,
+            "nid": reminder.nid,
+            "sid": sub.id,
+            # a re-send must not buzz again if the first one turns up
+            # late - with the same tag it replaces it quietly - while a
+            # first send should always alert, even over an old one
+            "renotify": kind != "resend",
+        }
+        outcome, detail = _send(sub, payload, ttl)
+        if outcome == "gone":
+            _record("gone", reminder.mute, sub.id, "push service dropped this device - removed")
+            db.delete(sub)
+            db.commit()
+            continue
+        sent = {**sent, str(sub.id): {"n": (st["n"] if st else 0) + 1, "last": now_ts, "ok": outcome == "ok"}}
+        _set_setting(db, marker_key, {"due_at": due, "sent": sent})
+        db.commit()
+        _record(kind if outcome == "ok" else "error", reminder.mute, sub.id, detail or f"due {due}")
 
 
 async def reminder_loop() -> None:
@@ -405,9 +497,11 @@ def ack(body: PushAck, db: Session = Depends(get_db)):
     """The service worker calls this the moment a push reaches the device -
     it proves delivery (and stops the automatic re-send)."""
     key = body.nid.split("|", 1)[0]
+    if db.get(PushSubscription, body.sid) is None:
+        return {"ok": False}
     _set_setting(db, f"push_ack:{body.sid}:{key}", {"nid": body.nid, "at": datetime.now(timezone.utc).isoformat()})
     db.commit()
-    _record("received", key, body.sid)
+    _record("received", key.split(":", 1)[-1], body.sid)
     return {"ok": True}
 
 
@@ -461,35 +555,34 @@ def push_status(db: Session = Depends(get_db)):
     the background checker is alive, what is scheduled and when, and the most
     recent sends/receipts."""
     now = datetime.now(timezone.utc)
+    child = current_child(db)
     tz = _profile_timezone(_get_profile_dict(db))
     schedule = []
     for ct in _effective_chore_types(db, enabled_only=True):
-        last = _last_event(db, ct.key)
-        info = _next_due_info(db, ct, last, tz)
-        due = info["due"]
-        lead = _push_lead_minutes(db, ct.key)
+        reminder = _chore_reminder(db, ct, child, False, tz, now)
+        due = reminder.due if reminder else None
+        enabled = _reminder_enabled(db, ct.key)
         entry = {
             "key": ct.key,
-            "reminder_enabled": _reminder_enabled(db, ct.key),
-            "lead_minutes": lead,
+            "reminder_enabled": enabled,
+            "lead_minutes": _push_lead_minutes(db, ct.key),
             "next_due": due.isoformat() if due else None,
             "notify_at": None,
-            "state": "off" if not _reminder_enabled(db, ct.key) else ("none" if due is None else "scheduled"),
+            "state": "off" if not enabled else ("none" if due is None else "scheduled"),
             "sent_at": None,
             "received": False,
         }
-        if due is not None:
-            notify_at = notify_at_for(due, lead, info["armed_at"])
-            entry["notify_at"] = notify_at.isoformat()
-            marker = db.get(Setting, f"push_notified:{ct.key}")
+        if reminder is not None:
+            entry["notify_at"] = reminder.notify_at.isoformat()
+            marker = db.get(Setting, f"push_notified:{reminder.id}")
             if marker and marker.value.get("due_at") == due.isoformat():
                 sent = marker.value.get("sent") or {}
                 if sent:
                     entry["state"] = "sent"
                     entry["sent_at"] = datetime.fromtimestamp(max(s["last"] for s in sent.values()), timezone.utc).isoformat()
-                    nid = f"{ct.key}|{due.isoformat()}"
                     entry["received"] = any(
-                        (a := db.get(Setting, f"push_ack:{sid}:{ct.key}")) and a.value.get("nid") == nid for sid in sent
+                        (a := db.get(Setting, f"push_ack:{sid}:{reminder.id}")) and a.value.get("nid") == reminder.nid
+                        for sid in sent
                     )
             if entry["state"] == "scheduled" and now - due > MAX_LATE:
                 entry["state"] = "missed"  # already overdue by the time nothing was sent - skipped on purpose

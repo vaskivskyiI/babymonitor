@@ -20,15 +20,17 @@ from datetime import date, datetime
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import StreamingResponse
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 from app.api import PROFILE_KEY, _set_setting
 from app.chore_types.base import REGISTRY
-from app.db import DB_PATH, MEDIA_DIR, get_db, snapshot_db
+from app.children import all_children
+from app.db import DB_PATH, MEDIA_DIR, get_db, migrate_to_children, snapshot_db
 from app.health import DATA_MODELS
 from app.media import TYPES, UID_RE, original_path, require_filename, stream_to_file, thumb_path, view_path
 from app.models import (
+    Child,
     ChoreTypeMeta,
     CustomChoreType,
     Event,
@@ -50,7 +52,7 @@ MAX_IMPORT_BYTES = 500 * 1024**3
 CHUNK = 1024 * 1024
 MEDIA_NAME_RE = re.compile(r"^media/([0-9a-f]{32})\.(?:(thumb|view)\.jpg|([a-z0-9]{2,4}))$")
 # belongs to the server it was made on, not to the child's data
-SKIP_SETTINGS = {"vapid"}
+SKIP_SETTINGS = ("vapid", "push_ack:", "push_notified:")
 
 
 class _Sink:
@@ -105,7 +107,8 @@ def _strip_credentials(path: str) -> None:
     try:
         for table in ("auth_tokens", "accounts", "push_subscriptions"):
             conn.execute(f"DELETE FROM {table}")
-        conn.execute("DELETE FROM settings WHERE key = 'vapid'")
+        for key in SKIP_SETTINGS:
+            conn.execute("DELETE FROM settings WHERE substr(key, 1, ?) = ?", (len(key), key))
         conn.commit()
         conn.execute("VACUUM")  # really gone, not just marked as free space
     finally:
@@ -131,12 +134,13 @@ def data_summary(db: Session = Depends(get_db)):
     """What is stored here, for Settings -> Your data."""
     count = lambda stmt: db.execute(stmt).scalar() or 0  # noqa: E731
     return {
+        "children": count(select(func.count(Child.id))),
         "events": count(select(func.count(Event.id))),
         "first_event": as_utc(db.execute(select(func.min(Event.timestamp))).scalar()),
         "moments": count(select(func.count(Moment.id)).where(Moment.deleted_at.is_(None))),
         "health": count(select(func.count(HealthRecord.id)).where(HealthRecord.deleted_at.is_(None))),
         "deleted_moments": count(select(func.count(Moment.id)).where(Moment.deleted_at.is_not(None))),
-        "files": count(select(func.count(Media.id)).where(Media.moment_id.is_not(None))),
+        "files": count(select(func.count(Media.id)).where(or_(Media.moment_id.is_not(None), Media.health_id.is_not(None)))),
         "file_bytes": count(select(func.sum(Media.size))),
         "free_bytes": shutil.disk_usage(MEDIA_DIR).free,
     }
@@ -160,8 +164,43 @@ def _json(raw, default):
     return json.loads(raw) if raw else default
 
 
-def _event_key(chore_type: str, ts: datetime, data: dict, notes: str | None) -> tuple:
-    return chore_type, as_utc(ts), json.dumps(data, sort_keys=True), notes or ""
+def _event_key(child_id: int | None, chore_type: str, ts: datetime, data: dict, notes: str | None) -> tuple:
+    return child_id, chore_type, as_utc(ts), json.dumps(data, sort_keys=True), notes or ""
+
+
+CHILD_FIELDS = ("name", "birth_date", "birth_weight_g", "sex", "country")
+
+
+def _merge_children(src, db: Session, added: Counter) -> dict[int, int]:
+    """Imported child id -> the child here: the same one (by uid), else one
+    whose name and birth date don't contradict, else a new one."""
+
+    def same(mine, theirs) -> bool:
+        return not mine or not theirs or str(mine).strip().lower() == str(theirs).strip().lower()
+
+    out: dict[int, int] = {}
+    rows = _rows(src, "children")
+    by_uid = {c.uid: c for c in all_children(db)}
+    free = [c for uid, c in by_uid.items() if uid not in {r["uid"] for r in rows}]
+    for r in sorted(rows, key=lambda r: r["sort_order"] or 0):
+        child = by_uid.get(r["uid"])
+        if child is None:
+            child = next(
+                (c for c in free if same(c.name, r["name"]) and same(c.birth_date, r["birth_date"])), None
+            )
+            if child:
+                free.remove(child)
+                child.uid = r["uid"]  # recognized right away next time
+            else:
+                child = Child(uid=r["uid"], sort_order=len(by_uid) + len(out))
+                db.add(child)
+                added["children"] += 1
+        for field in CHILD_FIELDS:
+            if getattr(child, field) in (None, "") and r.get(field) not in (None, ""):
+                setattr(child, field, date.fromisoformat(r[field]) if field == "birth_date" else r[field])
+        db.flush()
+        out[r["id"]] = child.id
+    return out
 
 
 def _merge(src: sqlite3.Connection, zf: zipfile.ZipFile | None, db: Session, new_files: list[str]) -> dict:
@@ -170,6 +209,7 @@ def _merge(src: sqlite3.Connection, zf: zipfile.ZipFile | None, db: Session, new
     # imported ones win. Otherwise existing choices are kept and gaps filled.
     fresh = not db.execute(select(Event.id).limit(1)).first() and not db.execute(select(Moment.id).limit(1)).first()
 
+    child_map = _merge_children(src, db, added)
     people = {p.name.strip().lower(): p.id for p in db.execute(select(Person)).scalars()}
     person_map: dict[int, int] = {}
     for r in _rows(src, "people"):
@@ -222,7 +262,7 @@ def _merge(src: sqlite3.Connection, zf: zipfile.ZipFile | None, db: Session, new
 
     event_ids: dict[int, int] = {}
     existing = {
-        _event_key(e.chore_type, e.timestamp, e.data, e.notes): e.id for e in db.execute(select(Event)).scalars()
+        _event_key(e.child_id, e.chore_type, e.timestamp, e.data, e.notes): e.id for e in db.execute(select(Event)).scalars()
     }
     known_types = set(REGISTRY) | {k for (k,) in db.execute(select(CustomChoreType.key))}
     for r in _rows(src, "events"):
@@ -230,9 +270,11 @@ def _merge(src: sqlite3.Connection, zf: zipfile.ZipFile | None, db: Session, new
             added["skipped_events"] += 1
             continue
         ts, data = _dt(r["timestamp"]), _json(r["data"], {})
-        key = _event_key(r["chore_type"], ts, data, r.get("notes"))
+        child_id = child_map.get(r["child_id"])
+        key = _event_key(child_id, r["chore_type"], ts, data, r.get("notes"))
         if key not in existing:
             row = Event(
+                child_id=child_id,
                 chore_type=r["chore_type"],
                 timestamp=ts,
                 created_at=_dt(r.get("created_at")) or ts,
@@ -249,8 +291,14 @@ def _merge(src: sqlite3.Connection, zf: zipfile.ZipFile | None, db: Session, new
 
     for r in _rows(src, "settings"):
         key, value = r["key"], _json(r["value"], {})
-        if key in SKIP_SETTINGS:
+        if key.startswith(SKIP_SETTINGS):
             continue
+        name = key
+        if key.startswith("child:"):
+            _, child_id, name = key.split(":", 2)
+            if not child_id.isdigit() or int(child_id) not in child_map:
+                continue
+            key = f"child:{child_map[int(child_id)]}:{name}"
         mine = db.get(Setting, key)
         if key == PROFILE_KEY and mine is not None and mine.value:
             filled = {k: v for k, v in value.items() if v not in (None, "")}
@@ -258,41 +306,47 @@ def _merge(src: sqlite3.Connection, zf: zipfile.ZipFile | None, db: Session, new
             continue
         if mine is not None and not fresh:
             continue
-        if key.startswith("next_due_override:") and isinstance(value, dict):
+        if name.startswith("next_due_override:") and isinstance(value, dict):
             value = {**value, "event_id": event_ids.get(value.get("event_id"))}
         _set_setting(db, key, value)
 
-    _merge_health(src, db, person_map, added)
-    _merge_moments(src, zf, db, person_map, added, new_files)
+    health_map = _merge_health(src, db, child_map, person_map, added)
+    moment_map = _merge_moments(src, db, child_map, person_map, added)
+    _merge_media(src, zf, db, {"moment_id": moment_map, "health_id": health_map}, added, new_files)
     return dict(added)
 
 
-def _merge_health(src, db: Session, person_map: dict, added: Counter) -> None:
+def _merge_health(src, db: Session, child_map: dict, person_map: dict, added: Counter) -> dict[int, int]:
     mine = list(db.execute(select(HealthRecord)).scalars())
     have = {h.uid for h in mine}
-    teeth = {h.data.get("code") for h in mine if h.kind == "tooth" and h.deleted_at is None}
+    out: dict[int, int] = {}
+    teeth = {(h.child_id, h.data.get("code")) for h in mine if h.kind == "tooth" and h.deleted_at is None}
     for r in _rows(src, "health_records"):
         if r["uid"] in have or r["kind"] not in DATA_MODELS:
             continue
         data = _json(r["data"], {})
+        child_id = child_map.get(r["child_id"])
         if r["kind"] == "tooth" and not r["deleted_at"]:
-            if data.get("code") in teeth:
+            if (child_id, data.get("code")) in teeth:
                 continue  # recorded independently on both sides
-            teeth.add(data.get("code"))
-        db.add(
-            HealthRecord(
-                **{k: r[k] for k in ("uid", "kind", "parent_uid", "name", "notes")},
-                data=data,
-                date=date.fromisoformat(r["date"]) if r["date"] else None,
-                end_date=date.fromisoformat(r["end_date"]) if r["end_date"] else None,
-                at=_dt(r["at"]),
-                person_id=person_map.get(r["person_id"]),
-                created_at=_dt(r["created_at"]),
-                updated_at=_dt(r["updated_at"]),
-                deleted_at=_dt(r["deleted_at"]),
-            )
+            teeth.add((child_id, data.get("code")))
+        row = HealthRecord(
+            **{k: r[k] for k in ("uid", "kind", "parent_uid", "name", "notes")},
+            child_id=child_id,
+            data=data,
+            date=date.fromisoformat(r["date"]) if r["date"] else None,
+            end_date=date.fromisoformat(r["end_date"]) if r["end_date"] else None,
+            at=_dt(r["at"]),
+            person_id=person_map.get(r["person_id"]),
+            created_at=_dt(r["created_at"]),
+            updated_at=_dt(r["updated_at"]),
+            deleted_at=_dt(r["deleted_at"]),
         )
+        db.add(row)
+        db.flush()
+        out[r["id"]] = row.id
         added["health"] += not r["deleted_at"]
+    return out
 
 
 def _extract(zf: zipfile.ZipFile, name: str, dest: str, new_files: list[str]) -> bool:
@@ -308,20 +362,24 @@ def _extract(zf: zipfile.ZipFile, name: str, dest: str, new_files: list[str]) ->
     return True
 
 
-def _merge_moments(src, zf, db: Session, person_map: dict, added: Counter, new_files: list[str]) -> None:
+def _merge_moments(src, db: Session, child_map: dict, person_map: dict, added: Counter) -> dict[int, int]:
     mine = {m.uid: m.id for m in db.execute(select(Moment)).scalars()}
     taken = {
-        k for (k,) in db.execute(select(Moment.catalog_key).where(Moment.deleted_at.is_(None))) if k is not None
+        (child, key)
+        for child, key in db.execute(select(Moment.child_id, Moment.catalog_key).where(Moment.deleted_at.is_(None)))
+        if key is not None
     }
     moment_map: dict[int, int] = {}
     for r in _rows(src, "moments"):
         if r["uid"] in mine:
             continue  # already here, possibly edited since: this copy stays as it is
         key = r["catalog_key"]
-        if key in taken and not r["deleted_at"]:
+        child_id = child_map.get(r["child_id"])
+        if (child_id, key) in taken and not r["deleted_at"]:
             added["skipped_milestones"] += 1  # recorded independently on both sides
             continue
         row = Moment(
+            child_id=child_id,
             uid=r["uid"],
             kind=r["kind"],
             catalog_key=key,
@@ -342,10 +400,17 @@ def _merge_moments(src, zf, db: Session, person_map: dict, added: Counter, new_f
         db.flush()
         moment_map[r["id"]] = row.id
         added["moments"] += not r["deleted_at"]
+    return moment_map
 
+
+def _merge_media(
+    src, zf, db: Session, owners: dict[str, dict[int, int]], added: Counter, new_files: list[str]
+) -> None:
+    """The files of everything that was just added."""
     have = {uid for (uid,) in db.execute(select(Media.uid))}
     for r in _rows(src, "media"):
-        if r["moment_id"] not in moment_map or r["uid"] in have:
+        owner = {k: ids[r[k]] for k, ids in owners.items() if r.get(k) in ids}
+        if not owner or r["uid"] in have:
             continue
         # names come from an uploaded file: only our own exact pattern reaches the disk
         if not UID_RE.match(r["uid"]) or r["ext"] not in TYPES:
@@ -355,7 +420,7 @@ def _merge_moments(src, zf, db: Session, person_map: dict, added: Counter, new_f
             **{k: r[k] for k in ("uid", "ext", "filename", "size", "width", "height", "taken_at", "sort_order")},
             kind=kind,
             mime=mime,
-            moment_id=moment_map[r["moment_id"]],
+            **owner,
             created_at=_dt(r["created_at"]),
             detached_at=None,
         )
@@ -392,6 +457,11 @@ def _run_import(path: str, workdir: str, db: Session) -> dict:
         conn.row_factory = sqlite3.Row
         if not conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='events'").fetchone():
             raise HTTPException(400, "This database does not come from Baby Monitor or MyChild")
+        conn.close()
+        migrate_to_children(db_file)  # our own copy of the upload; old versions knew one child
+        conn = sqlite3.connect(db_file)
+        conn.execute("PRAGMA trusted_schema = OFF")
+        conn.row_factory = sqlite3.Row
         snapshot_db(f"{DB_PATH}.pre-import-{utcnow():%Y%m%d-%H%M%S}.bak")
         result = _merge(conn, zf, db, new_files)
         db.commit()
