@@ -14,6 +14,7 @@ from pydantic import BaseModel
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from app import health
 from app import media as media_store
 from app.api import _effective_chore_types, _get_profile_dict, _profile_timezone, _set_setting
 from app.db import get_db
@@ -256,6 +257,7 @@ def purge_expired(db: Session) -> None:
             f.moment_id, f.detached_at = None, m.deleted_at
         db.delete(m)
     db.commit()
+    health.purge_expired(db, cutoff)
     media_store.purge_detached(db, cutoff)
 
 

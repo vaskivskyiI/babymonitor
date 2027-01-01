@@ -226,3 +226,26 @@ class Media(Base):
     # not attached to a moment since then (upload never saved, or removed from
     # its moment); the file is cleaned up after a grace period
     detached_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True, default=utcnow)
+
+
+class HealthRecord(Base):
+    """A vaccination, illness, medicine, dose, temperature or tooth - see
+    app/health.py for what `data` holds for each kind."""
+
+    __tablename__ = "health_records"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    uid: Mapped[str] = mapped_column(String(32), unique=True, default=new_uid)  # as in Moment
+    kind: Mapped[str] = mapped_column(String(16), index=True)
+    parent_uid: Mapped[str | None] = mapped_column(String(32), nullable=True, index=True)
+    name: Mapped[str | None] = mapped_column(String(300), nullable=True)
+    # calendar days, like Moment.date; `at` is the exact time of doses and readings
+    date: Mapped[date_type | None] = mapped_column(Date, nullable=True)
+    end_date: Mapped[date_type | None] = mapped_column(Date, nullable=True)
+    at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    data: Mapped[dict] = mapped_column(JSON, default=dict)
+    notes: Mapped[str | None] = mapped_column(Text, nullable=True)
+    person_id: Mapped[int | None] = mapped_column(ForeignKey("people.id", ondelete="SET NULL"), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+    deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)

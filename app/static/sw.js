@@ -1,13 +1,14 @@
 // Minimal service worker: caches the static app shell for installability
 // and faster repeat loads. API requests always go to the network - this
 // app's data must stay live, never served stale.
-const CACHE_NAME = "mychild-shell-v2";
+const CACHE_NAME = "mychild-shell-v3";
 const SHELL_ASSETS = [
   "/",
   "/static/style.css",
   "/static/app.js",
   "/static/mychild.css",
   "/static/mychild.js",
+  "/static/health.js",
   "/static/account.js",
   "/static/manifest.webmanifest",
   "/static/icon.svg",

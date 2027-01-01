@@ -92,7 +92,7 @@ body {
 .tab-ico { font-size: 1rem; line-height: 1; }
 .tab-label { min-width: 0; }
 
-/* Phones and small tablets: all five tabs share the bar, icon over label. The old single row
+/* Phones and small tablets: all tabs share the bar, icon over label. The old single row
    needed ~450px (~500px in Ukrainian) and simply ran off the screen, hiding
    tabs and drawing its scrollbar over the underline. Columns are sized by
    their content (a long label like "Налаштування" gets room from short ones)

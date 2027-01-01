@@ -26,11 +26,13 @@ from sqlalchemy.orm import Session
 from app.api import PROFILE_KEY, _set_setting
 from app.chore_types.base import REGISTRY
 from app.db import DB_PATH, MEDIA_DIR, get_db, snapshot_db
+from app.health import DATA_MODELS
 from app.media import TYPES, UID_RE, original_path, require_filename, stream_to_file, thumb_path, view_path
 from app.models import (
     ChoreTypeMeta,
     CustomChoreType,
     Event,
+    HealthRecord,
     Media,
     Moment,
     Person,
@@ -132,6 +134,7 @@ def data_summary(db: Session = Depends(get_db)):
         "events": count(select(func.count(Event.id))),
         "first_event": as_utc(db.execute(select(func.min(Event.timestamp))).scalar()),
         "moments": count(select(func.count(Moment.id)).where(Moment.deleted_at.is_(None))),
+        "health": count(select(func.count(HealthRecord.id)).where(HealthRecord.deleted_at.is_(None))),
         "deleted_moments": count(select(func.count(Moment.id)).where(Moment.deleted_at.is_not(None))),
         "files": count(select(func.count(Media.id)).where(Media.moment_id.is_not(None))),
         "file_bytes": count(select(func.sum(Media.size))),
@@ -259,8 +262,37 @@ def _merge(src: sqlite3.Connection, zf: zipfile.ZipFile | None, db: Session, new
             value = {**value, "event_id": event_ids.get(value.get("event_id"))}
         _set_setting(db, key, value)
 
+    _merge_health(src, db, person_map, added)
     _merge_moments(src, zf, db, person_map, added, new_files)
     return dict(added)
+
+
+def _merge_health(src, db: Session, person_map: dict, added: Counter) -> None:
+    mine = list(db.execute(select(HealthRecord)).scalars())
+    have = {h.uid for h in mine}
+    teeth = {h.data.get("code") for h in mine if h.kind == "tooth" and h.deleted_at is None}
+    for r in _rows(src, "health_records"):
+        if r["uid"] in have or r["kind"] not in DATA_MODELS:
+            continue
+        data = _json(r["data"], {})
+        if r["kind"] == "tooth" and not r["deleted_at"]:
+            if data.get("code") in teeth:
+                continue  # recorded independently on both sides
+            teeth.add(data.get("code"))
+        db.add(
+            HealthRecord(
+                **{k: r[k] for k in ("uid", "kind", "parent_uid", "name", "notes")},
+                data=data,
+                date=date.fromisoformat(r["date"]) if r["date"] else None,
+                end_date=date.fromisoformat(r["end_date"]) if r["end_date"] else None,
+                at=_dt(r["at"]),
+                person_id=person_map.get(r["person_id"]),
+                created_at=_dt(r["created_at"]),
+                updated_at=_dt(r["updated_at"]),
+                deleted_at=_dt(r["deleted_at"]),
+            )
+        )
+        added["health"] += not r["deleted_at"]
 
 
 def _extract(zf: zipfile.ZipFile, name: str, dest: str, new_files: list[str]) -> bool:

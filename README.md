@@ -37,6 +37,27 @@ Originals are stored untouched in `data/media`, next to the database. Uploads
 go up to 4 GB each (`MAX_UPLOAD_MB`). Video previews are made by the browser
 that uploads the video; a format it can't play is stored without a preview.
 
+## Health
+
+- **Vaccines**: what was given (dose number, product, batch, place) and what is
+  planned. Planned ones show on the Today page from two weeks before. There is
+  no built-in schedule, as it differs by country: enter your doctor's dates.
+- **Illnesses**: start and end, symptoms, doctor's notes, temperature readings
+  and the medicines taken.
+- **Medicines**: one tap records a dose. Enter the minimum hours between doses
+  and / or the maximum in 24 hours from the label, and the app shows when the
+  next one is allowed and asks before recording one that comes too early - also
+  when somebody else gave the last one from another phone. It never suggests a
+  dose itself. There are no push reminders for medicines.
+- **Teeth**: a chart of the 20 baby and 32 permanent teeth with the dates they
+  came in and fell out. Typical ages are from the
+  [Cleveland Clinic](https://my.clevelandclinic.org/health/articles/11179-teething-teething-syndrome)
+  tables ([app/health.py](app/health.py)).
+
+Deleted records can be restored for 30 days, and everything is part of the
+backup. Photos and PDFs can't be attached here; use a *Health* moment in the
+Story for those.
+
 ## Logins
 
 Nothing but the sign-in page opens without a login. On the first visit after
@@ -687,6 +708,19 @@ Interactive OpenAPI docs are available at `/docs` (after signing in).
 | GET | `/api/media/{uid}`, `/view`, `/thumb` | Original, screen-sized copy, thumbnail |
 | GET | `/api/story`, `/api/calendar?year=&month=` | Monthly chapters and highlights; entries per day |
 | GET / POST | `/api/backup`, `/api/import` | Full zip; import a zip or old database (raw body, `X-Filename` header) |
+
+### Health
+
+| Method | Path | Purpose |
+|---|---|---|
+| GET | `/api/health` | All records, plus the teeth with their typical ages (`deleted=true`: the restorable ones) |
+| POST | `/api/health/records` | `{kind, name?, date?, end_date?, at?, parent_uid?, data, notes?, person_id?}`; `kind` is `vaccine`, `illness`, `medicine`, `dose`, `temperature` or `tooth` |
+| PUT / DELETE | `/api/health/records/{id}` | Change the fields sent (`data` as a whole), delete |
+| POST | `/api/health/records/{id}/restore` | Undo a delete |
+
+Record a dose now with `{"kind": "dose", "parent_uid": "<uid of the medicine>"}`.
+It answers 409 if that is too early; add `"confirm": true` to record it anyway.
+What `data` may hold per kind is defined in [app/health.py](app/health.py).
 
 ## Reference ranges used
 

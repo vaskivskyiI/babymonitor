@@ -2,7 +2,7 @@
 // views. Loaded after app.js and shares its helpers (api, t, esc, state...).
 
 Object.assign(I18N.uk, {
-  "Story": "Історія життя",
+  "Story": "Історія",
   "Milestones": "Досягнення",
   "Tracking": "Щоденник",
   "Moment": "Момент",
@@ -1421,16 +1421,17 @@ const fmtBytes = (n) => {
 
 async function loadDataSettings() {
   const box = $("data-box");
-  let s, deleted;
+  let s, deleted, deletedHealth;
   try {
     if (!mc.miles) await fetchMoments();
-    [s, deleted] = await Promise.all([api("/api/data-summary"), api("/api/moments?deleted=true")]);
+    [s, deleted, { records: deletedHealth }] = await Promise.all([api("/api/data-summary"), api("/api/moments?deleted=true"), api("/api/health?deleted=true")]);
+    deletedHealth = deletedHealth.filter((r) => r.name); // undoing a single dose or tooth is what the toast is for
   } catch (err) {
     return failed(err);
   }
   const since = s.first_event ? ` (${t("since")} ${new Date(s.first_event).toLocaleDateString(locale(), { day: "numeric", month: "short", year: "numeric" })})` : "";
   box.innerHTML = `
-    <div><b>${s.events}</b> ${t("diary entries")}${since}<br><b>${s.moments}</b> ${t("moments")} · <b>${s.files}</b> ${t("files")}, ${fmtBytes(s.file_bytes)} · ${fmtBytes(s.free_bytes)} ${t("free on the server")}</div>
+    <div><b>${s.events}</b> ${t("diary entries")}${since}<br><b>${s.moments}</b> ${t("moments")} · <b>${s.files}</b> ${t("files")}, ${fmtBytes(s.file_bytes)} · <b>${s.health}</b> ${t("health records")} · ${fmtBytes(s.free_bytes)} ${t("free on the server")}</div>
     ${state.me.role !== "admin" ? "" : `
     <div class="row"><a class="btn secondary" href="/api/backup" download>${t("Download everything")}</a></div>
     <div class="push-note">${t("One zip with the database and every photo and video. Keep a copy somewhere other than this server.")}</div>
@@ -1438,15 +1439,23 @@ async function loadDataSettings() {
     <div class="push-note">${t("Import a MyChild backup (.zip) or an old babymonitor.db. It only adds what is missing and never overwrites.")}</div>
     <div id="import-result" role="status"></div>`}
     ${
-      deleted.length
-        ? `<details class="push-log"><summary>${t("Recently deleted")} (${deleted.length})</summary><div class="push-note">${t("Kept for 30 days.")}</div>${deleted
+      deleted.length + deletedHealth.length
+        ? `<details class="push-log"><summary>${t("Recently deleted")} (${deleted.length + deletedHealth.length})</summary><div class="push-note">${t("Kept for 30 days.")}</div>${deleted
             .map(
               (m) => `<div class="deleted-row"><span>${momentIcon(m)} ${esc(momentTitle(m) || m.story || t(kindOf(m.kind).label))} · ${esc(dateText(m))}</span>
               <button type="button" class="btn secondary" data-restore="${m.id}">${t("Restore")}</button></div>`
             )
+            .join("")}${deletedHealth
+            .map(
+              (r) => `<div class="deleted-row"><span>${HEALTH_KINDS[r.kind].icon} ${esc(r.name)}${r.date ? ` · ${esc(hDay(r.date))}` : ""}</span>
+              <button type="button" class="btn secondary" data-restore-health="${r.id}">${t("Restore")}</button></div>`
+            )
             .join("")}</details>`
         : ""
     }`;
+  onAll(box, "[data-restore-health]", async (b) => {
+    if (await hRun(() => hSave(`/${b.dataset.restoreHealth}/restore`, "POST"))) loadDataSettings();
+  });
   onAll(box, "[data-restore]", (b) => restoreMoment(Number(b.dataset.restore)));
   if (state.me.role !== "admin") return;
   $("import-btn").onclick = () => $("import-input").click();
@@ -1465,6 +1474,7 @@ async function importFile(file) {
     const parts = [
       ["events", "diary entries"],
       ["moments", "moments"],
+      ["health", "health records"],
       ["files", "files"],
       ["people", "people"],
       ["custom_types", "own chore types"],
@@ -1478,6 +1488,7 @@ async function importFile(file) {
     await Promise.all([loadChoreTypes(), loadPeople(), fetchMoments()]);
     await loadDashboard();
     renderHomeExtras();
+    await loadHealth();
     await loadSettings();
   } catch (err) {
     failed(err);

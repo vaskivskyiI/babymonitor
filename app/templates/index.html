@@ -24,6 +24,7 @@
     <button class="tab-btn active" data-tab="dashboard"><span class="tab-ico" aria-hidden="true">🏠</span><span class="tab-label" data-i18n="Today">Today</span></button>
     <button class="tab-btn" data-tab="story"><span class="tab-ico" aria-hidden="true">📖</span><span class="tab-label" data-i18n="Story">Story</span></button>
     <button class="tab-btn" data-tab="milestones"><span class="tab-ico" aria-hidden="true">⭐</span><span class="tab-label" data-i18n="Milestones">Milestones</span></button>
+    <button class="tab-btn" data-tab="health"><span class="tab-ico" aria-hidden="true">🩺</span><span class="tab-label" data-i18n="Health">Health</span></button>
     <button class="tab-btn" data-tab="tracking"><span class="tab-ico" aria-hidden="true">📈</span><span class="tab-label" data-i18n="Tracking">Tracking</span></button>
     <button class="tab-btn" data-tab="settings"><span class="tab-ico" aria-hidden="true">⚙️</span><span class="tab-label" data-i18n="Settings">Settings</span></button>
   </nav>
@@ -38,6 +39,7 @@
 
   <section id="tab-dashboard" class="tab-panel active">
     <div id="baby-info-bar" class="baby-info-bar hidden"></div>
+    <div id="home-health"></div>
     <div id="cards" class="cards"></div>
     <div id="home-extras"></div>
   </section>
@@ -49,6 +51,10 @@
 
   <section id="tab-milestones" class="tab-panel">
     <div id="milestones-body"></div>
+  </section>
+
+  <section id="tab-health" class="tab-panel">
+    <div id="health-body"></div>
   </section>
 
   <section id="tab-history" class="tab-panel">
@@ -174,6 +180,16 @@
   </div>
 </div>
 
+<div id="health-modal-backdrop" class="modal-backdrop hidden">
+  <div class="modal moment-modal" role="dialog" aria-modal="true" aria-labelledby="health-modal-title">
+    <div class="modal-header">
+      <h2 id="health-modal-title"></h2>
+      <button id="health-modal-close" class="icon-btn" type="button" aria-label="Close">✕</button>
+    </div>
+    <form id="health-form"></form>
+  </div>
+</div>
+
 <div id="lightbox" class="lightbox hidden" role="dialog" aria-modal="true" aria-label="Photo"></div>
 
 <div id="action-toast" class="toast action-toast hidden" role="status"></div>
@@ -181,6 +197,7 @@
 
 <script src="/static/app.js?v={{ asset_version }}"></script>
 <script src="/static/mychild.js?v={{ asset_version }}"></script>
+<script src="/static/health.js?v={{ asset_version }}"></script>
 <script src="/static/account.js?v={{ asset_version }}"></script>
 </body>
 </html>

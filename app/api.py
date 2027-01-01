@@ -14,7 +14,7 @@ from app import schedule as sched
 from app.custom_types import DynamicChoreType
 from app.db import get_db
 from app.feeding_guidance import feeding_guidance
-from app.models import Account, ChoreTypeMeta, CustomChoreType, Event, Moment, Person, QuickActionDef, Setting, as_utc
+from app.models import Account, ChoreTypeMeta, CustomChoreType, Event, HealthRecord, Moment, Person, QuickActionDef, Setting, as_utc
 from app.reference_ranges import (
     growth_band,
     growth_field,
@@ -361,6 +361,8 @@ def delete_person(person_id: int, db: Session = Depends(get_db)):
         e.person_id = None
     for m in db.execute(select(Moment).where(Moment.person_id == person_id)).scalars().all():
         m.person_id = None
+    for h in db.execute(select(HealthRecord).where(HealthRecord.person_id == person_id)).scalars().all():
+        h.person_id = None
     db.delete(row)
     db.commit()
     return {"ok": True}

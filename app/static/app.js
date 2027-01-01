@@ -528,13 +528,23 @@ async function api(path, opts = {}) {
     ...opts,
   });
   if (res.status === 401) sessionEnded();
-  if (!res.ok) throw new Error(errorText(res.status, await res.text()));
+  if (!res.ok) {
+    const body = await res.text();
+    const err = new Error(errorText(res.status, body));
+    try {
+      err.detail = JSON.parse(body).detail; // some answers carry more than a sentence
+    } catch (e) {
+      /* not JSON */
+    }
+    throw err;
+  }
   if (res.status === 204) return null;
   return res.json();
 }
 
 function toast(msg) {
   const el = document.getElementById("toast");
+  document.getElementById("action-toast").classList.add("hidden"); // same spot
   el.textContent = tSummary(msg);
   el.classList.remove("hidden");
   setTimeout(() => el.classList.add("hidden"), 2500);
@@ -600,6 +610,7 @@ const TRACKING_TABS = ["history", "stats", "competition"];
 function loadTab(name) {
   if (name === "story") loadStory();
   if (name === "milestones") loadMilestones();
+  if (name === "health") loadHealth();
   if (name === "history") loadHistory();
   if (name === "stats") {
     if (document.getElementById("stats-detail").classList.contains("hidden")) loadStatsOverview();
@@ -624,7 +635,7 @@ function showTab(name) {
     else b.removeAttribute("aria-current");
   });
   document.getElementById("tracking-nav").classList.toggle("hidden", !tracking);
-  document.getElementById("add-moment-btn").classList.toggle("hidden", tracking || name === "settings");
+  document.getElementById("add-moment-btn").classList.toggle("hidden", tracking || name === "settings" || name === "health");
   history.replaceState(null, "", name === "dashboard" ? location.pathname : `#${name}`);
   if (!again) window.scrollTo(0, 0);
   if (name === "stats") showStatsOverview();
@@ -4530,6 +4541,7 @@ async function startApp() {
   await Promise.all([loadChoreTypes(), loadPeople()]);
   await loadDashboard();
   loadHomeExtras();
+  loadHealth();
   setInterval(loadDashboard, 30000);
   // If this browser is subscribed but the server has lost it (database reset,
   // subscription rotated), quietly register it again - otherwise reminders

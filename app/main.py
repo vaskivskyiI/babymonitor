@@ -17,6 +17,7 @@ from app.media import router as media_router
 from app.models import ChoreTypeMeta, QuickActionDef
 from app.moments import purge_expired
 from app.moments import router as moments_router
+from app.health import router as health_router
 from app.push import ensure_vapid_keys, reminder_loop
 from app.push import router as push_router
 
@@ -29,6 +30,7 @@ app.include_router(api_router)
 app.include_router(push_router)
 app.include_router(moments_router)
 app.include_router(media_router)
+app.include_router(health_router)
 app.include_router(backup_router)
 app.mount("/static", StaticFiles(directory="app/static"), name="static")
 templates = Jinja2Templates(directory="app/templates")
