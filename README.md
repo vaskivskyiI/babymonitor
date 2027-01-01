@@ -53,6 +53,40 @@ Originals are stored untouched in `data/media`, next to the database. Uploads
 go up to 4 GB each (`MAX_UPLOAD_MB`). Video previews are made by the browser
 that uploads the video; a format it can't play is stored without a preview.
 
+## Photos from Immich
+
+If you keep your photos in [Immich](https://immich.app), pick them from there
+instead of uploading them a second time. The originals stay in Immich;
+MyChild stores a small preview of each (so the story and the photo book keep
+working when Immich is off) and fetches the original when somebody opens it.
+
+1. An admin enters the address in Settings → Immich, as you open it in the
+   browser, e.g. `http://192.168.1.10:2283`. MyChild runs in a container, so
+   `localhost` means the container itself: use the server's network address, or
+   `http://host.containers.internal:2283` when Immich runs on the same host.
+2. Everybody who wants to add photos creates an API key in Immich (Account
+   settings → API keys) with the permissions `asset.read`, `asset.view`,
+   `asset.download`, `album.read` and `person.read`, and enters it in the same
+   place. Without the last three, opening originals, filtering by album or
+   filtering by person is missing.
+
+Then there is **From Immich** next to "Add photos" in moments and health
+records, and **Import from Immich** on the Story page, which makes one moment
+per day out of everything you select. Photos that are already in a moment are
+marked.
+
+Good to know:
+
+- Everyone browses only their own library. What is added to a moment can be
+  opened by the whole family, viewers included; the original is fetched with
+  the key of whoever added it.
+- Delete a photo in Immich and its preview remains here, but not the original.
+- Backups contain the previews and the links, not the originals, the address or
+  the keys. Back up Immich separately, and connect it again after restoring.
+- Changing the address removes all keys, so that they are never sent to another
+  server.
+- Picking photos needs a connection to both servers.
+
 ## Health
 
 - **Vaccines**: what was given (dose number, product, batch, place) and what is
@@ -789,6 +823,14 @@ Interactive OpenAPI docs are available at `/docs` (after signing in).
 | GET | `/api/media/{uid}`, `/view`, `/thumb` | Original, screen-sized copy, thumbnail |
 | GET | `/api/story`, `/api/calendar?year=&month=` | Monthly chapters and highlights; entries per day |
 | GET / POST | `/api/backup`, `/api/import` | Full zip; import a zip or old database (raw body, `X-Filename` header) |
+
+### Immich
+
+For people who are signed in, not for API keys: `GET /api/immich` (address,
+connected or not), `PUT /api/immich/url`, `PUT /api/immich/key`,
+`GET /api/immich/assets?page=&album=&person=&since=&until=`, `/albums`,
+`/people`, and `POST /api/immich/link` `{"id", "uid"?}`, which returns a file
+like `POST /api/media` does.
 
 ### Health
 

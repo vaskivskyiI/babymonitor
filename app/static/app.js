@@ -519,6 +519,8 @@ function personName(id) {
 function errorText(status, body) {
   try {
     const { detail } = JSON.parse(body);
+    const lacks = "The Immich API key lacks the permission"; // followed by which
+    if (typeof detail === "string" && detail.startsWith(lacks)) return t(lacks) + detail.slice(lacks.length);
     if (typeof detail === "string") return t(detail);
     if (Array.isArray(detail)) return detail.map((d) => d.msg).join("; "); // a value the server can't accept
   } catch (err) {
@@ -4665,7 +4667,7 @@ async function loadSettings() {
     await loadProfile();
     await loadPeople();
     loadPeopleSettings();
-    await Promise.all([loadChoreTypesManager(), loadCompetitionConfig(), loadDataSettings()]);
+    await Promise.all([loadChoreTypesManager(), loadCompetitionConfig(), loadDataSettings(), loadImmichSettings()]);
   }
   await loadPushState();
   if (state.push && state.push.subscribed) await loadPushStatus();

@@ -57,7 +57,13 @@ def _migrate_add_columns():
                 conn.execute(text("ALTER TABLE push_subscriptions ADD COLUMN token_id INTEGER"))
                 conn.commit()
         if "media" in existing_tables:
-            if "health_id" not in {row[1] for row in conn.execute(text("PRAGMA table_info(media)"))}:
+            media_cols = {row[1] for row in conn.execute(text("PRAGMA table_info(media)"))}
+            if "immich_id" not in media_cols:
+                conn.execute(text("ALTER TABLE media ADD COLUMN immich_id VARCHAR(36)"))
+                conn.execute(text("ALTER TABLE media ADD COLUMN immich_account INTEGER"))
+                conn.execute(text("CREATE INDEX IF NOT EXISTS ix_media_immich_id ON media (immich_id)"))
+                conn.commit()
+            if "health_id" not in media_cols:
                 conn.execute(text("ALTER TABLE media ADD COLUMN health_id INTEGER REFERENCES health_records(id)"))
                 conn.execute(text("CREATE INDEX IF NOT EXISTS ix_media_health_id ON media (health_id)"))
                 conn.commit()

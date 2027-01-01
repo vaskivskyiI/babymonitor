@@ -1,0 +1,442 @@
+"""
+Photos that live in Immich (https://immich.app), a photo server many families
+run next to this one. They are linked, not copied: the original stays in
+Immich, and only a preview is kept here (the same two sizes as for an uploaded
+photo), so the story still works when Immich is off or the photo is deleted
+there.
+
+An admin enters the address once; every person adds their own API key, so
+nobody can browse anyone else's library. Keys never leave the server and are
+not part of backups. What somebody has added to a moment is visible to the
+whole family, originals included - those are fetched with the key of whoever
+added them.
+
+Only requests that exist since Immich 1.136 and still work in 4.0 are used
+(later versions mark some search fields as deprecated, in favor of a newer
+form that older servers don't know).
+"""
+import io
+import logging
+import re
+import uuid
+from datetime import date, timedelta
+from typing import Optional
+from urllib.parse import urlsplit
+
+import requests
+from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi.responses import Response, StreamingResponse
+from PIL import Image
+from pydantic import BaseModel, Field
+from sqlalchemy import or_, select
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session
+
+from app import media as media_store
+from app.auth import Identity, admin, signed_in
+from app.db import get_db
+from app.models import HealthRecord, Media, Moment, Setting, new_uid
+
+log = logging.getLogger("babymonitor.immich")
+router = APIRouter(prefix="/api/immich")
+
+URL_KEY = "immich_url"
+KEY_PREFIX = "immich_key:"  # + account id
+PAGE = 100
+TIMEOUT = (5, 30)
+MAX_PREVIEW_BYTES = 60 * 1024 * 1024
+CHUNK = 256 * 1024
+EXTS = {mime: ext for ext, (_, mime) in media_store.TYPES.items()} | {"image/heif": "heic"}
+# what each permission of the key is for; the first two are needed for anything to work
+NEEDED = ("asset.read", "asset.view")
+OPTIONAL = ("asset.download", "album.read", "person.read")
+
+
+class UrlIn(BaseModel):
+    url: str = Field(default="", max_length=300)
+
+
+class KeyIn(BaseModel):
+    key: str = Field(default="", max_length=300)
+
+
+class LinkIn(BaseModel):
+    id: uuid.UUID
+    uid: Optional[str] = Field(default=None, pattern="^[0-9a-f]{32}$")  # as X-Upload-Id for uploads
+
+
+# ---------- settings ----------
+
+
+def _value(db: Session, key: str) -> str | None:
+    row = db.get(Setting, key)
+    return (row.value or {}).get("value") if row else None
+
+
+def _store(db: Session, key: str, value: str | None) -> None:
+    row = db.get(Setting, key)
+    if value is None:
+        if row is not None:
+            db.delete(row)
+    elif row is None:
+        db.add(Setting(key=key, value={"value": value}))
+    else:
+        row.value = {"value": value}
+
+
+def forget_account(db: Session, account_id: int) -> None:
+    """The login is being deleted; its number may be given out again."""
+    _store(db, f"{KEY_PREFIX}{account_id}", None)
+
+
+def _clean_url(raw: str) -> str:
+    raw = raw.strip()
+    if "://" not in raw:
+        raw = f"http://{raw}"
+    parts = urlsplit(raw)
+    try:
+        port = parts.port
+    except ValueError:
+        port = -1
+    if parts.scheme not in ("http", "https") or not parts.hostname or parts.username or port == -1:
+        raise HTTPException(400, "Enter the address you open Immich with, e.g. http://192.168.1.10:2283")
+    path = re.sub(r"/(api|photos|albums|explore|people)?/*$", "", parts.path)
+    return f"{parts.scheme}://{parts.netloc}{path}"
+
+
+# ---------- talking to Immich ----------
+
+
+class Immich:
+    def __init__(self, url: str, key: str | None = None):
+        self.url, self.key = url, key
+
+    def call(self, method: str, path: str, permission: str = "", **options) -> requests.Response:
+        """Always a successful response; anything else becomes an error that says
+        what to do. Never answers 401: that would sign the user out of MyChild."""
+        headers = {"Accept-Encoding": "identity", **options.pop("headers", {})}
+        if self.key:
+            headers["x-api-key"] = self.key
+        try:
+            res = requests.request(
+                method, f"{self.url}/api{path}", headers=headers, timeout=TIMEOUT, allow_redirects=False, **options
+            )
+        except requests.RequestException as err:
+            log.warning("Immich: %s %s: %s", method, path, type(err).__name__)
+            raise HTTPException(502, "Immich can't be reached") from err
+        if res.status_code in (200, 201, 206):
+            return res
+        res.close()
+        if 300 <= res.status_code < 400:
+            raise HTTPException(502, "This address leads to another one. Enter the address Immich itself shows in the browser.")
+        if res.status_code == 401:
+            raise HTTPException(409, "Immich doesn't accept the API key. Create a new one there and enter it in Settings.")
+        if res.status_code == 403:
+            raise HTTPException(409, f"The Immich API key lacks the permission {permission}")
+        if res.status_code == 404 or (res.status_code == 400 and method == "GET"):  # no such thing, or not yours
+            raise HTTPException(404, "Not found in Immich")
+        log.warning("Immich: %s %s: %s", method, path, res.status_code)
+        raise HTTPException(502, "Immich answered with an error")
+
+    def json(self, method: str, path: str, permission: str = "", **options):
+        res = self.call(method, path, permission, **options)
+        try:
+            return res.json()
+        except ValueError as err:
+            raise HTTPException(502, "There is no Immich at this address") from err
+
+    def search(self, permission: str = "asset.read", **filters) -> dict:
+        body = {k: v for k, v in filters.items() if v is not None}
+        found = self.json("POST", "/search/metadata", permission, json=body)
+        return found["assets"]
+
+    def picture(self, path: str, permission: str, **params) -> tuple[bytes, str]:
+        res = self.call("GET", path, permission, params=params, stream=True)
+        with res:
+            kind = res.headers.get("content-type", "").split(";")[0].strip().lower()
+            data = b""
+            for chunk in res.iter_content(CHUNK):
+                data += chunk
+                if len(data) > MAX_PREVIEW_BYTES:
+                    raise HTTPException(502, "Immich answered with an error")
+        return data, kind
+
+
+def own_library(who: Identity = Depends(signed_in), db: Session = Depends(get_db)) -> Immich:
+    """The library of the person who is signed in."""
+    url, key = _value(db, URL_KEY), _value(db, f"{KEY_PREFIX}{who.account_id}")
+    if who.role == "viewer" or not url or not key:
+        raise HTTPException(409, "Connect Immich in Settings first")
+    return Immich(url, key)
+
+
+def _missing_permissions(immich: Immich) -> list[str]:
+    """Tries each thing once. Raises when the key doesn't work at all."""
+    missing = []
+
+    def attempt(permission: str, ask):
+        try:
+            return ask()
+        except HTTPException as err:
+            if "lacks the permission" not in str(err.detail):
+                raise
+            missing.append(permission)
+
+    found = attempt("asset.read", lambda: immich.search(size=1))
+    if found and found["items"]:
+        asset = found["items"][0]["id"]
+        attempt("asset.view", lambda: immich.picture(f"/assets/{asset}/thumbnail", "asset.view", size="thumbnail"))
+        attempt("asset.download", lambda: immich.call("GET", f"/assets/{asset}/original", "asset.download", stream=True).close())
+    attempt("album.read", lambda: immich.json("GET", "/albums", "album.read"))
+    attempt("person.read", lambda: immich.json("GET", "/people", "person.read", params={"size": 1}))
+    return missing
+
+
+@router.get("")
+def status(who: Identity = Depends(signed_in), db: Session = Depends(get_db)):
+    connected = bool(_value(db, f"{KEY_PREFIX}{who.account_id}"))
+    return {"url": _value(db, URL_KEY), "connected": connected and who.role != "viewer"}
+
+
+@router.put("/url")
+def set_url(body: UrlIn, _: Identity = Depends(admin), db: Session = Depends(get_db)):
+    url = _clean_url(body.url) if body.url.strip() else None
+    if url:
+        answer = Immich(url).json("GET", "/server/ping")
+        if not isinstance(answer, dict) or answer.get("res") != "pong":
+            raise HTTPException(502, "There is no Immich at this address")
+    if url != _value(db, URL_KEY):
+        # a key is a secret between its owner and one server: never try it on another
+        for row in db.execute(select(Setting).where(Setting.key.startswith(KEY_PREFIX, autoescape=True))).scalars():
+            db.delete(row)
+    _store(db, URL_KEY, url)
+    db.commit()
+    return {"url": url}
+
+
+@router.put("/key")
+def set_key(body: KeyIn, who: Identity = Depends(signed_in), db: Session = Depends(get_db)):
+    key, missing = body.key.strip() or None, []
+    if key:
+        url = _value(db, URL_KEY)
+        if not url:
+            raise HTTPException(409, "An admin has to enter the address of Immich first")
+        if not key.isascii() or not key.isprintable():
+            raise HTTPException(400, "This is not an API key")
+        missing = _missing_permissions(Immich(url, key))
+        if needed := [p for p in NEEDED if p in missing]:
+            raise HTTPException(409, f"The Immich API key lacks the permission {', '.join(needed)}")
+    _store(db, f"{KEY_PREFIX}{who.account_id}", key)
+    db.commit()
+    return {"connected": bool(key), "missing": missing}
+
+
+# ---------- browsing ----------
+
+
+def _kind(asset: dict) -> str | None:
+    return {"IMAGE": "image", "VIDEO": "video"}.get(asset.get("type"))
+
+
+def _taken_at(asset: dict) -> str | None:
+    at = asset.get("localDateTime") or ""  # the photographer's own clock
+    return at[:16] if re.match(r"\d{4}-\d\d-\d\dT\d\d:\d\d", at) else None
+
+
+def _size(asset: dict) -> int:
+    return (asset.get("exifInfo") or {}).get("fileSizeInByte") or 0
+
+
+def _here_already(db: Session, assets: list[dict]) -> set[str]:
+    """Those that are in a moment or health record: linked, or uploaded from
+    the same file."""
+    rows = db.execute(
+        select(Media.immich_id, Media.filename, Media.size)
+        .outerjoin(Moment, Moment.id == Media.moment_id)
+        .outerjoin(HealthRecord, HealthRecord.id == Media.health_id)
+        .where(
+            or_(
+                Media.moment_id.is_not(None) & Moment.deleted_at.is_(None),
+                Media.health_id.is_not(None) & HealthRecord.deleted_at.is_(None),
+            ),
+            or_(
+                Media.immich_id.in_([a["id"] for a in assets]),
+                Media.filename.in_([a.get("originalFileName") for a in assets]),
+            ),
+        )
+    ).all()
+    linked = {r.immich_id for r in rows if r.immich_id}
+    files = {(r.filename, r.size) for r in rows}
+    return {a["id"] for a in assets if a["id"] in linked or (_size(a) and (a.get("originalFileName"), _size(a)) in files)}
+
+
+@router.get("/assets")
+def assets(
+    page: int = 1,
+    album: uuid.UUID | None = None,
+    person: uuid.UUID | None = None,
+    since: date | None = None,
+    until: date | None = None,
+    immich: Immich = Depends(own_library),
+    db: Session = Depends(get_db),
+):
+    """Newest first. `since` and `until` are days, both included, by the clock
+    of the place where the photo was taken. Immich compares in UTC, so ask for
+    a day more on either side and leave those out here."""
+    first = str(since or date.min)
+    last = str(until or date.max)
+    found = immich.search(
+        page=max(1, page),
+        size=PAGE,
+        order="desc",
+        withExif=True,
+        albumIds=[str(album)] if album else None,
+        personIds=[str(person)] if person else None,
+        takenAfter=f"{since - timedelta(days=1)}T00:00:00.000Z" if since and since.year > 1 else None,
+        takenBefore=f"{until + timedelta(days=1)}T23:59:59.999Z" if until and until.year < 9999 else None,
+    )
+    usable = [
+        a for a in found["items"]
+        if _kind(a)
+        and not a.get("isTrashed")
+        and a.get("visibility") not in ("hidden", "locked")
+        and (not (since or until) or first <= (_taken_at(a) or "")[:10] <= last)
+    ]
+    here = _here_already(db, usable) if usable else set()
+    items = [
+        {
+            "id": a["id"],
+            "kind": _kind(a),
+            "filename": a.get("originalFileName"),
+            "taken_at": _taken_at(a),
+            "here": a["id"] in here,
+        }
+        for a in usable
+    ]
+    following = found.get("nextPage")
+    return {"items": items, "next": int(following) if following else None}
+
+
+@router.get("/albums")
+def albums(immich: Immich = Depends(own_library)):
+    found = {a["id"]: a for a in immich.json("GET", "/albums", "album.read")}
+    try:  # older versions leave out what others share with you
+        found |= {a["id"]: a for a in immich.json("GET", "/albums", "album.read", params={"shared": "true"})}
+    except HTTPException:
+        pass
+    rows = sorted(found.values(), key=lambda a: a.get("endDate") or a.get("updatedAt") or "", reverse=True)
+    return [{"id": a["id"], "name": a.get("albumName") or "–", "count": a.get("assetCount", 0)} for a in rows]
+
+
+@router.get("/people")
+def people(immich: Immich = Depends(own_library)):
+    found = immich.json("GET", "/people", "person.read", params={"size": 500})
+    return [{"id": p["id"], "name": p["name"]} for p in found["people"] if p.get("name") and not p.get("isHidden")]
+
+
+@router.get("/assets/{asset_id}/thumb")
+def asset_thumb(asset_id: uuid.UUID, immich: Immich = Depends(own_library)):
+    data, kind = immich.picture(f"/assets/{asset_id}/thumbnail", "asset.view", size="thumbnail")
+    if kind not in ("image/jpeg", "image/webp", "image/png"):
+        raise HTTPException(404, "No preview")
+    headers = {**media_store.HEADERS, "Cache-Control": "private, max-age=86400", "Vary": "Cookie"}
+    return Response(data, media_type=kind, headers=headers)
+
+
+# ---------- linking ----------
+
+
+@router.post("/link")
+def link(
+    body: LinkIn,
+    who: Identity = Depends(signed_in),
+    immich: Immich = Depends(own_library),
+    db: Session = Depends(get_db),
+):
+    """Like an upload, but the original stays where it is. Put the returned
+    `uid` into the `media` of a moment or health record."""
+    if body.uid and (known := media_store._find(body.uid, db)):
+        return media_store.media_out(known)
+    asset = immich.json("GET", f"/assets/{body.id}", "asset.read")
+    kind = _kind(asset)
+    if kind is None:
+        raise HTTPException(415, "Only photos and videos can be added")
+    data, _ = immich.picture(f"/assets/{body.id}/thumbnail", "asset.view", size="preview")
+    ext = EXTS.get((asset.get("originalMimeType") or "").lower())
+    if ext is None or media_store.TYPES[ext][0] != kind:
+        ext = "jpg" if kind == "image" else "mp4"  # a RAW photo, say; its preview is a JPEG anyway
+    m = Media(
+        uid=body.uid or new_uid(),
+        kind=kind,
+        mime=media_store.TYPES[ext][1],
+        ext=ext,
+        filename=(asset.get("originalFileName") or "")[:300] or None,
+        size=_size(asset),
+        taken_at=_taken_at(asset),
+        immich_id=str(body.id),
+        immich_account=who.account_id,
+        has_thumb=False,
+        has_view=False,
+    )
+    try:
+        with Image.open(io.BytesIO(data)) as img:
+            m.width, m.height = img.size
+            media_store._save_jpeg(img, media_store.THUMB_SIZE, media_store.thumb_path(m.uid), 82)
+            m.has_thumb = True
+            if kind == "image":
+                media_store._save_jpeg(img, media_store.VIEW_SIZE, media_store.view_path(m.uid), 88)
+                m.has_view = True
+        db.add(m)
+        db.commit()
+    except IntegrityError:  # sent twice at the same moment
+        db.rollback()
+        return media_store.media_out(media_store._get(body.uid, db))
+    except BaseException as err:
+        media_store.delete_files(m)
+        if isinstance(err, (OSError, ValueError)):
+            raise HTTPException(502, "Immich has no preview of this file yet") from err
+        raise
+    return media_store.media_out(m)
+
+
+def _libraries(m: Media, who: Identity, db: Session) -> list[Immich]:
+    """Whose keys may open a linked file: of the person who added it, and when
+    that is gone (or the data came from a backup) anyone's it works with."""
+    url = _value(db, URL_KEY)
+    rows = db.execute(select(Setting).where(Setting.key.startswith(KEY_PREFIX, autoescape=True))).scalars()
+    keys = {int(r.key.removeprefix(KEY_PREFIX)): r.value["value"] for r in rows}
+    first = [i for i in (m.immich_account, who.account_id) if i in keys]
+    return [Immich(url, keys[i]) for i in dict.fromkeys([*first, *keys])] if url else []
+
+
+def original(m: Media, request: Request, download: bool, db: Session) -> Response:
+    """The original, straight through from Immich."""
+    path, permission = f"/assets/{m.immich_id}/original", "asset.download"
+    if m.kind == "video" and not download:
+        path, permission = f"/assets/{m.immich_id}/video/playback", "asset.view"  # in a format browsers play
+    wanted = {"Range": request.headers["range"]} if "range" in request.headers and not download else {}
+    problem = HTTPException(502, "The original is in Immich, which is not connected")
+    for library in _libraries(m, request.state.identity, db):
+        try:
+            res = library.call("GET", path, permission, headers=wanted, stream=True)
+            break
+        except HTTPException as err:
+            problem = err
+    else:
+        raise problem
+    headers = dict(media_store.HEADERS)
+    for name in ("Content-Length", "Content-Range", "Accept-Ranges"):
+        if name in res.headers:
+            headers[name] = res.headers[name]
+    kind = res.headers.get("content-type", "").split(";")[0].strip().lower()
+    if not re.fullmatch(r"(image|video)/[\w.+-]+", kind) or "svg" in kind:
+        kind, download = "application/octet-stream", True
+    if download:
+        name = re.sub(r'[^\w.() -]', "_", m.filename or f"{m.uid}.{m.ext}", flags=re.ASCII)
+        headers["Content-Disposition"] = f'attachment; filename="{name}"'
+
+    def body():
+        with res:
+            yield from res.iter_content(CHUNK)
+
+    return StreamingResponse(body(), status_code=res.status_code, media_type=kind, headers=headers)

@@ -148,6 +148,7 @@ def media_out(m: Media) -> dict:
         "url": base,
         "view_url": f"{base}/view" if m.has_view else base,
         "thumb_url": f"{base}/thumb" if m.has_thumb else None,
+        "immich": m.immich_id is not None,
     }
 
 
@@ -351,6 +352,10 @@ def original(uid: str, request: Request, download: bool = False, db: Session = D
     """The untouched original. Supports byte ranges: Safari refuses to play a
     video without them, and everyone needs them for seeking."""
     m = _get(uid, db)
+    if m.immich_id:
+        from app import immich  # it builds on this module
+
+        return immich.original(m, request, download, db)
     path = original_path(m)
     if not os.path.exists(path):
         raise HTTPException(404, "File is missing on the server")

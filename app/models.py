@@ -260,6 +260,10 @@ class Media(Base):
     has_thumb: Mapped[bool] = mapped_column(Boolean, default=False)
     has_view: Mapped[bool] = mapped_column(Boolean, default=False)
     sort_order: Mapped[int] = mapped_column(Integer, default=0)
+    # a photo that stays in Immich (app/immich.py): its id there, and the account
+    # whose key opens it. Only the previews are stored here.
+    immich_id: Mapped[str | None] = mapped_column(String(36), nullable=True, index=True)
+    immich_account: Mapped[int | None] = mapped_column(Integer, nullable=True)
     created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
     # not attached to anything since then (upload never saved, or removed from
     # its entry); the file is cleaned up after a grace period

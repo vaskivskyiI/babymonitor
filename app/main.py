@@ -13,6 +13,7 @@ from app.auth import router as auth_router
 from app.backup import router as backup_router
 from app.chore_types.base import REGISTRY, load_builtin_types
 from app.db import SessionLocal, init_db
+from app.immich import router as immich_router
 from app.media import router as media_router
 from app.models import ChoreTypeMeta, QuickActionDef
 from app.moments import purge_expired
@@ -35,6 +36,7 @@ app.include_router(api_router)
 app.include_router(push_router)
 app.include_router(moments_router)
 app.include_router(media_router)
+app.include_router(immich_router)
 app.include_router(health_router)
 app.include_router(looking_back_router)
 app.include_router(backup_router)

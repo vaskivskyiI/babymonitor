@@ -272,7 +272,7 @@ function momentIcon(m) {
 }
 
 async function fetchMoments() {
-  [mc.moments, mc.story, mc.miles] = await Promise.all([api("/api/moments"), api("/api/story"), api("/api/milestones")]);
+  [mc.moments, mc.story, mc.miles] = await Promise.all([api("/api/moments"), api("/api/story"), api("/api/milestones"), canEdit() && loadImmich()]);
 }
 
 // After anything changed: refetch and redraw whatever is on screen.
@@ -401,7 +401,7 @@ function renderStory() {
   $("story-head").innerHTML = `
     <div class="story-hero">
       <div class="story-actions"><button type="button" class="btn secondary" id="story-book">📕 ${t("Photo book")}</button>
-      ${canEdit() ? `<button type="button" class="btn secondary" id="story-import">🖼️ ${t("Import photos")}</button>` : ""}</div>
+      ${canEdit() ? `<button type="button" class="btn secondary" id="story-import">🖼️ ${t("Import photos")}</button>${immich.connected ? `<button type="button" class="btn secondary" id="story-immich">${t("Import from Immich")}</button>` : ""}` : ""}</div>
       <h2>${esc(name ? t("{name}'s story").replace("{name}", name) : t("Our story"))}</h2>
       <p>${esc(sub)}</p>
     </div>
@@ -436,6 +436,7 @@ function renderStory() {
     }`;
   const head = $("story-head");
   $("story-book").onclick = openBook;
+  if ($("story-immich")) $("story-immich").onclick = importFromImmich;
   if ($("story-import")) $("story-import").onclick = () => $("import-files").click();
   onAll(head, "[data-view]", (b) => {
     mc.view = b.dataset.view;
@@ -1125,6 +1126,10 @@ function renderDraftFiles() {
     )
     .join("")}
     <button type="button" class="mf-add ${draft.files.length ? "small" : ""}"><span aria-hidden="true">${moment ? "📷" : "📎"}</span>${draft.files.length ? "＋" : t(moment ? "Add photos or videos" : "Add photos or PDFs")}</button>`;
+  if (immich.connected) {
+    box.insertAdjacentHTML("beforeend", `<button type="button" class="mf-add mf-immich ${draft.files.length ? "small" : ""}"><span aria-hidden="true">🖼️</span>${draft.files.length ? "Immich" : t("From Immich")}</button>`);
+    box.querySelector(".mf-immich").onclick = addFromImmich;
+  }
   box.querySelector(".mf-add").onclick = () => input.click();
   box.querySelectorAll(".mf-file").forEach((el) => {
     const f = draft.files.find((x) => String(x.id) === el.dataset.id);
@@ -1165,7 +1170,8 @@ function addFiles(files) {
   for (const file of files) {
     const f = { id: `new${++fileSeq}`, file, name: file.name, isNew: true, progress: 0 };
     f.kind = file.type.startsWith("video/") ? "video" : file.type === "application/pdf" ? "document" : "image";
-    if (f.kind === "image" && /jpeg|png|webp|gif/.test(file.type)) f.thumb = f.preview = URL.createObjectURL(file);
+    if (file.immich) Object.assign(f, { immich: file.immich, thumb: immichThumb(file.immich) });
+    else if (f.kind === "image" && /jpeg|png|webp|gif/.test(file.type)) f.thumb = f.preview = URL.createObjectURL(file);
     d.files.push(f);
     d.dirty = true;
     f.done = uploadChain = uploadChain.then(() => uploadOne(f, d));
@@ -1176,10 +1182,10 @@ function addFiles(files) {
 async function uploadOne(f, d) {
   if (f.dropped) return;
   f.uid ||= newUid(); // ours, so that sending it again never stores it twice
-  if (off.down) return holdUpload(f);
+  if (off.down && !f.immich) return holdUpload(f);
   let out;
   try {
-    out = await sendFile(f, (p) => {
+    out = f.immich ? await linkImmich(f) : await sendFile(f, (p) => {
       f.progress = Math.min(0.99, p);
       const bar = document.querySelector(`.mf-file[data-id="${f.id}"] progress`);
       if (bar) bar.value = f.progress;
@@ -1197,7 +1203,7 @@ async function uploadOne(f, d) {
   if (f.dropped) return dropUpload(f); // removed while the last bytes were on their way
   f.kind = out.kind;
   if (out.thumb_url) f.thumb = out.thumb_url;
-  if (f.kind === "video") f.thumb = (await uploadPoster(f).catch(() => null)) || f.thumb;
+  if (f.kind === "video" && !f.immich) f.thumb = (await uploadPoster(f).catch(() => null)) || f.thumb;
   f.progress = 1;
   suggestDate(out.taken_at?.slice(0, 10), d);
   if (d === draft) renderDraftFiles();

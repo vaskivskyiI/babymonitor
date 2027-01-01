@@ -543,6 +543,9 @@ def delete_account(account_id: int, _: Identity = Depends(admin), db: Session = 
     account = _account(db, account_id)
     _keep_an_admin(db, account)
     _revoke(db, _tokens(db, account.id))
+    from app.immich import forget_account  # it builds on this module
+
+    forget_account(db, account.id)
     db.delete(account)
     db.commit()
     return {"ok": True}

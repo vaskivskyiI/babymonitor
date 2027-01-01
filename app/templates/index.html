@@ -118,6 +118,8 @@
         <div id="people-manager" class="people-manager edit-only"></div>
         <div class="section-heading"><h2 data-i18n="Push notifications">Push notifications</h2></div>
         <div id="push-box" class="push-box"></div>
+        <div class="section-heading edit-only"><h2>Immich</h2></div>
+        <div id="immich-box" class="push-box edit-only"></div>
         <div class="section-heading edit-only"><h2 data-i18n="Your data">Your data</h2></div>
         <div id="data-box" class="push-box edit-only"></div>
       </div>
@@ -203,6 +205,17 @@
     <div id="import-body"></div>
   </div>
 </div>
+<div id="immich-modal-backdrop" class="modal-backdrop hidden">
+  <div class="modal imm-modal" role="dialog" aria-modal="true" aria-labelledby="immich-modal-title">
+    <div class="modal-header">
+      <h2 id="immich-modal-title">Immich</h2>
+      <button id="immich-modal-close" class="icon-btn" type="button" aria-label="Close">✕</button>
+    </div>
+    <div id="immich-filters"></div>
+    <div id="immich-grid" class="imm-grid"></div>
+    <div class="form-actions"><button type="button" class="btn secondary" id="immich-all"></button><button type="button" class="btn" id="immich-add"></button></div>
+  </div>
+</div>
 <input type="file" id="import-files" accept="image/*,video/*,.heic,.heif" multiple hidden>
 
 <div id="lightbox" class="lightbox hidden" role="dialog" aria-modal="true" aria-label="Photo"></div>
@@ -220,6 +233,7 @@
 <script src="/static/look.js?v={{ asset_version }}"></script>
 <script src="/static/book.js?v={{ asset_version }}"></script>
 <script src="/static/import.js?v={{ asset_version }}"></script>
+<script src="/static/immich.js?v={{ asset_version }}"></script>
 <script src="/static/account.js?v={{ asset_version }}"></script>
 </body>
 </html>

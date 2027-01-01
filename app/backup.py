@@ -52,7 +52,7 @@ MAX_IMPORT_BYTES = 500 * 1024**3
 CHUNK = 1024 * 1024
 MEDIA_NAME_RE = re.compile(r"^media/([0-9a-f]{32})\.(?:(thumb|view)\.jpg|([a-z0-9]{2,4}))$")
 # belongs to the server it was made on, not to the child's data
-SKIP_SETTINGS = ("vapid", "push_ack:", "push_notified:")
+SKIP_SETTINGS = ("vapid", "push_ack:", "push_notified:", "immich_")
 
 
 class _Sink:
@@ -141,7 +141,8 @@ def data_summary(db: Session = Depends(get_db)):
         "health": count(select(func.count(HealthRecord.id)).where(HealthRecord.deleted_at.is_(None))),
         "deleted_moments": count(select(func.count(Moment.id)).where(Moment.deleted_at.is_not(None))),
         "files": count(select(func.count(Media.id)).where(or_(Media.moment_id.is_not(None), Media.health_id.is_not(None)))),
-        "file_bytes": count(select(func.sum(Media.size))),
+        "file_bytes": count(select(func.sum(Media.size)).where(Media.immich_id.is_(None))),
+        "immich_files": count(select(func.count(Media.id)).where(Media.immich_id.is_not(None))),
         "free_bytes": shutil.disk_usage(MEDIA_DIR).free,
     }
 
@@ -421,12 +422,16 @@ def _merge_media(
             kind=kind,
             mime=mime,
             **owner,
+            immich_id=r.get("immich_id"),  # whose key opens it is settled by trying
             created_at=_dt(r["created_at"]),
             detached_at=None,
         )
         base = f"media/{r['uid']}"
-        if zf is None or not _extract(zf, f"{base}.{r['ext']}", original_path(row), new_files):
+        if not row.immich_id and (zf is None or not _extract(zf, f"{base}.{r['ext']}", original_path(row), new_files)):
             added["missing_files"] += 1  # a bare .db has no photos in it
+            continue
+        if zf is None:  # linked to Immich, without its previews
+            added["missing_files"] += 1
             continue
         row.has_thumb = _extract(zf, f"{base}.thumb.jpg", thumb_path(row.uid), new_files)
         row.has_view = _extract(zf, f"{base}.view.jpg", view_path(row.uid), new_files)

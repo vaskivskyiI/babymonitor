@@ -133,8 +133,9 @@ const isPicture = (f) => (f.type.startsWith("image/") && !/svg/.test(f.type)) ||
 
 const importOpen = () => !$("import-modal-backdrop").classList.contains("hidden");
 
-async function startImport(files) {
-  if (!files.length) return;
+// `linked`: photos chosen in Immich instead of files from this device
+async function startImport(files, linked = []) {
+  if (!files.length && !linked.length) return;
   Object.assign(imp, { groups: [], running: true, stop: false, child: state.child, note: "", saved: 0, savedFiles: 0, failed: [] });
   $("import-modal-title").textContent = fill("Import photos for {name}", { name: childName(imp.child) });
   $("import-modal-backdrop").classList.remove("hidden");
@@ -153,13 +154,20 @@ async function startImport(files) {
       fresh.push(...part.filter((_, k) => !here.has(k)));
     }
     const groups = new Map();
+    const put = (day, sure, f) => {
+      const key = `${day}${sure}`;
+      if (!groups.has(key)) groups.set(key, { uid: newUid(), day, sure, title: "", on: true, files: [] });
+      groups.get(key).files.push({ uid: newUid(), ...f });
+    };
+    for (const x of linked) {
+      const day = (x.taken_at || "").slice(0, 10);
+      put(day <= todayIso() ? day : "", !!day && day <= todayIso(), { immich: x.id, name: x.filename || "", kind: x.kind });
+    }
     for (const [i, file] of fresh.entries()) {
       if (imp.stop) return;
       if (i % 10 === 0) body.innerHTML = `<p class="muted-note" role="status">${fill("Reading the dates… {n} of {all}", { n: i + 1, all: fresh.length })}</p>`;
       const { day, sure } = await takenOn(file);
-      const key = `${day}${sure}`;
-      if (!groups.has(key)) groups.set(key, { uid: newUid(), day, sure, title: "", on: true, files: [] });
-      groups.get(key).files.push({ file, name: file.name, uid: newUid(), kind: isVideo(file) ? "video" : "image" });
+      put(day, sure, { file, name: file.name, kind: isVideo(file) ? "video" : "image" });
     }
     // the ones to check come first
     imp.groups = [...groups.values()].sort((a, b) => a.sure - b.sure || a.day.localeCompare(b.day));
@@ -170,11 +178,11 @@ async function startImport(files) {
     imp.running = false;
   }
   const facts = [
-    fill("Photos and videos: {n}, days: {days}.", { n: fresh.length, days: imp.groups.length }),
+    fill("Photos and videos: {n}, days: {days}.", { n: fresh.length + linked.length, days: imp.groups.length }),
     once.length > fresh.length && fill("Already here, left out: {n}.", { n: once.length - fresh.length }),
     other && fill("Not a photo or video, left out: {n}.", { n: other }),
   ];
-  if (fresh.length) imp.note = facts.filter(Boolean).join(" ");
+  if (fresh.length + linked.length) imp.note = facts.filter(Boolean).join(" ");
   else imp.note = t(once.length ? "Everything you chose is already here." : "There is no photo or video among these files.");
   renderImport();
 }
@@ -259,7 +267,12 @@ const previewWhenSeen = new IntersectionObserver((entries) => {
     if (!e.isIntersecting) continue;
     previewWhenSeen.unobserve(e.target);
     const f = imp.groups.flatMap((g) => g.files).find((x) => x.uid === e.target.dataset.file);
-    if (f?.kind === "image") previewChain = previewChain.then(() => drawPreview(e.target, f)).catch(() => {}); // not every browser can show HEIC
+    if (f?.immich) {
+      const img = new Image();
+      img.alt = "";
+      img.src = immichThumb(f.immich);
+      img.onload = () => e.target.querySelector(".tile-file")?.replaceWith(img);
+    } else if (f?.kind === "image") previewChain = previewChain.then(() => drawPreview(e.target, f)).catch(() => {}); // not every browser can show HEIC
   }
 });
 let previewChain = Promise.resolve();
@@ -300,11 +313,12 @@ async function runImport() {
         $("import-step").textContent = fill("Uploading {n} of {all}…", { n: n + 1, all });
         if (!f.sent && !f.bad) {
           try {
-            await sendFile(f, (p) => ($("import-progress").value = n + p));
+            if (f.immich) await linkImmich(f);
+            else await sendFile(f, (p) => ($("import-progress").value = n + p));
             f.sent = true;
-            if (f.kind === "video") await uploadPoster(f).catch(() => null);
+            if (f.kind === "video" && !f.immich) await uploadPoster(f).catch(() => null);
           } catch (err) {
-            if (err.offline || err.status === 401) throw err;
+            if (err.offline || off.down || err.status === 401 || (f.immich && err.status === 502)) throw err; // not about this file
             f.bad = true;
             imp.failed.push(`${f.name} (${err.message})`);
           }
@@ -328,7 +342,7 @@ async function runImport() {
       imp.savedFiles += media.length;
     }
   } catch (err) {
-    if (err.offline) lostIt = true;
+    if (err.offline || off.down) lostIt = true;
     else failed(err);
     imp.stop = true;
   }
