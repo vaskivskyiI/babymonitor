@@ -10,8 +10,9 @@ from datetime import date as date_type  # the models below have a field called `
 from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from sqlalchemy import func, or_, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app import health
@@ -32,6 +33,8 @@ TIME_RE = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
 
 
 class MomentIn(BaseModel):
+    # made up by the sender: sending the same one again adds nothing
+    uid: Optional[str] = Field(default=None, pattern="^[0-9a-f]{32}$")
     kind: str = "memory"
     catalog_key: Optional[str] = None
     category: Optional[str] = None
@@ -148,6 +151,10 @@ def _recorded(db: Session, child_id: int, key: str, other_than: int | None = Non
     return db.execute(stmt).scalars().first()
 
 
+def _sent_before(db: Session, uid: str) -> Moment | None:
+    return db.execute(select(Moment).where(Moment.uid == uid)).scalars().first()
+
+
 @router.get("/moments")
 def list_moments(
     kind: str | None = None,
@@ -172,6 +179,8 @@ def list_moments(
 
 @router.post("/moments")
 def create_moment(body: MomentIn, db: Session = Depends(get_db)):
+    if body.uid and (known := _sent_before(db, body.uid)):
+        return _outs(db, [known])[0]
     m = Moment(
         child_id=current_child(db).id,
         kind="milestone" if body.catalog_key else body.kind,
@@ -185,6 +194,7 @@ def create_moment(body: MomentIn, db: Session = Depends(get_db)):
         date_precision=body.date_precision,
         favorite=body.favorite,
         person_id=body.person_id,
+        **({"uid": body.uid} if body.uid else {}),
     )
     _validate(m)
     if not (m.catalog_key or m.title or m.story or body.media):
@@ -192,7 +202,13 @@ def create_moment(body: MomentIn, db: Session = Depends(get_db)):
     if m.catalog_key and _recorded(db, m.child_id, m.catalog_key):
         raise HTTPException(409, "This milestone is already recorded")
     db.add(m)
-    db.flush()
+    try:
+        db.flush()
+    except IntegrityError:  # the same one, sent twice at the same moment
+        db.rollback()
+        if known := _sent_before(db, body.uid):
+            return _outs(db, [known])[0]
+        raise
     media_store.sync_attached(db, "moment_id", m.id, body.media)
     db.commit()
     return _outs(db, [m])[0]

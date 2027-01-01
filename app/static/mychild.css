@@ -432,8 +432,19 @@ button.h-open { cursor: pointer; }
 .sib-table thead th { font-weight: 700; }
 
 /* ---------- photo book ---------- */
-.story-hero { position: relative; }
-.story-book { float: right; margin-left: 0.8rem; }
+.story-hero { display: flow-root; }
+.story-actions { float: right; display: flex; flex-direction: column; gap: 0.4rem; margin-left: 0.8rem; }
+.mf-held { position: absolute; left: 4px; bottom: 4px; background: var(--surface); border-radius: 8px; padding: 0 4px; }
+.imp-day { border-top: 1px solid var(--border); padding: 0.9rem 0 0.2rem; }
+.imp-day.off > :not(.imp-head) { opacity: 0.4; }
+.imp-head { display: flex; align-items: center; gap: 0.6rem; margin-bottom: 0.5rem; }
+.imp-head [type="checkbox"] { width: 24px; height: 24px; flex: none; accent-color: var(--primary); }
+.imp-head [type="date"] { flex: 0 1 11rem; min-width: 0; }
+.imp-head small { color: var(--muted); }
+.imp-day > [type="text"] { width: 100%; margin-bottom: 0.5rem; }
+.imp-day canvas { width: 100%; height: 100%; object-fit: cover; }
+#import-progress { width: 100%; accent-color: var(--primary); }
+.field-help.bad { color: var(--danger); overflow-wrap: anywhere; }
 .ms-several { margin: 0 0 0.7rem; }
 .sheet-bar label { white-space: nowrap; }
 .sheet-bar small { flex-basis: 100%; text-align: center; color: var(--muted); }

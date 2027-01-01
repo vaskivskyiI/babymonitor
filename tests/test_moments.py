@@ -173,3 +173,37 @@ def test_month_arithmetic(client):
         day = born + timedelta(days=i)
         n = age_in_months(born, day)
         assert add_months(born, n) <= day < add_months(born, n + 1)
+
+
+def test_sending_a_photo_and_a_moment_again_adds_nothing(client):
+    c, fid, mid = client, "a" * 32, "b" * 32
+    headers = {"X-Filename": "IMG_1.jpg", "X-Upload-Id": fid}
+    body = jpeg("2024:05:03 10:11:12")
+    assert c.get(f"/api/media/{fid}/info").status_code == 404
+    first = c.post("/api/media", content=body, headers=headers).json()
+    again = c.post("/api/media", content=body, headers=headers)
+    assert again.status_code == 200 and again.json() == first and first["uid"] == fid
+    assert first["taken_at"] == "2024-05-03T10:11"
+    assert c.get(f"/api/media/{fid}/info").json() == first
+    assert not list((c.folder / "media").glob("*.part"))
+    bad = {**headers, "X-Upload-Id": "../../x"}
+    assert c.post("/api/media", content=body, headers=bad).status_code == 400
+
+    moment = {"uid": mid, "date": "2024-05-03", "media": [fid]}
+    one = c.post("/api/moments", json=moment).json()
+    two = c.post("/api/moments", json=moment).json()
+    assert one["id"] == two["id"] and one["uid"] == mid
+    assert len(c.get("/api/moments").json()) == 1 and len(two["media"]) == 1
+    assert c.post("/api/moments", json={**moment, "uid": "nope"}).status_code == 422
+
+
+def test_known_files(client):
+    c = client
+    body = jpeg()
+    f = upload(c, body, "IMG_2.jpg").json()
+    ask = {"files": [{"name": "IMG_2.jpg", "size": len(body)}, {"name": "IMG_2.jpg", "size": 5}, {"name": "x.jpg", "size": len(body)}]}
+    assert c.post("/api/media/known", json=ask).json() == {"known": []}  # uploaded, never saved
+    m = c.post("/api/moments", json={"title": "x", "media": [f["uid"]]}).json()
+    assert c.post("/api/media/known", json=ask).json() == {"known": [0]}
+    c.delete(f"/api/moments/{m['id']}")
+    assert c.post("/api/media/known", json=ask).json() == {"known": []}

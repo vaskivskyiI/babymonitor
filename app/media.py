@@ -17,11 +17,13 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse, Response, StreamingResponse
 from PIL import Image, ImageOps
-from sqlalchemy import select
+from pydantic import BaseModel, Field
+from sqlalchemy import or_, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.db import MEDIA_DIR, get_db
-from app.models import Media, new_uid, utcnow
+from app.models import HealthRecord, Media, Moment, new_uid, utcnow
 
 try:  # iPhone photos; without it they're stored fine, just not previewed
     from pillow_heif import register_heif_opener
@@ -187,10 +189,17 @@ def require_filename(request: Request) -> str:
 
 @router.post("")
 async def upload(request: Request, db: Session = Depends(get_db)):
+    """`X-Upload-Id` (32 hex digits, made up by the sender) becomes the file's
+    uid, so a phone that doesn't know whether a file arrived can send it again."""
     filename = require_filename(request)
-    uid = new_uid()
-    tmp = os.path.join(MEDIA_DIR, f"{uid}.part")
+    uid = request.headers.get("x-upload-id") or new_uid()
+    if not UID_RE.match(uid):
+        raise HTTPException(400, "X-Upload-Id must be 32 hex digits")
+    tmp = os.path.join(MEDIA_DIR, f"{uid}.{new_uid()}.part")
     size = await stream_to_file(request, tmp, MAX_UPLOAD_BYTES)
+    if known := _find(uid, db):
+        os.remove(tmp)
+        return media_out(known)
     try:
         with open(tmp, "rb") as f:
             ext = sniff_ext(f.read(16))
@@ -214,13 +223,49 @@ async def upload(request: Request, db: Session = Depends(get_db)):
 
     try:
         return await run_in_threadpool(finish)
+    except IntegrityError:  # arrived twice at the same moment; the files are the same
+        db.rollback()
+        return media_out(_get(uid, db))
     except BaseException:
         delete_files(m)
         raise
 
 
+class FileName(BaseModel):
+    name: str = Field(max_length=300)
+    size: int
+
+
+class KnownIn(BaseModel):
+    files: list[FileName] = Field(max_length=5000)
+
+
+@router.post("/known")
+def known_files(body: KnownIn, db: Session = Depends(get_db)):
+    """Which of these files (by name and exact size) are in a moment or health
+    record already - so importing a folder again adds only what is new. Gives
+    their positions in the list."""
+    rows = db.execute(
+        select(Media.filename, Media.size)
+        .outerjoin(Moment, Moment.id == Media.moment_id)
+        .outerjoin(HealthRecord, HealthRecord.id == Media.health_id)
+        .where(
+            or_(
+                Media.moment_id.is_not(None) & Moment.deleted_at.is_(None),
+                Media.health_id.is_not(None) & HealthRecord.deleted_at.is_(None),
+            )
+        )
+    )
+    have = {(name, size) for name, size in rows}
+    return {"known": [i for i, f in enumerate(body.files) if (f.name, f.size) in have]}
+
+
+def _find(uid: str, db: Session) -> Media | None:
+    return db.execute(select(Media).where(Media.uid == uid)).scalars().first()
+
+
 def _get(uid: str, db: Session) -> Media:
-    m = db.execute(select(Media).where(Media.uid == uid)).scalars().first() if UID_RE.match(uid) else None
+    m = _find(uid, db) if UID_RE.match(uid) else None
     if m is None:
         raise HTTPException(404, "File not found")
     return m
@@ -322,6 +367,12 @@ def original(uid: str, request: Request, download: bool = False, db: Session = D
     headers["Content-Range"] = f"bytes {start}-{end}/{size}"
     headers["Content-Length"] = str(end - start + 1)
     return StreamingResponse(_file_slice(path, start, end), status_code=206, media_type=m.mime, headers=headers)
+
+
+@router.get("/{uid}/info")
+def info(uid: str, db: Session = Depends(get_db)) -> dict:
+    """Has this upload arrived?"""
+    return media_out(_get(uid, db))
 
 
 @router.get("/{uid}/thumb")

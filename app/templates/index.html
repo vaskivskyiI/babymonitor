@@ -194,6 +194,17 @@
   </div>
 </div>
 
+<div id="import-modal-backdrop" class="modal-backdrop hidden">
+  <div class="modal moment-modal" role="dialog" aria-modal="true" aria-labelledby="import-modal-title">
+    <div class="modal-header">
+      <h2 id="import-modal-title"></h2>
+      <button id="import-modal-close" class="icon-btn" type="button" aria-label="Close">✕</button>
+    </div>
+    <div id="import-body"></div>
+  </div>
+</div>
+<input type="file" id="import-files" accept="image/*,video/*,.heic,.heif" multiple hidden>
+
 <div id="lightbox" class="lightbox hidden" role="dialog" aria-modal="true" aria-label="Photo"></div>
 
 <div id="print-sheet" class="print-sheet hidden" role="dialog" aria-modal="true"></div>
@@ -208,6 +219,7 @@
 <script src="/static/summary.js?v={{ asset_version }}"></script>
 <script src="/static/look.js?v={{ asset_version }}"></script>
 <script src="/static/book.js?v={{ asset_version }}"></script>
+<script src="/static/import.js?v={{ asset_version }}"></script>
 <script src="/static/account.js?v={{ asset_version }}"></script>
 </body>
 </html>

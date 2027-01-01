@@ -256,6 +256,8 @@ const birthIso = () => mc.story?.birth_date || state.profile?.birth_date || null
 const typicalByKey = () => Object.fromEntries((mc.miles?.typical || []).map((x) => [x.key, x]));
 const typicalTitle = (x) => (state.lang === "uk" ? x.uk : x.en);
 
+const momentById = (id) => mc.moments.find((m) => String(m.id) === String(id)); // one kept on this phone has no number yet
+
 function momentTitle(m) {
   if (m.title) return m.title;
   const typical = m.catalog_key && typicalByKey()[m.catalog_key];
@@ -323,7 +325,7 @@ function tileHtml(f, alt, more = 0) {
 function momentCardHtml(m) {
   const shown = m.media.slice(0, 4);
   const age = ageText(birthIso(), m.date, m.date_precision);
-  const meta = [dateText(m), age, m.place ? `📍 ${m.place}` : "", m.person_name || ""].filter(Boolean).map(esc).join(" · ");
+  const meta = [dateText(m), age, m.place ? `📍 ${m.place}` : "", m.person_name || "", m.pending ? `📴 ${t("not sent yet")}` : ""].filter(Boolean).map(esc).join(" · ");
   const title = momentTitle(m);
   const ratio = shown.length === 1 && shown[0].width && shown[0].height ? shown[0].width / shown[0].height : null;
   return `<article class="moment kind-${m.kind}" data-moment="${m.id}">
@@ -353,7 +355,7 @@ function momentCardHtml(m) {
 
 function bindMomentCards(root) {
   root.querySelectorAll("[data-moment]").forEach((el) => {
-    const m = mc.moments.find((x) => x.id === Number(el.dataset.moment));
+    const m = momentById(el.dataset.moment);
     if (!m) return;
     el.querySelector(".edit-moment-btn")?.addEventListener("click", () => openMomentForm(m));
     el.querySelector(".fav-btn")?.addEventListener("click", async () => {
@@ -398,7 +400,8 @@ function renderStory() {
   const sub = [birth ? ageText(birth, todayIso()) : "", nMoments(mc.moments.length), photos ? nFiles(photos) : ""].filter(Boolean).join(" · ");
   $("story-head").innerHTML = `
     <div class="story-hero">
-      <button type="button" class="btn secondary story-book" id="story-book">📕 ${t("Photo book")}</button>
+      <div class="story-actions"><button type="button" class="btn secondary" id="story-book">📕 ${t("Photo book")}</button>
+      ${canEdit() ? `<button type="button" class="btn secondary" id="story-import">🖼️ ${t("Import photos")}</button>` : ""}</div>
       <h2>${esc(name ? t("{name}'s story").replace("{name}", name) : t("Our story"))}</h2>
       <p>${esc(sub)}</p>
     </div>
@@ -433,6 +436,7 @@ function renderStory() {
     }`;
   const head = $("story-head");
   $("story-book").onclick = openBook;
+  if ($("story-import")) $("story-import").onclick = () => $("import-files").click();
   onAll(head, "[data-view]", (b) => {
     mc.view = b.dataset.view;
     setCookie("mc_view", mc.view);
@@ -867,7 +871,7 @@ function renderMilestones() {
 }
 
 function bindMilestoneRows(root) {
-  onAll(root, "[data-open]", (b) => openMomentForm(mc.moments.find((m) => m.id === Number(b.dataset.open))));
+  onAll(root, "[data-open]", (b) => openMomentForm(momentById(b.dataset.open)));
   root.querySelectorAll("[data-key]").forEach((row) => {
     const x = typicalByKey()[row.dataset.key];
     const setHidden = async (hidden) => {
@@ -904,7 +908,7 @@ async function quickRecord(x) {
       body: JSON.stringify({ catalog_key: x.key, date: isoDay(d), date_precision: choice === "unknown" ? "unknown" : "day", person_id: currentPersonId() }),
     });
     await momentsChanged();
-    actionToast(`${x.icon} ${t("Recorded!")}`, t("Add photo or details"), () => openMomentForm(mc.moments.find((o) => o.id === m.id)));
+    actionToast(`${x.icon} ${t("Recorded!")}`, t("Add photo or details"), () => openMomentForm(momentById(m.id)));
   } catch (err) {
     failed(err);
   }
@@ -980,7 +984,7 @@ document.addEventListener("click", (e) => {
 // {id, file?, uid?, kind, thumb?, name, progress, error, isNew}
 let draft = null;
 
-const draftFiles = (media) => media.map((f) => ({ id: f.uid, uid: f.uid, kind: f.kind, thumb: f.thumb_url, name: f.filename, progress: 1 }));
+const draftFiles = (media) => media.map((f) => ({ id: f.uid, uid: f.uid, kind: f.kind, thumb: f.thumb_url, name: f.filename, progress: 1, kept: f.kept }));
 
 // What a viewer gets instead of the form: the moment itself.
 function showMoment(m) {
@@ -1113,7 +1117,7 @@ function renderDraftFiles() {
     .map(
       (f, i) => `<div class="mf-file ${f.error ? "bad" : ""}" data-id="${f.id}">
       ${f.thumb ? `<img src="${f.thumb}" alt="${esc(f.name || "")}">` : `<span class="tile-file">${f.kind === "document" ? "📄" : f.kind === "video" ? "🎞️" : "🖼️"}<small>${esc(f.name || "")}</small></span>`}
-      ${f.error ? `<span class="mf-err">${esc(f.error)}</span>` : f.progress < 1 ? `<progress max="1" value="${f.progress}" aria-label="${t("Uploading…")}"></progress>` : ""}
+      ${f.error ? `<span class="mf-err">${esc(f.error)}</span>` : f.held ? `<span class="mf-held" title="${t("Kept on this phone until there is a connection")}">📴</span>` : f.progress < 1 ? `<progress max="1" value="${f.progress}" aria-label="${t("Uploading…")}"></progress>` : ""}
       ${moment && i === 0 && draft.files.length > 1 ? `<span class="mf-cover">${t("Cover")}</span>` : ""}
       ${moment && i > 0 ? `<button type="button" class="mf-first" title="${t("Make this the cover")}" aria-label="${t("Make this the cover")}">⇤</button>` : ""}
       <button type="button" class="mf-remove" title="${t("Remove")}" aria-label="${t("Remove")}">✕</button>
@@ -1145,7 +1149,7 @@ function dropUpload(f) {
   f.dropped = true;
   f.xhr?.abort();
   if (f.preview) URL.revokeObjectURL(f.preview);
-  if (f.isNew && f.uid) api(`/api/media/${f.uid}`, { method: "DELETE" }).catch(() => {});
+  if (f.isNew && f.sent) api(`/api/media/${f.uid}`, { method: "DELETE" }).catch(() => {});
 }
 
 function closeDraftUploads() {
@@ -1169,56 +1173,95 @@ function addFiles(files) {
   renderDraftFiles();
 }
 
-function uploadOne(f, d) {
+async function uploadOne(f, d) {
   if (f.dropped) return;
-  return new Promise((resolve) => {
+  f.uid ||= newUid(); // ours, so that sending it again never stores it twice
+  if (off.down) return holdUpload(f);
+  let out;
+  try {
+    out = await sendFile(f, (p) => {
+      f.progress = Math.min(0.99, p);
+      const bar = document.querySelector(`.mf-file[data-id="${f.id}"] progress`);
+      if (bar) bar.value = f.progress;
+    });
+  } catch (err) {
+    if (f.dropped) return;
+    if (err.offline) {
+      lost();
+      return holdUpload(f);
+    }
+    f.error = err.message;
+    return renderDraftFiles();
+  }
+  f.sent = true;
+  if (f.dropped) return dropUpload(f); // removed while the last bytes were on their way
+  f.kind = out.kind;
+  if (out.thumb_url) f.thumb = out.thumb_url;
+  if (f.kind === "video") f.thumb = (await uploadPoster(f).catch(() => null)) || f.thumb;
+  f.progress = 1;
+  suggestDate(out.taken_at?.slice(0, 10), d);
+  if (d === draft) renderDraftFiles();
+}
+
+// No connection: the file waits with the moment it belongs to (offline.js).
+async function holdUpload(f) {
+  const d = draft;
+  f.held = true;
+  renderDraftFiles();
+  const { day, sure } = await takenOn(f.file);
+  if (sure) suggestDate(day, d);
+}
+
+const UPLOAD_STALLED_MS = 30000;
+const UPLOAD_ANSWER_MS = 180000; // previews of a huge photo take the server a moment
+
+// One file ({file, name, uid}) to the server; `onProgress` gets 0…1.
+function sendFile(f, onProgress = () => {}) {
+  return new Promise((resolve, reject) => {
     const xhr = (f.xhr = new XMLHttpRequest()); // fetch() can't report upload progress
-    const fail = (msg) => {
-      if (!f.dropped) f.error = msg || t("Could not upload");
-      renderDraftFiles();
-      resolve();
+    let timer;
+    const fail = (message, extra) => {
+      clearTimeout(timer);
+      reject(Object.assign(new Error(message || t("Could not upload")), extra));
+    };
+    const unreachable = () => fail(t("Could not reach the server."), { offline: true, file: true });
+    const patience = (ms) => {
+      clearTimeout(timer);
+      timer = setTimeout(() => {
+        unreachable();
+        xhr.abort();
+      }, ms);
     };
     xhr.open("POST", "/api/media");
     xhr.setRequestHeader("X-Requested-With", "MyChild");
     xhr.setRequestHeader("X-Filename", encodeURIComponent(f.name || "file"));
+    xhr.setRequestHeader("X-Upload-Id", f.uid);
     xhr.upload.onprogress = (e) => {
-      if (!e.lengthComputable) return;
-      f.progress = Math.min(0.99, e.loaded / e.total);
-      const bar = document.querySelector(`.mf-file[data-id="${f.id}"] progress`);
-      if (bar) bar.value = f.progress;
+      patience(UPLOAD_STALLED_MS);
+      if (e.lengthComputable) onProgress(e.loaded / e.total);
     };
-    xhr.onerror = xhr.onabort = () => fail();
-    xhr.onload = async () => {
+    xhr.upload.onload = () => patience(UPLOAD_ANSWER_MS);
+    xhr.onerror = xhr.onabort = unreachable;
+    xhr.onload = () => {
       let out;
       try {
         out = JSON.parse(xhr.responseText);
       } catch (e) {
-        return fail();
+        return [502, 503, 504].includes(xhr.status) ? unreachable() : fail("", { status: xhr.status });
       }
       if (xhr.status === 401) sessionEnded();
-      if (xhr.status !== 200) return fail(typeof out.detail === "string" ? out.detail : "");
-      f.uid = out.uid;
-      if (f.dropped) {
-        dropUpload(f); // removed while the last bytes were on their way
-        return resolve();
-      }
-      f.kind = out.kind;
-      if (out.thumb_url) f.thumb = out.thumb_url;
-      if (f.kind === "video") f.thumb = (await uploadPoster(f).catch(() => null)) || f.thumb;
-      f.progress = 1;
-      suggestDate(out, d);
-      if (d === draft) renderDraftFiles();
-      resolve();
+      if (xhr.status !== 200) return fail(typeof out.detail === "string" ? out.detail : "", { status: xhr.status });
+      clearTimeout(timer);
+      resolve(out);
     };
+    patience(UPLOAD_STALLED_MS);
     xhr.send(f.file);
   });
 }
 
 // Use the photo's own date until the user picks one.
-function suggestDate(out, d) {
-  if (d !== draft || d.pre !== "mf" || d.dateTouched || !out.taken_at) return;
-  const day = out.taken_at.slice(0, 10);
-  if (day > todayIso()) return;
+function suggestDate(day, d) {
+  if (!d || d !== draft || d.pre !== "mf" || d.dateTouched || !day || day > todayIso()) return;
   d.dateTouched = true;
   if ($("mf-date").value === day) return;
   $("mf-date").value = day;
@@ -1261,12 +1304,20 @@ async function uploadPoster(f) {
 
 // Waits for the form's uploads and gives the ids of its files; null when the
 // form was closed meanwhile or something failed and it should not be saved.
-async function draftMedia(d, btn) {
-  if (d.files.some((f) => f.isNew && f.progress < 1 && !f.error)) {
+// Files that can't be sent now are included only if they may wait (`canWait`).
+async function draftMedia(d, btn, canWait = false) {
+  if (!off.down)
+    for (const f of d.files.filter((x) => x.held)) {
+      f.held = false;
+      f.progress = 0;
+      f.done = uploadChain = uploadChain.then(() => uploadOne(f, d));
+    }
+  if (d.files.some((f) => f.isNew && f.progress < 1 && !f.error && !f.held)) {
     btn.textContent = t("Uploading…");
     await Promise.all(d.files.map((f) => f.done));
     if (d !== draft) return null;
   }
+  if (!canWait && d.files.some((f) => f.held)) throw new Error(t("No connection. This can't be saved right now."));
   if (d.files.some((f) => f.error) && !confirm(t("Some files did not upload. Save without them?"))) return null;
   return d.files.filter((f) => f.uid && !f.error).map((f) => f.uid);
 }
@@ -1304,8 +1355,15 @@ async function saveMoment() {
   const btn = $("mf-save");
   btn.disabled = true;
   try {
-    payload.media = await draftMedia(d, btn);
+    const canWait = !d.moment || !!d.moment.pending;
+    payload.media = await draftMedia(d, btn, canWait);
     if (!payload.media) return;
+    if (canWait) {
+      // offline.js needs to know which of them still have to be sent
+      const files = d.files.filter((f) => payload.media.includes(f.uid));
+      await keepFiles(files.filter((f) => f.held));
+      payload.files = files.map((f) => ({ uid: f.uid, name: f.name, kind: f.kind, sent: !f.held && !f.kept }));
+    }
     if (d.moment) await api(`/api/moments/${d.moment.id}`, { method: "PUT", body: JSON.stringify(payload) });
     else await api("/api/moments", { method: "POST", body: JSON.stringify({ ...payload, catalog_key: typical || null }) });
     draftSaved(d);
@@ -1399,7 +1457,7 @@ function renderLightbox() {
     ${viewer.i < viewer.items.length - 1 ? `<button type="button" class="lb-btn lb-next" aria-label="${t("Next")}">›</button>` : ""}
     <div class="lb-caption"><div><strong>${esc(title)}</strong><span>${esc(sub)}</span></div>
       <button type="button" class="lb-link lb-open">${t(moment ? "Open moment" : "Open record")}</button>
-      <a class="lb-link" href="${file.url}?download=true" download>${t("Download original")}</a></div>`;
+      <a class="lb-link" href="${file.url}${file.kept ? "" : "?download=true"}" download>${t("Download original")}</a></div>`;
   box.querySelector(".lb-close").onclick = closeLightbox;
   box.querySelector(".lb-prev")?.addEventListener("click", () => stepLightbox(-1));
   box.querySelector(".lb-next")?.addEventListener("click", () => stepLightbox(1));

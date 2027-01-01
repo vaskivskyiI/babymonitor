@@ -31,6 +31,13 @@ so updating in place keeps working - see [Upgrading](#upgrading-from-baby-monito
   age, **photos**, and a **calendar** where each day shows its moments and its
   diary entries. Filter by kind, favorites or text. Diary data becomes part of
   it: monthly totals, firsts, the longest sleep, birth weight doubled, ...
+- **Import photos** (on the Story page): choose many old photos and videos at
+  once. They are sorted into days by the date they were taken (from the picture
+  or video itself, else from the file name), and each day becomes one moment.
+  Check the dates, add titles and leave things out before anything is uploaded;
+  doubtful dates are marked and come first. After an interruption press
+  *Continue*, or choose the same files again: what is here already is skipped
+  (recognized by file name and size).
 - **Siblings** (with two or more children): pick an age and see everybody's
   photos, weight, height and head size at that age side by side, the growth
   curves by age, and when each did something for the first time.
@@ -159,10 +166,13 @@ it asks for one, or add the header shown below to your own `rest` sensors.
 ## Without a connection
 
 If the server can't be reached, the app keeps showing what it last knew and
-says so at the top. Diary entries, changes to them, medicine doses and
-temperatures are kept on the phone and sent by themselves once the server
-answers again, never twice. *Show* in the bar lists what is waiting. Anything
-else (photos, moments, settings) needs the connection. Before giving a medicine,
+says so at the top. Diary entries, changes to them, medicine doses,
+temperatures and new moments with their photos and videos are kept on the phone
+and sent by themselves once the server answers again, never twice. Waiting
+moments can be edited or deleted like any other. *Show* in the bar lists what is
+waiting. Anything else (changing older moments, other health records, settings)
+needs the connection. Keep the originals on the phone until they are sent:
+clearing the browser's data also clears what is waiting. Before giving a medicine,
 remember that doses others gave meanwhile aren't shown.
 
 Opening the app while offline works only over **HTTPS** (or on localhost),
@@ -773,7 +783,9 @@ Interactive OpenAPI docs are available at `/docs` (after signing in).
 | GET / POST | `/api/moments` | List (`kind`, `since`, `until`, `deleted`) / create; `{"catalog_key": "walks"}` records a typical milestone today |
 | GET / PUT / DELETE | `/api/moments/{id}` | Read, change the fields sent, delete (restorable) |
 | POST | `/api/moments/{id}/restore` | Undo a delete |
-| POST | `/api/media` | Upload: raw file as body, `X-Filename` header; use the returned `uid` in a moment's `media` list |
+| POST | `/api/media` | Upload: raw file as body, `X-Filename` header; use the returned `uid` in a moment's `media` list. With your own `X-Upload-Id` (32 hex digits) sending it again stores nothing twice; `uid` does the same for a moment |
+| GET | `/api/media/{uid}/info` | Has an upload arrived? |
+| POST | `/api/media/known` | `{"files": [{"name", "size"}]}` - positions of those that are in a saved entry already |
 | GET | `/api/media/{uid}`, `/view`, `/thumb` | Original, screen-sized copy, thumbnail |
 | GET | `/api/story`, `/api/calendar?year=&month=` | Monthly chapters and highlights; entries per day |
 | GET / POST | `/api/backup`, `/api/import` | Full zip; import a zip or old database (raw body, `X-Filename` header) |
