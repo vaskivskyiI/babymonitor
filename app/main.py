@@ -27,6 +27,9 @@ from app.health import router as health_router
 from app.merge_kinds import router as merge_kinds_router
 from app.products_api import router as products_router
 from app.looking_back import router as looking_back_router
+from app.restore import clean_up
+from app.restore import router as restore_router
+from app.totals import router as totals_router
 from app.traditions import router as traditions_router
 from app.push import ensure_vapid_keys, reminder_loop
 from app.push import router as push_router
@@ -55,6 +58,8 @@ app.include_router(products_router)
 app.include_router(looking_back_router)
 app.include_router(traditions_router)
 app.include_router(backup_router)
+app.include_router(restore_router)
+app.include_router(totals_router)
 app.mount("/static", StaticFiles(directory="app/static"), name="static")
 templates = Jinja2Templates(directory="app/templates")
 
@@ -124,6 +129,7 @@ def _purge() -> None:
         purge_expired(db)
     finally:
         db.close()
+    clean_up()
 
 
 async def _purge_loop() -> None:
@@ -135,12 +141,17 @@ async def _purge_loop() -> None:
         await asyncio.sleep(24 * 3600)
 
 
-@app.on_event("startup")
-async def on_startup():
+def prepare_database() -> None:
+    """At the start, and after another database took this one's place."""
     init_db()
     _seed_chore_type_order()
     _seed_feeding_quick_actions()
     ensure_vapid_keys()
+
+
+@app.on_event("startup")
+async def on_startup():
+    prepare_database()
     # keep a reference so the loop isn't garbage-collected
     app.state.reminder_task = asyncio.create_task(reminder_loop())
     app.state.purge_task = asyncio.create_task(_purge_loop())

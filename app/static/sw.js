@@ -34,6 +34,8 @@ const SHELL_ASSETS = [
     "meals.js",
     "shell.js",
     "nav.js",
+    "totals.js",
+    "restore.js",
     "account.js",
   ].map((name) => `/static/${name}?v=${VERSION}`),
   "/static/manifest.webmanifest",

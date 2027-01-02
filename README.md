@@ -23,6 +23,9 @@ so updating in place keeps working - see [Upgrading](#upgrading-from-baby-monito
 - **Your child's photo** at the top: tap the circle on Today, choose a photo from
   the device or from a moment, and move it until the face fits. It is part of
   backups.
+- **Tap a card** on Today to open the statistics of its kind; the pencil beside
+  the time corrects the last entry. The statistics begin with **All together**:
+  all diapers, pees, poops, liters of milk and hours asleep since the start.
 - **Arrange this page** (below the cards on Today): drag the cards into your
   order and switch off the ones you don't need. Everybody does this for
   themselves, per device and per child; reminders still come.
@@ -297,14 +300,25 @@ that sets `X-Forwarded-Proto`) or a VPN. Push notifications need HTTPS anyway.
 Settings → **Your data**:
 
 - **Download everything** gives one zip with the database and all photos and
-  videos.
-- **Import** takes such a zip, or a plain `babymonitor.db` from any older
-  version. It only adds what is missing: existing entries are never
-  overwritten and importing twice is harmless. The current database is first
+  videos. *Include logins, devices and keys* adds the accounts, API keys, push
+  registrations and Immich connections, to move a whole server; keep such a
+  file private. Without it they are left out.
+- **Restore from a backup** puts everything back exactly as it is in the file (a
+  zip, or a plain `babymonitor.db` from any version). The file is first unpacked
+  and every checksum compared, and you see what is in it beside what is here;
+  nothing changes until you confirm. What was here is kept for 30 days under
+  *Before the restore*, where you can go back to it or delete it; it takes up
+  space only for files that are no longer in use. Logins stay those of this
+  server, unless the backup contains some. If anything goes wrong on the way,
+  the server returns to the state before.
+- **Add from a backup** only adds what is missing: existing entries are never
+  overwritten and doing it twice is harmless. The current database is first
   copied to `babymonitor.db.pre-import-<time>.bak`.
 
-Logins, API keys and push registrations are left out of the backup; on a new
-server you create the first account again.
+Not in a backup: the originals of photos that live in Immich (their previews and
+links are), and what a browser keeps for itself, such as colors and the
+arrangement of the Today page. A proxy in front of the server must allow uploads
+as large as the backup.
 
 ## Upgrading from Baby Monitor
 
@@ -313,7 +327,7 @@ every entry, person, setting and custom type is there on first start. Before
 adding its new tables the app saves a copy as `babymonitor.db.pre-mychild.bak`
 (and `.pre-children.bak` before the change to several children).
 
-To move to a *new* server instead, start MyChild there and import the old
+To move to a *new* server instead, start MyChild there and restore the old
 `babymonitor.db`. Push notifications then need to be enabled again on each
 device.
 
@@ -1018,6 +1032,11 @@ Interactive OpenAPI docs are available at `/docs` (after signing in).
 | GET | `/api/years` | Each occasion with its years and the ids of their moments |
 | GET | `/api/story`, `/api/calendar?year=&month=` | Monthly chapters and highlights; entries per day |
 | GET / POST | `/api/backup`, `/api/import` | Full zip; import a zip or old database (raw body, `X-Filename` header) |
+| GET | `/api/backup?logins=true` | The zip with accounts, devices and keys |
+| POST | `/api/restore` | Unpack and check a backup (raw body, `X-Filename` header); answers with its `id` and contents |
+| POST / DELETE | `/api/restore/{id}` | Replace everything by it / discard it |
+| GET | `/api/restore` | The states kept from before earlier restores |
+| GET | `/api/totals` | Everything recorded so far, added up per kind |
 
 ### Immich
 

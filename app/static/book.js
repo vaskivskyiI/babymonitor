@@ -72,7 +72,7 @@ async function openBook() {
   $("print-sheet").classList.remove("hidden");
   document.body.classList.add("modal-open", "sheet-open");
   $("print-sheet").scrollTop = 0;
-  $("book-print").focus();
+  $("book-print").focus({ preventScroll: true });
 }
 
 const bookMoments = (y) =>
@@ -379,7 +379,7 @@ function renderBook() {
   const again = (id, change) => (e) => {
     change(e);
     renderBook();
-    $(id)?.focus();
+    $(id)?.focus({ preventScroll: true });
   };
   $("book-year").onchange = again("book-year", (e) => ((book.year = e.target.value), (book.cover = 0)));
   $("book-fav").onchange = again("book-fav", (e) => ((book.favorites = e.target.checked), (book.cover = 0)));

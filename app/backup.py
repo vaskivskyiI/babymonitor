@@ -119,12 +119,14 @@ def _strip_credentials(path: str) -> None:
 
 
 @router.get("/backup")
-def backup():
+def backup(logins: bool = False):
+    """`logins`: with accounts, devices and keys, to move a whole server."""
     fd, tmp = tempfile.mkstemp(suffix=".backup", dir=os.path.dirname(os.path.abspath(DB_PATH)))
     os.close(fd)
     snapshot_db(tmp)
-    _strip_credentials(tmp)
-    name = f"mychild-{datetime.now():%Y-%m-%d}.zip"
+    if not logins:
+        _strip_credentials(tmp)
+    name = f"mychild-{datetime.now():%Y-%m-%d}{'-with-logins' if logins else ''}.zip"
     return StreamingResponse(
         _zip_stream(tmp),
         media_type="application/zip",
@@ -140,6 +142,7 @@ def data_summary(db: Session = Depends(get_db)):
         "children": count(select(func.count(Child.id))),
         "events": count(select(func.count(Event.id))),
         "first_event": as_utc(db.execute(select(func.min(Event.timestamp))).scalar()),
+        "last_event": as_utc(db.execute(select(func.max(Event.timestamp))).scalar()),
         "moments": count(select(func.count(Moment.id)).where(Moment.deleted_at.is_(None))),
         "health": count(select(func.count(HealthRecord.id)).where(HealthRecord.deleted_at.is_(None))),
         "deleted_moments": count(select(func.count(Moment.id)).where(Moment.deleted_at.is_not(None))),
@@ -485,10 +488,9 @@ def _merge_media(
         added["files"] += 1
 
 
-def _run_import(path: str, workdir: str, db: Session) -> dict:
+def open_upload(path: str, workdir: str) -> tuple[zipfile.ZipFile | None, str]:
+    """The zip, if it is one, and the path of the database that was in it."""
     zf = None
-    conn = None
-    new_files: list[str] = []
     try:
         if zipfile.is_zipfile(path):
             zf = zipfile.ZipFile(path)
@@ -504,11 +506,25 @@ def _run_import(path: str, workdir: str, db: Session) -> dict:
             if f.read(16) != b"SQLite format 3\x00":
                 raise HTTPException(400, "Choose a MyChild backup (.zip) or a babymonitor.db file")
         conn = sqlite3.connect(db_file)
-        conn.execute("PRAGMA trusted_schema = OFF")
-        conn.row_factory = sqlite3.Row
-        if not conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='events'").fetchone():
-            raise HTTPException(400, "This database does not come from Baby Monitor or MyChild")
-        conn.close()
+        try:
+            conn.execute("PRAGMA trusted_schema = OFF")
+            if not conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='events'").fetchone():
+                raise HTTPException(400, "This database does not come from Baby Monitor or MyChild")
+        finally:
+            conn.close()
+        return zf, db_file
+    except BaseException:
+        if zf:
+            zf.close()
+        raise
+
+
+def _run_import(path: str, workdir: str, db: Session) -> dict:
+    zf = None
+    conn = None
+    new_files: list[str] = []
+    try:
+        zf, db_file = open_upload(path, workdir)
         migrate_to_children(db_file)  # our own copy of the upload; old versions knew one child
         conn = sqlite3.connect(db_file)
         conn.execute("PRAGMA trusted_schema = OFF")

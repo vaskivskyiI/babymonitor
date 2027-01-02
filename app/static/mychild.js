@@ -1739,9 +1739,8 @@ async function loadDataSettings() {
   box.innerHTML = `
     <div><b>${s.events}</b> ${t("diary entries")}${since}<br><b>${s.moments}</b> ${t("moments")} · <b>${s.files}</b> ${t("files")}, ${fmtBytes(s.file_bytes)} · <b>${s.health}</b> ${t("health records")} · ${fmtBytes(s.free_bytes)} ${t("free on the server")}</div>
     ${state.me.role !== "admin" ? "" : `
-    <div class="row"><a class="btn secondary" href="/api/backup" download>${t("Download everything")}</a></div>
-    <div class="push-note">${t("One zip with the database and every photo and video. Keep a copy somewhere other than this server.")}</div>
-    <div class="row"><button type="button" class="btn secondary" id="import-btn">${t("Import…")}</button><input type="file" id="import-input" accept=".zip,.db" hidden></div>
+    ${backupHtml()}
+    <div class="row"><button type="button" class="btn secondary" id="import-btn">${t("Add from a backup…")}</button><input type="file" id="import-input" accept=".zip,.db" hidden></div>
     <div class="push-note">${t("Import a MyChild backup (.zip) or an old babymonitor.db. It only adds what is missing and never overwrites.")}</div>
     <div id="import-result" role="status"></div>`}
     ${
@@ -1764,6 +1763,7 @@ async function loadDataSettings() {
   });
   onAll(box, "[data-restore]", (b) => restoreMoment(Number(b.dataset.restore)));
   if (state.me.role !== "admin") return;
+  bindBackup();
   $("import-btn").onclick = () => $("import-input").click();
   $("import-input").onchange = (e) => e.target.files[0] && importFile(e.target.files[0]);
 }

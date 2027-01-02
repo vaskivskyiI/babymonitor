@@ -895,11 +895,12 @@ function cardHtml(s) {
   });
   const said = ev ? plainSummary(ev, s.icon) : "";
   const mins = ev ? (Date.now() - new Date(ev.timestamp)) / 60000 : 0;
+  const pencil = !ev || !canEdit() ? "" : `<button type="button" class="icon-btn card-edit" data-action="edit-last" title="${t("Edit last entry")}" aria-label="${t("Edit last entry")}: ${esc(t(s.label))}">${icon("edit")}</button>`;
   const top = `${badgeHtml(s.chore_type, s.icon)}<span class="card-main"><span class="label">${esc(t(s.label))}${s.open_event_id ? `<span class="live-pill">${t("now")}</span>` : ""}</span>
       <span class="last-summary">${ev ? esc(said === t(s.label) ? entryTime(ev.timestamp) : said) : t("No events yet")}</span></span>
       ${ev ? `<span class="card-when"><b>${mins < 1 ? t("now") : fmtRelative(ev.timestamp, "in", true)}</b><small>${mins < 1 ? "" : t(mins < 0 ? "ahead" : "ago")}</small></span>` : ""}`;
   return `<article ${catAttr(s.chore_type, `card ${ev ? "" : "no-entry"} ${due?.cls === "overdue" ? "overdue" : ""}`)} data-card="${esc(s.chore_type)}">
-    ${ev ? `<button type="button" class="card-top" data-action="edit-last" title="${t("Edit last entry")}">${top}</button>` : `<div class="card-top">${top}</div>`}
+    <div class="card-head"><button type="button" class="card-top" data-action="stats" title="${t("Statistics")}">${top}</button>${pencil}</div>
     ${
       due
         ? `<div class="due ${due.cls}"><div class="due-line"><span>${due.text}</span><span class="due-btns">${due.edit ? button("edit-due", "clock", "Change the next reminder time") : ""}${
@@ -931,7 +932,9 @@ const statusOf = (key) => (state.statuses || []).find((s) => s.chore_type === ke
 
 // Cards and the "Add" sheet are redrawn often, so their clicks are caught here.
 function onActionClick(e) {
-  const btn = e.target.closest("[data-action], [data-quick]");
+  let btn = e.target.closest("[data-action], [data-quick]");
+  // anywhere else on a card is the same as its heading
+  if (!btn && !e.target.closest("button, a, input, select, label")) btn = e.target.closest("#cards [data-card]")?.querySelector('[data-action="stats"]');
   const key = btn?.closest("[data-card]")?.dataset.card;
   if (!key) return;
   const ct = choreType(key);
@@ -944,7 +947,8 @@ function onActionClick(e) {
     return;
   }
   const action = btn.dataset.action;
-  if (action === "alarm") downloadAlarmICS(s.label, s.next_due);
+  if (action === "stats") showTab(`stats/${key}`);
+  else if (action === "alarm") downloadAlarmICS(s.label, s.next_due);
   else if (action === "edit-due") openDueModal(s);
   else if (action === "edit-last") editLastEntry(key, s.last_event.id).catch((err) => toast("Error: " + err.message));
   else handleCardAction(key, action, (ct.has_start_end ? s.open_event_id : s.active_session_event_id) || null).catch((err) => toast("Error: " + err.message));
@@ -3369,6 +3373,7 @@ async function showStatsOverview() {
   went();
   document.getElementById("stats-overview").classList.remove("hidden");
   document.getElementById("week-box").classList.remove("hidden");
+  document.getElementById("totals-box").classList.remove("hidden");
   document.getElementById("stats-detail").classList.add("hidden");
   await loadStatsOverview();
 }
@@ -3378,6 +3383,7 @@ function showStatsDetail(key) {
   went();
   document.getElementById("stats-overview").classList.add("hidden");
   document.getElementById("week-box").classList.add("hidden");
+  document.getElementById("totals-box").classList.add("hidden");
   document.getElementById("stats-detail").classList.remove("hidden");
   loadStats(key);
 }
@@ -3385,6 +3391,7 @@ function showStatsDetail(key) {
 async function loadStatsOverview() {
   const box = document.getElementById("stats-overview");
   loadWeek();
+  loadTotals();
   if (!box.querySelector(".overview-grid")) box.innerHTML = `<p class="muted-note">${t("Loading…")}</p>`; // else what was there stays until the answer
   const types = trackedTypes();
   const results = await Promise.all(
