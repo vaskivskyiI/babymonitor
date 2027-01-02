@@ -10,7 +10,8 @@ Two halves:
     type's reminder comes due - the same due time the dashboard shows,
     incl. a reminder switched off or a one-off override - optionally a few
     minutes early (the chore's "push lead time"). It also sends a memory of this
-    day in earlier years, first holidays and traditions a week ahead, and the weekly summary (app/looking_back.py).
+    day in earlier years, first holidays and traditions a week ahead, and the weekly summary (app/looking_back.py) and, where asked
+for, when the next feed or sleep is to be expected (app/habits.py).
 
 Delivery is meant to survive a sleeping phone:
   * messages go out with `Urgency: high` (Android wakes the device for them
@@ -60,9 +61,9 @@ from app.api import (
     _usual_minute,
 )
 from app.auth import current
-from app.children import all_children, as_child, current_child
+from app.children import _photo_uid, all_children, as_child, current_child
 from app.db import SessionLocal, get_db
-from app import looking_back
+from app import habits, looking_back
 from app.health import due_reminders
 from app.models import PushSubscription, Setting, as_utc
 from app.schemas import PushAck, PushEndpoint, PushPreferences, PushResubscribe, PushSubscribe, PushTest
@@ -89,6 +90,11 @@ CHECK_EVERY_SECONDS = 30
 # firing the moment reminders are first turned on or the server comes back
 # after days offline - the dashboard already shows those as overdue.
 MAX_LATE = timedelta(minutes=30)
+# Only devices that asked for it get these. What a device switched off is in its
+# `muted_types`; what is off until asked for is in there as "on:<name>".
+OPT_IN = "on:"
+LIKELY_LEAD = timedelta(minutes=15)
+LIKELY_HOURS = (clock(7), clock(22))  # a habit is no reason to wake the parents
 ANY_TIME_MINUTE = 10 * 60  # once-a-day items without a usual time yet: 10:00
 RETRY_AFTER_SECONDS = 60  # a send the push service rejected/timed out on is tried again
 MAX_ATTEMPTS = 6
@@ -245,6 +251,7 @@ class Reminder:
     url: str = "/"
     max_late: timedelta = MAX_LATE
     image: str | None = None
+    photo: str | None = None  # of the child it is about; the device may show it as the icon
     quiet: bool = False  # nice to know: doesn't have to stay on the screen
 
     @property
@@ -335,9 +342,43 @@ def _looking_back_reminder(x: dict, child, several: bool) -> Reminder:
     )
 
 
+def _likely_reminders(db: Session, child, several: bool, tz, now: datetime, wanted: set[str]) -> list[Reminder]:
+    """Shortly before the next feed or sleep is to be expected by habit."""
+    types = {ct.key: ct for ct in _effective_chore_types(db, enabled_only=True) if f"{OPT_IN}likely_{ct.key}" in wanted}
+    if not types:
+        return []
+    out = []
+    events = habits._recent(db, tz, now)
+    if habits.asleep(events, now):
+        return []
+    usual = habits.usual_times(events, tz, now.astimezone(tz).date())
+    for key, at in habits.likely_next(events, usual, tz, now).items():
+        if key not in types or not LIKELY_HOURS[0] <= at.time() <= LIKELY_HOURS[1]:
+            continue
+        ct = types[key]
+
+        def text(lang: str, now: datetime, ct=ct, at=at) -> tuple[str, str]:
+            title, _ = _message(lang, ct.label, ct.icon, None, now)
+            when = f"{at:%H:%M}"
+            return _for_child(title, child, several), f"Зазвичай близько {when}" if lang == "uk" else f"Usually about {when}"
+
+        due = at.astimezone(timezone.utc)
+        out.append(Reminder(
+            id=f"{child.id}:likely_{key}", mute=f"{OPT_IN}likely_{key}", due=due, notify_at=due - LIKELY_LEAD,
+            text=text, url=f"/?child={child.id}", max_late=timedelta(0), quiet=True,
+        ))
+    return out
+
+
+def _photo_url(db: Session, child) -> str | None:
+    uid = _photo_uid(db, child.id)
+    return f"/api/children/{child.id}/photo?v={uid}" if uid else None
+
+
 def _all_reminders(db: Session, now: datetime) -> list[Reminder]:
     out: dict[str, Reminder] = {}  # by id: what the household shares comes up for every child
     children = all_children(db)
+    wanted = {x for muted in db.execute(select(PushSubscription.muted_types)).scalars() for x in muted or []}
     for child in children:
         with as_child(child.id):
             tz = _profile_timezone(_get_profile_dict(db))
@@ -352,6 +393,12 @@ def _all_reminders(db: Session, now: datetime) -> list[Reminder]:
             for x in looking_back.notices(db, child, now.astimezone(tz)):
                 r = _looking_back_reminder(x, child, len(children) > 1)
                 out.setdefault(r.id, r)
+            for r in _likely_reminders(db, child, len(children) > 1, tz, now, wanted):
+                out[r.id] = r
+            photo = _photo_url(db, child)
+            for r in out.values():
+                if r.id.startswith(f"{child.id}:"):
+                    r.photo = photo
     return list(out.values())
 
 
@@ -380,7 +427,7 @@ def _deliver(db: Session, reminder: Reminder, now: datetime) -> None:
         db.commit()
     ttl = int(min(MAX_TTL_SECONDS, max(MIN_TTL_SECONDS, (reminder.due + reminder.max_late - now).total_seconds())))
     for sub in db.execute(select(PushSubscription)).scalars().all():
-        if reminder.mute in (sub.muted_types or []):
+        if (reminder.mute in (sub.muted_types or [])) != reminder.mute.startswith(OPT_IN):
             continue
         ack = db.get(Setting, f"push_ack:{sub.id}:{reminder.id}")
         if ack and ack.value.get("nid") == reminder.nid:
@@ -413,6 +460,8 @@ def _deliver(db: Session, reminder: Reminder, now: datetime) -> None:
         }
         if reminder.image:
             payload["image"] = reminder.image
+        if reminder.photo:
+            payload["photo"] = reminder.photo
         outcome, detail = _send(sub, payload, ttl)
         if outcome == "gone":
             _record("gone", reminder.mute, sub.id, "push service dropped this device - removed")
@@ -541,7 +590,7 @@ def _deferred_test(sub_id: int) -> None:
         sub = db.get(PushSubscription, sub_id)
         if sub is None:
             return
-        outcome, detail = _send(sub, _test_payload(sub))
+        outcome, detail = _send(sub, _test_payload(db, sub))
         _record("test" if outcome == "ok" else "error", "test", sub.id, detail or "delayed test")
         if outcome == "gone":
             db.delete(sub)
@@ -550,10 +599,11 @@ def _deferred_test(sub_id: int) -> None:
         db.close()
 
 
-def _test_payload(sub: PushSubscription) -> dict:
+def _test_payload(db: Session, sub: PushSubscription) -> dict:
+    photo = next(filter(None, (_photo_url(db, c) for c in all_children(db))), None)
     title = "👶 MyChild"
     body = "Сповіщення працюють" if sub.lang == "uk" else "Notifications are working"
-    return {"title": title, "body": body, "tag": "test", "url": "/", "nid": f"test|{time.time():.0f}", "sid": sub.id, "renotify": True}
+    return {"title": title, "body": body, "tag": "test", "url": "/", "nid": f"test|{time.time():.0f}", "sid": sub.id, "renotify": True, "photo": photo}
 
 
 @router.post("/test")
@@ -567,7 +617,7 @@ def send_test(body: PushTest, db: Session = Depends(get_db)):
         timer.start()
         _record("test-scheduled", "test", sub.id, f"in {body.delay_seconds}s")
         return {"ok": True, "scheduled_in": body.delay_seconds}
-    outcome, detail = _send(sub, _test_payload(sub))
+    outcome, detail = _send(sub, _test_payload(db, sub))
     if outcome == "gone":
         db.delete(sub)
         db.commit()

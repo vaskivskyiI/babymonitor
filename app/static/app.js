@@ -4540,7 +4540,7 @@ function tp(key, en) {
 
 function pushLogLine(e) {
   const ct = e.key && choreType(e.key);
-  const what = ct ? `${esc(ct.icon)} ` : e.key && e.key.startsWith("health") ? "🩺 " : { memories: "💭 ", weekly_summary: "📊 ", special_days: "🎄 " }[e.key] || "";
+  const what = ct ? `${esc(ct.icon)} ` : e.key && e.key.startsWith("health") ? "🩺 " : { memories: "💭 ", weekly_summary: "📊 ", special_days: "🎄 ", "on:likely_sleep": "😴 ", "on:likely_feeding": "🍼 ", likely_sleep: "😴 ", likely_feeding: "🍼 " }[e.key] || "";
   const kind = tp(`push log: ${e.kind}`, PUSH_LOG_EN[e.kind] || e.kind);
   const detail = e.detail && !/^due /.test(e.detail) ? ` (${esc(e.detail)})` : "";
   return `<div class="push-log-row ${e.kind === "error" || e.kind === "gone" ? "bad" : e.kind === "received" ? "good" : ""}">
@@ -4555,6 +4555,12 @@ const HEALTH_PUSH = [
   ["memories", "💭 A memory from this day in earlier years"],
   ["special_days", "🎄 First holidays and your traditions, a week ahead"],
   ["weekly_summary", "📊 The week in numbers, Mondays at 9:00"],
+];
+
+// off until asked for; kept in the same list as "on:<name>"
+const WANTED_PUSH = [
+  ["on:likely_sleep", "😴 Likely next sleep, 15 minutes before"],
+  ["on:likely_feeding", "🍼 Likely next feeding, 15 minutes before"],
 ];
 
 async function savePushMuted(keys) {
@@ -4598,6 +4604,9 @@ function renderPushBox() {
       <div class="push-note">${t("Test in 1 min: lock your phone right after tapping it - if it arrives, reminders will reach you while it sleeps.")}</div>
       ${log}
       ${HEALTH_PUSH.map(([key, label]) => `<label class="switch-label"><input type="checkbox" data-push-health="${key}" ${(state.push.muted_types || []).includes(key) ? "" : "checked"}> ${t(label)}</label>`).join("")}
+      ${WANTED_PUSH.map(([key, label]) => `<label class="switch-label"><input type="checkbox" data-push-wanted="${key}" ${(state.push.muted_types || []).includes(key) ? "checked" : ""}> ${t(label)}</label>`).join("")}
+      <div class="push-note">${t("By the usual times of the last two weeks, between 7:00 and 22:00 and not while your child sleeps.")}</div>
+      <label class="switch-label"><input type="checkbox" id="push-photo" ${localStorage.getItem("mc_push_photo") ? "checked" : ""}> ${t("🖼️ Show the child's photo instead of the app's icon")}</label>
       <div class="push-note">${t("Choose which chores notify this device in the list below.")}</div>
       <div class="push-note">${t("Not arriving while the phone is locked? On Android, set battery usage for the browser (or installed app) to Unrestricted. On iPhone, the app must be added to the Home Screen.")}</div>`;
   } else {
@@ -4618,12 +4627,17 @@ function renderPushBox() {
     renderPushBox();
     renderReminderRows();
   };
-  box.querySelectorAll("[data-push-health]").forEach((inp) =>
+  box.querySelector("#push-photo")?.addEventListener("change", (e) => {
+    if (e.target.checked) localStorage.setItem("mc_push_photo", "1");
+    else localStorage.removeItem("mc_push_photo");
+    keepPushLook().then(() => toast("Saved"));
+  });
+  box.querySelectorAll("[data-push-health], [data-push-wanted]").forEach((inp) =>
     inp.addEventListener("change", async () => {
-      const key = inp.dataset.pushHealth;
-      const muted = (state.push.muted_types || []).filter((k) => k !== key);
+      const key = inp.dataset.pushHealth || inp.dataset.pushWanted;
+      const listed = (state.push.muted_types || []).filter((k) => k !== key);
       try {
-        await savePushMuted(inp.checked ? muted : [...muted, key]);
+        await savePushMuted(inp.checked === !!inp.dataset.pushWanted ? [...listed, key] : listed);
       } catch (err) {
         inp.checked = !inp.checked;
         toast(t("Error: ") + err.message);

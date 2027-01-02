@@ -10,6 +10,10 @@ Object.assign(I18N.uk, {
   "Forest": "Лісова",
   "Plum": "Сливова",
   "Graphite": "Графітова",
+  "😴 Likely next sleep, 15 minutes before": "😴 Імовірний наступний сон, за 15 хвилин",
+  "🍼 Likely next feeding, 15 minutes before": "🍼 Імовірне наступне годування, за 15 хвилин",
+  "By the usual times of the last two weeks, between 7:00 and 22:00 and not while your child sleeps.": "За звичним часом останніх двох тижнів, з 7:00 до 22:00 і не тоді, коли дитина спить.",
+  "🖼️ Show the child's photo instead of the app's icon": "🖼️ Показувати фото дитини замість значка застосунку",
   "Auto": "Авто",
   "Light": "Світла",
   "Dark": "Темна",
@@ -49,11 +53,22 @@ function themeChoice() {
   return ["light", "dark"].includes(choice) ? choice : "auto";
 }
 
+// Notifications are shown by the service worker, which can't read localStorage.
+async function keepPushLook() {
+  const look = { icon: themedFile("/static/icon-192.png"), photo: !!localStorage.getItem("mc_push_photo") };
+  try {
+    await (await caches.open("mychild-look")).put("/look", new Response(JSON.stringify(look)));
+  } catch (err) {
+    // no caches here: the usual icon
+  }
+}
+
 function applyTheme() {
   const choice = themeChoice();
   document.documentElement.dataset.theme = choice === "auto" ? (systemDark.matches ? "dark" : "light") : choice;
   const colors = (document.documentElement.dataset.colors = colorChoice());
   useThemedFiles(); // in index.html
+  keepPushLook();
   showChildPhoto(); // or the icon, while there is none
   document.querySelector('meta[name="theme-color"]').content = getComputedStyle(document.documentElement).getPropertyValue("--bg").trim();
   $("theme-choice").innerHTML = [["auto", "Auto"], ["light", "Light"], ["dark", "Dark"]]
@@ -179,10 +194,9 @@ async function loadRibbon() {
   const request = ++ribbon.request;
   const since = new Date(+day - 16 * 3600000); // a sleep that began the evening before
   try {
-    const events = await api(`/api/events?since=${since.toISOString()}&until=${new Date(+dayAfter(day) - 1).toISOString()}&limit=500`, { keep: false });
+    const [events] = await Promise.all([api(`/api/events?since=${since.toISOString()}&until=${new Date(+dayAfter(day) - 1).toISOString()}&limit=500`, { keep: false }), ribbon.back ? null : loadLikely()]);
     if (request === ribbon.request) Object.assign(ribbon, { events, shownFor: +day });
     $("ribbon").classList.remove("hidden");
-    loadHabits().then((news) => news && renderRibbon()); // may come later
   } catch (err) {
     if (!ribbon.events) $("ribbon").classList.add("hidden"); // else what was there stays
   }
@@ -205,7 +219,7 @@ function renderRibbon() {
     <div class="rb-track" data-day-open role="button" tabindex="0" title="${t("Open this day's entries")}" aria-label="${t("Open this day's entries")}">${HOURS_HTML}<div class="rb-sky">${html}${
       ribbon.back ? "" : `<span class="rb-ahead" style="left:${now}"></span>`
     }</div>${ribbon.back ? "" : `<span class="rb-now" style="left:${now}"></span>`}</div>
-    <div class="rb-legend">${legend.join("") || `<span class="muted">${t("Nothing recorded on this day.")}</span>`}</div>${ribbon.back ? "" : likelyNextHtml(ribbon.events)}`
+    <div class="rb-legend">${legend.join("") || `<span class="muted">${t("Nothing recorded on this day.")}</span>`}</div>${ribbon.back ? "" : likelyNextHtml()}`
   );
 }
 

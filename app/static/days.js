@@ -22,6 +22,30 @@ Object.assign(I18N.uk, {
   "from {n} days": "за {n} дн.",
   "Compare with": "Порівняти з",
   "nothing": "нічим",
+  "Compared with {days}": "Порівняно з {days}",
+  "no clear differences": "помітних відмінностей немає",
+  "bedtime {x} earlier": "засинання на {x} раніше",
+  "bedtime {x} later": "засинання на {x} пізніше",
+  "waking up {x} earlier": "пробудження на {x} раніше",
+  "waking up {x} later": "пробудження на {x} пізніше",
+  "{x} less": "на {x} менше",
+  "{x} more": "на {x} більше",
+  "{x} less sleep a day": "сну на {x} менше на день",
+  "{x} more sleep a day": "сну на {x} більше на день",
+  "{kind}: {x} fewer a day": "{kind}: на {x} менше на день",
+  "{kind}: {x} more a day": "{kind}: на {x} більше на день",
+  "Over the months": "За місяцями",
+  "1 year": "1 рік",
+  "Everything": "Усе",
+  "Falls asleep for the night": "Засинає на ніч",
+  "Wakes up": "Прокидається",
+  "Sleep at night": "Сон уночі",
+  "Sleep in 24 hours": "Сон за добу",
+  "Naps a day": "Денних снів",
+  "Wakes up at night": "Пробуджень за ніч",
+  "Feeds a day": "Годувань на день",
+  "This needs a month with at least five days of sleep or feeds.": "Для цього потрібен місяць, у якому щонайменше п'ять днів із записами сну чи годувань.",
+  "Monthly averages, for bedtime and waking up the middle value. Today is not counted.": "Середні значення за місяць; для засинання й пробудження – серединне. Сьогоднішній день не враховано.",
   "the time just before": "часом безпосередньо перед цим",
   "4 weeks earlier": "тим, що було 4 тижні раніше",
   "Too few entries.": "Замало записів.",
@@ -115,6 +139,7 @@ const dayEvents = (first, last) =>
   api(`/api/day-events?since=${new Date(parseDay(first) - SLEEP_BEFORE_MS).toISOString()}&until=${new Date(NEXT_DAY(parseDay(last)) - 1).toISOString()}`, { keep: false });
 
 async function loadDays() {
+  loadRhythm();
   const request = ++dv.request;
   const last = shiftDay(todayIso(), -dv.back * dv.range);
   const first = shiftDay(last, 1 - dv.range);
@@ -285,6 +310,38 @@ function typicalStrip(k) {
 
 const dayText = (iso) => parseDay(iso).toLocaleDateString(locale(), { day: "numeric", month: "short" });
 
+// The night is the longest usual sleep; the others are naps.
+function usualNight(k) {
+  const spans = k ? usualSpans(k).map(([from, to]) => ({ from, to, length: (to - from + 1440) % 1440 })) : [];
+  const night = spans.reduce((a, b) => (!a || b.length > a.length ? b : a), null);
+  return night && night.length >= 300 ? { ...night, naps: spans.length - 1 } : null;
+}
+
+// "bedtime 30min earlier, 1 nap less": what changed enough to be worth a word.
+function differencesText(now, then) {
+  const out = [];
+  const [a, b] = [usualNight(then.get("sleep")), usualNight(now.get("sleep"))];
+  const shift = (from, to) => ((to - from + 720 + 1440) % 1440) - 720; // the short way round the clock
+  const say = (v, least, less, more, words) => Math.abs(v) >= least && out.push(fill(v < 0 ? less : more, { x: words(Math.abs(v)) }));
+  if (a && b && !dv.off.has("sleep")) {
+    const naps = (n) => (state.lang === "uk" ? plural(n, "денний сон", "денні сни", "денних снів") : plural(n, "nap"));
+    say(shift(a.from, b.from), 30, "bedtime {x} earlier", "bedtime {x} later", fmtDurationMinutes);
+    say(shift(a.to, b.to), 30, "waking up {x} earlier", "waking up {x} later", fmtDurationMinutes);
+    say(b.naps - a.naps, 1, "{x} less", "{x} more", naps);
+  }
+  for (const [key, k] of now) {
+    const old = then.get(key);
+    if (!old || dv.off.has(key)) continue;
+    const mean = (x, field) => x[field] / x.days.size;
+    if (key === "sleep") say(mean(k, "minutes") - mean(old, "minutes"), 30, "{x} less sleep a day", "{x} more sleep a day", fmtDurationMinutes);
+    else if (!k.ct.has_start_end) {
+      const v = mean(k, "n") - mean(old, "n");
+      if (Math.abs(v) >= 0.5) out.push(fill(v < 0 ? "{kind}: {x} fewer a day" : "{kind}: {x} more a day", { kind: t(k.ct.label), x: round1(Math.abs(v)).toLocaleString(locale()) }));
+    }
+  }
+  return out.join(", ") || t("no clear differences");
+}
+
 function typicalHtml(days) {
   const { daily, withEntries } = dailyKinds(dv.events, days.filter((iso) => iso < todayIso()));
   const other = dv.other && dailyKinds(dv.other.events, dv.other.days).daily;
@@ -303,52 +360,106 @@ function typicalHtml(days) {
   const choices = [["", "nothing"], ["before", "the time just before"], ...(dv.range === 28 ? [] : [["month", "4 weeks earlier"]])];
   const compare = `<label class="typ-against">${t("Compare with")} <select data-against>${choices.map(([v, l]) => `<option value="${v}" ${v === dv.against ? "selected" : ""}>${t(l)}</option>`).join("")}</select></label>`;
   return `<details class="ribbon typ-box" ${localStorage.getItem("mc_days_typical") === "closed" ? "" : "open"}><summary><h2>${t("Typical day")}</h2>${rows.length ? `<small>${fill("from {n} days", { n: withEntries })}</small>` : ""}${icon("down")}</summary>
-    ${compare}${other && rows.length ? `<p class="typ-when">${esc(fill("Lower strip: {days}", { days: `${dayText(dv.other.days[0])} – ${dayText(dv.other.days.at(-1))}` }))}</p>` : ""}
+    ${compare}${other && rows.length ? `<p class="typ-diff"><b>${esc(fill("Compared with {days}", { days: `${dayText(dv.other.days[0])} – ${dayText(dv.other.days.at(-1))}` }))}:</b> ${esc(differencesText(daily, other))}.</p><p class="typ-when">${esc(fill("Lower strip: {days}", { days: `${dayText(dv.other.days[0])} – ${dayText(dv.other.days.at(-1))}` }))}</p>` : ""}
     ${rows.length ? `<div class="typ-rows">${rows.join("")}</div><p class="field-help">${t("The stronger the colour, the more often at that time. Today is not counted.")}</p>` : `<p class="muted-note">${t("A typical day appears once three full days have entries.")}</p>`}</details>`;
 }
 $("days-body").addEventListener("toggle", (e) => e.target.matches(".typ-box") && localStorage.setItem("mc_days_typical", e.target.open ? "open" : "closed"), true); // does not bubble
 
+// ---------- over the months ----------
+
+$("days-body").insertAdjacentHTML("afterend", '<div id="rhythm-body"></div>');
+const rhythm = { open: false, all: false, months: null, request: 0 };
+
+const clockText = (min) => clockOf(Math.round(min) % 1440);
+const RHYTHM = [
+  ["bedtime", "Falls asleep for the night", "sleep", clockText],
+  ["wake", "Wakes up", "sleep", clockText],
+  ["night", "Sleep at night", "sleep", fmtDurationMinutes],
+  ["sleep", "Sleep in 24 hours", "sleep", fmtDurationMinutes],
+  ["naps", "Naps a day", "sleep", (v) => round1(v).toLocaleString(locale())],
+  ["wakeups", "Wakes up at night", "sleep", (v) => round1(v).toLocaleString(locale())],
+  ["feeds", "Feeds a day", "feeding", (v) => round1(v).toLocaleString(locale())],
+];
+
+async function loadRhythm() {
+  if (!rhythm.open) return renderRhythm();
+  const request = ++rhythm.request;
+  try {
+    const { months } = await api(`/api/rhythm?months=${rhythm.all ? 240 : 12}`, { keep: false });
+    if (request !== rhythm.request) return;
+    rhythm.months = months;
+  } catch (err) {
+    return failed(err);
+  }
+  renderRhythm();
+}
+
+function rhythmChartHtml([field, label, kind, words], months) {
+  const points = months.map((m, i) => ({ i, month: m.month, v: m[field] })).filter((p) => p.v != null);
+  if (!points.length) return "";
+  const [W, H, L, R, T, B] = [340, 130, 62, 14, 10, 22];
+  const values = points.map((p) => p.v);
+  // round numbers on the axis; a minute up or down must not look like a mountain
+  const steps = ["naps", "wakeups", "feeds"].includes(field) ? [1, 2, 4, 8, 16] : [30, 60, 120, 240, 480, 720];
+  const bottom = (s) => Math.floor(Math.min(...values) / s) * s;
+  const step = steps.find((s) => bottom(s) + 2 * s >= Math.max(...values)) || steps.at(-1);
+  const [lo, hi] = [bottom(step), bottom(step) + 2 * step];
+  const x = (i) => (months.length === 1 ? (L + W - R) / 2 : L + (i / (months.length - 1)) * (W - L - R)).toFixed(1);
+  const y = (v) => (T + (1 - (v - lo) / (hi - lo)) * (H - T - B)).toFixed(1);
+  const name = (iso, o) => new Date(`${iso}-15T12:00`).toLocaleDateString(locale(), { month: "short", year: "2-digit", ...o });
+  const grid = [hi, (lo + hi) / 2, lo].map((v) => `<line x1="${L}" x2="${W - R}" y1="${y(v)}" y2="${y(v)}"/><text x="${L - 6}" y="${y(v)}" dy="3.5" text-anchor="end">${esc(words(v))}</text>`);
+  // a month without entries leaves a gap
+  const path = points.map((p, n) => `${n && points[n - 1].i === p.i - 1 ? "L" : "M"}${x(p.i)},${y(p.v)}`).join("");
+  const last = months.length - 1;
+  const ticks = [...new Set(last > 2 ? [0, Math.round(last / 2), last] : months.map((_, i) => i))].map(
+    (i) => `<text x="${x(i)}" y="${H - 5}" text-anchor="${last && i === 0 ? "start" : last && i === last ? "end" : "middle"}">${esc(name(months[i].month))}</text>`
+  );
+  const near = ((W - L - R) / Math.max(1, last) / 2).toFixed(1);
+  const dots = points.map((p, n) => {
+    const alone = points[n - 1]?.i !== p.i - 1 && points[n + 1]?.i !== p.i + 1;
+    const at = `cx="${x(p.i)}" cy="${y(p.v)}"`;
+    return `${months.length <= 24 || alone ? `<circle ${at} r="3.5"/>` : ""}<circle class="hit" ${at} r="${Math.max(6, Math.min(14, near))}"><title>${esc(`${name(p.month, { month: "long", year: "numeric" })}: ${words(p.v)}`)}</title></circle>`;
+  });
+  return `<figure ${catAttr(kind, "rhythm-chart")}><figcaption><span>${t(label)}</span><b>${esc(words(points.at(-1).v))}</b></figcaption>
+    <svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(`${t(label)}: ${points.map((p) => `${name(p.month)} ${words(p.v)}`).join(", ")}`)}">${grid.join("")}<path d="${path}"/>${dots.join("")}${ticks.join("")}</svg></figure>`;
+}
+
+function renderRhythm() {
+  const { open, all, months } = rhythm;
+  const body = !open || !months
+    ? ""
+    : `<div class="segmented" role="group">${[[false, "1 year"], [true, "Everything"]].map(([v, l]) => `<button type="button" data-rhythm-all="${v ? 1 : ""}" class="${v === all ? "active" : ""}" aria-pressed="${v === all}">${t(l)}</button>`).join("")}</div>
+      ${months.length ? `<div class="rhythm-charts">${RHYTHM.map((x) => rhythmChartHtml(x, months)).join("")}</div><p class="field-help">${t("Monthly averages, for bedtime and waking up the middle value. Today is not counted.")}</p>` : `<p class="muted-note">${t("This needs a month with at least five days of sleep or feeds.")}</p>`}`;
+  setHtml($("rhythm-body"), `<details class="ribbon typ-box" ${open ? "open" : ""}><summary><h2>${t("Over the months")}</h2>${icon("down")}</summary>${body}</details>`);
+}
+
+$("rhythm-body").addEventListener("toggle", (e) => {
+  if (e.target.open === rhythm.open) return; // drawn that way
+  rhythm.open = e.target.open;
+  if (rhythm.open) loadRhythm(); // only when somebody looks at it
+}, true);
+$("rhythm-body").addEventListener("click", (e) => {
+  const b = e.target.closest("[data-rhythm-all]");
+  if (!b) return;
+  rhythm.all = !!b.dataset.rhythmAll;
+  loadRhythm().then(() => $("rhythm-body").querySelector(`[data-rhythm-all="${b.dataset.rhythmAll}"]`)?.focus());
+});
+
 // ---------- what comes next, going by the usual times ----------
 
-const HABIT_DAYS = 14;
-const habits = { key: null, daily: null };
+// The server works it out (app/habits.py), as it sends the notification too.
+let likely = {};
 
-// True when there is something new to draw. Never fails: Today works without it.
-async function loadHabits() {
-  const key = `${state.child?.id}_${todayIso()}`;
-  if (habits.key === key) return false;
-  Object.assign(habits, { key, daily: null });
-  const days = Array.from({ length: HABIT_DAYS }, (_, i) => shiftDay(todayIso(), i - HABIT_DAYS));
-  try {
-    const events = await dayEvents(days[0], days.at(-1));
-    if (habits.key !== key) return false; // another child meanwhile
-    habits.daily = dailyKinds(events, days).daily;
-    return true;
-  } catch (err) {
-    if (habits.key === key) habits.key = null; // tried again with the next refresh
-    return false;
-  }
+// Never fails: Today works without it.
+async function loadLikely() {
+  likely = await api("/api/likely-next", { keep: false }).catch(() => ({}));
 }
 
-// When the kind is due by habit: the first usual time that is not long past
-// and that the last entry has not already taken care of. null: nothing to say.
-function nextUsual(k, events, now) {
-  const mine = events.filter((ev) => ev.chore_type === k.ct.key);
-  if (k.ct.has_start_end && mine.some((ev) => !ev.data.ended_at && now - new Date(ev.timestamp) < DAY_MS)) return null; // going on
-  const last = Math.max(0, ...mine.flatMap((ev) => [ev.timestamp, ev.data.ended_at].filter(Boolean).map((x) => +new Date(x))));
-  const minutes = k.ct.has_start_end ? usualSpans(k).map(([from]) => from) : usualTimes(k);
-  const d = new Date(now);
-  const at = [0, 1].flatMap((day) => minutes.map((m) => +new Date(d.getFullYear(), d.getMonth(), d.getDate() + day, 0, m)));
-  const next = at.sort((a, b) => a - b).find((x) => x > now - 30 * 60000 && last < x - 45 * 60000);
-  return next && next - now < DAY_MS / 2 ? next : null;
-}
-
-function likelyNextHtml(events) {
+function likelyNextHtml() {
   const now = Date.now();
-  const next = ["feeding", "sleep"]
-    .filter((key) => habits.daily?.has(key) && state.choreTypes.some((ct) => ct.key === key))
-    .map((key) => ({ ct: choreType(key), at: nextUsual(habits.daily.get(key), events, now) }))
-    .filter((x) => x.at)
+  const next = Object.entries(likely)
+    .map(([key, at]) => ({ ct: choreType(key), at: +new Date(at) }))
+    .filter((x) => x.ct)
     .sort((a, b) => a.at - b.at);
   if (!next.length) return "";
   return `<p class="rb-next" title="${t("From the usual times of the last two weeks")}"><span>${t("Likely next")}:</span> ${next

@@ -172,6 +172,21 @@ def _is_night(start_local: datetime, minutes: float) -> bool:
     return h >= 19 or h < 5 or (minutes >= 240 and h >= 17)
 
 
+def _nights(spans, tz) -> list[bool]:
+    """Which of the sleeps belong to a night. A short one in the evening with
+    an hour or more awake after it is a late nap, not the time the child
+    went to bed."""
+    out = []
+    for i, (start, end) in enumerate(spans):
+        local, minutes = start.astimezone(tz), (end - start).total_seconds() / 60
+        late_nap = (
+            local.hour >= 17 and minutes <= 90 and i + 1 < len(spans)
+            and timedelta(hours=1) <= spans[i + 1][0] - end <= timedelta(hours=5)
+        )
+        out.append(_is_night(local, minutes) and not late_nap)
+    return out
+
+
 def _mean_sd(values):
     if not values:
         return None, None
@@ -196,6 +211,7 @@ def _stats_extra(self, events, tz, profile):
     ref = sleep_reference(age_days)
 
     durations = [(e - s).total_seconds() / 60 for s, e in spans]
+    at_night = _nights(spans, tz)
 
     # awake windows: end of one sleep -> start of the next (gaps over 16 h are missing data)
     windows = []
@@ -214,9 +230,8 @@ def _stats_extra(self, events, tz, profile):
 
     segments: dict[str, list] = {}
     hours = [0.0] * 24
-    for (s, e), dur in zip(spans, durations):
+    for (s, e), dur, night in zip(spans, durations, at_night):
         s_l, e_l = s.astimezone(tz), e.astimezone(tz)
-        night = _is_night(s_l, dur)
         d0 = day(s_l.date().isoformat())
         d0["longest_min"] = max(d0["longest_min"], dur)
         if not night:
@@ -240,9 +255,9 @@ def _stats_extra(self, events, tz, profile):
 
     # nights: a night's sleeps grouped by the evening's date (start - 12h)
     nights: dict[str, list] = {}
-    for (s, e), dur in zip(spans, durations):
+    for (s, e), dur, night in zip(spans, durations, at_night):
         s_l = s.astimezone(tz)
-        if _is_night(s_l, dur):
+        if night:
             nights.setdefault((s_l - timedelta(hours=12)).date().isoformat(), []).append((s_l, e.astimezone(tz), dur))
     bed, wake, night_rows = [], [], []
     for key, group in sorted(nights.items()):

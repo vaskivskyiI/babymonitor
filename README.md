@@ -38,10 +38,16 @@ so updating in place keeps working - see [Upgrading](#upgrading-from-baby-monito
   their totals; if one of them is today, both are counted until this hour.
 - **A typical day** on the same page: at what times sleep, feeds and the rest
   usually happen in the weeks shown, and how much a day (today is not counted).
-  *Compare with* puts the weeks before, or those 4 weeks earlier, underneath.
+  *Compare with* puts the weeks before, or those 4 weeks earlier, underneath,
+  and says above the strip what changed: "bedtime 30min earlier, 1 nap less".
+- **Over the months**, further down: when the child falls asleep for the night
+  and wakes up, sleep at night and in 24 hours, naps, night wake-ups and feeds,
+  month by month for a year or everything.
 - **Likely next** under the line on Today: about when the next feed and sleep
-  are to be expected, from the usual times of the last two weeks. It only
-  informs; reminders go by their own intervals.
+  are to be expected, from the usual times of the last two weeks. Reminders
+  go by their own intervals. A device can also ask for a notification 15 minutes
+  before (Settings → Push notifications; off until you switch it on). It comes
+  between 7:00 and 22:00, and not while the child sleeps or was just fed.
 - **The entries of a day**: tap the line on Today, or the arrow beside a day on
   *Days*, to correct, delete or add something there. Tap an entry on the line to open
   it, or an empty spot to add something at that time.
@@ -451,6 +457,8 @@ phone remembered.
   generated on first start and stored in the database; if a push service
   rejects the placeholder contact address, set `VAPID_SUBJECT`
   (see `babymonitor.env`).
+- **Their picture** is the icon in the colours chosen on that device or, if you
+  like, the photo of the child it is about (Settings → Push notifications).
 - **Push a few minutes early**: each reminder has a "Notify [ ] min before
   due" field (Settings → Reminders; 0 = at the due time) and the
   notification then reads "Due in 10 min". A lead longer than the wait
@@ -934,6 +942,7 @@ and entries in the future are refused.
 - `GET /api/profile` / `PUT /api/profile` (partial updates supported) - baby's name, birth date, birth weight, sex (`"boy"`/`"girl"`/null - selects the WHO growth curves), timezone (auto-synced from the browser; drives age display and day-bucketing)
 - `GET /api/people` / `POST /api/people` / `PUT /api/people/{id}` / `DELETE /api/people/{id}` - manage household members events can be attributed to; deleting one unassigns (not deletes) their past events
 - `POST /api/events` - log an event `{chore_type, timestamp?, data, notes?, person_id?, client_uid?}`; sending the same `client_uid` (32 hex digits, made up by you) again returns the first entry instead of adding another
+- `GET /api/likely-next` - when the next feed and sleep are to be expected by habit; `GET /api/rhythm?months=12` - bedtime (minutes of the day, past 1440 after midnight), waking up, sleep, naps, night wake-ups and feeds by month
 - `GET /api/week?monday=` - one week against the one before (default: the last complete week); `GET /api/siblings` - growth, milestones and photos of all children by age in days
 - `GET /api/events?chore_type=&since=&until=&limit=&person_id=&q=&before_id=` - list events, newest first; `chore_type` takes several separated by commas, `person_id=0` means nobody, `q` searches the notes, and `before_id` continues after the last entry of the previous answer
 - `GET/PUT/DELETE /api/events/{id}` - fetch/edit/delete a single event

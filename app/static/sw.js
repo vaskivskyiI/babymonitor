@@ -9,6 +9,7 @@
 const VERSION = "{{ asset_version }}";
 const CACHE_NAME = `mychild-shell-${VERSION}`;
 const KEPT = "mychild-data"; // what offline.js remembers for when there is no connection
+const LOOK = "mychild-look"; // this device's picture for notifications, kept there by shell.js
 const SHELL_ASSETS = [
   "/",
   ...[
@@ -50,7 +51,7 @@ self.addEventListener("activate", (event) => {
   event.waitUntil(
     caches
       .keys()
-      .then((keys) => Promise.all(keys.filter((k) => k !== CACHE_NAME && k !== KEPT).map((k) => caches.delete(k))))
+      .then((keys) => Promise.all(keys.filter((k) => ![CACHE_NAME, KEPT, LOOK].includes(k)).map((k) => caches.delete(k))))
       .then(() => self.clients.claim())
   );
 });
@@ -76,7 +77,18 @@ async function photo(url) {
   }
 }
 
-// Web Push: the server sends {title, body, tag, url, nid, sid, renotify}. The
+// The child's photo where this device wants it, else the icon in its colours.
+async function pushIcon(child) {
+  let look = {};
+  try {
+    look = await (await (await caches.open(LOOK)).match("/look")).json();
+  } catch (e) {
+    // never chosen
+  }
+  return (look.photo && (await photo(child))) || look.icon || "/static/icon-192.png";
+}
+
+// Web Push: the server sends {title, body, tag, url, nid, sid, renotify, photo}. The
 // tag names the child and chore, so a newer reminder for the same thing replaces the
 // old one instead of stacking up. `renotify` is false only for the server's
 // automatic re-send, so that if the original turns up late the copy replaces
@@ -89,7 +101,7 @@ self.addEventListener("push", (event) => {
     data = { body: event.data ? event.data.text() : "" };
   }
 
-  const show = photo(data.image).then((image) => self.registration.showNotification(data.title || "MyChild", {
+  const show = Promise.all([photo(data.image), pushIcon(data.photo)]).then(([image, icon]) => self.registration.showNotification(data.title || "MyChild", {
     image,
     body: data.body || "",
     tag: data.tag || undefined,
@@ -97,7 +109,7 @@ self.addEventListener("push", (event) => {
     // a reminder should be noticed in a pocket, and stay until dealt with
     vibrate: [200, 100, 200],
     requireInteraction: !data.quiet,
-    icon: "/static/icon-192.png",
+    icon,
     badge: "/static/icon-192.png",
     data: { url: data.url || "/" },
   }));
