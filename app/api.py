@@ -1,7 +1,7 @@
 import copy
 from collections import Counter, defaultdict
 import math
-from datetime import date, datetime, timedelta, timezone
+from datetime import date, datetime, time, timedelta, timezone
 from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -25,9 +25,13 @@ from app.children import (
     get_child,
     is_shared,
     own_types,
+    pause_end,
+    pause_key,
+    pause_over,
     set_disabled_types,
     types_chosen,
 )
+from app.chore_types.feeding import split_foods
 from app.custom_types import DynamicChoreType
 from app.db import get_db
 from app.feeding_guidance import feeding_guidance
@@ -64,6 +68,7 @@ from app.schemas import (
     ReorderRequest,
     SettingsUpdate,
     StatusOut,
+    SwitchRequest,
 )
 
 router = APIRouter(prefix="/api")
@@ -118,8 +123,11 @@ def _all_chore_type_metas(db: Session) -> dict[str, ChoreTypeMeta]:
 
 def _disabled_keys(db: Session, metas: dict[str, ChoreTypeMeta]) -> set[str]:
     """Types switched off for the current child; shared ones for everybody."""
-    shared_off = {k for k, m in metas.items() if is_shared(k) and not m.enabled}
-    return disabled_types(db, current_child(db).id) | shared_off
+    return disabled_types(db, current_child(db).id) | _shared_off(db, metas)
+
+
+def _shared_off(db: Session, metas: dict[str, ChoreTypeMeta]) -> set[str]:
+    return {k for k, m in metas.items() if is_shared(k) and not m.enabled and not pause_over(db, 0, k)}
 
 
 def _effective_chore_types(db: Session, enabled_only: bool = True) -> list[ChoreType]:
@@ -187,9 +195,13 @@ def _update_reminder_setting(db: Session, key: str, **changes) -> None:
 
 
 def _resumed_at(db: Session, key: str) -> datetime | None:
-    """When it was last switched on again after a pause."""
+    """When it was last switched on again after a pause, or came back by itself."""
     setting = find_setting(db, child_key(db, "resumed", key))
-    return as_utc(datetime.fromisoformat(setting.value["at"])) if setting and setting.value else None
+    times = [as_utc(datetime.fromisoformat(setting.value["at"]))] if setting and setting.value else []
+    child_id = current_child(db).id
+    if pause_over(db, child_id, key):
+        times.append(pause_end(db, child_id, key)[0])
+    return max(times, default=None)
 
 
 def _last_event(db: Session, key: str) -> Event | None:
@@ -621,10 +633,9 @@ def _foods(db: Session) -> list[str]:
     eaten = []
     for data in db.execute(stmt).scalars():
         for e in data.get("entries") or []:
-            for food in str((isinstance(e, dict) and e.get("food")) or "").split(","):
-                if food := food.strip():
-                    written[food.lower()] = food
-                    eaten.append(food.lower())
+            for food in split_foods(isinstance(e, dict) and e.get("food")):
+                written[food.lower()] = food
+                eaten.append(food.lower())
     return [written[f] for f in _rank_by_use(eaten)[:20]]
 
 
@@ -745,6 +756,8 @@ def list_chore_types(include_disabled: bool = False, db: Session = Depends(get_d
         d["hint"] = hints.get(ct.key)
         d["is_builtin"] = ct.is_builtin
         d["enabled"] = ct.key not in off
+        end = pause_end(db, current_child(db).id, ct.key) if ct.key in off else None
+        d["paused_until"] = end[1] if end else None
         d["per_child"] = ct.per_child
         d["reminder_enabled"] = _reminder_enabled(db, ct.key)
         d["push_lead_minutes"] = _push_lead_minutes(db, ct.key)
@@ -843,6 +856,58 @@ def update_custom_chore_type(key: str, body: CustomChoreTypeUpdate, db: Session 
     return _get_chore_type(key, db).as_dict(row.interval_minutes)
 
 
+def _switch(db: Session, start: list[str], pause: list[str], until: date | None) -> None:
+    """Starts some kinds and pauses others, for good or until a day."""
+    if set(start) & set(pause):
+        raise HTTPException(400, "The same one can't be both started and paused")
+    for key in [*start, *pause]:
+        _get_chore_type(key, db)
+    end = {}
+    if until:
+        tz = _profile_timezone(_get_profile_dict(db))
+        today = _now().astimezone(tz).date()
+        if not today < until <= today + timedelta(days=3 * 366):
+            raise HTTPException(400, "Choose a day after today")
+        end = {"at": datetime.combine(until, time(), tz).astimezone(timezone.utc).isoformat(), "date": until.isoformat()}
+    metas = _all_chore_type_metas(db)
+    child_id = current_child(db).id
+    was_off = _disabled_keys(db, metas)
+    last = max((m.sort_order for m in metas.values()), default=0)
+    for key in [*start, *pause]:
+        if is_shared(key) and key in metas:
+            metas[key].enabled = key in start
+        if (key in pause and end) or find_setting(db, pause_key(child_id, key)):
+            _set_setting(db, pause_key(child_id, key), end if key in pause else {})
+    off = disabled_types(db, child_id) - set(start) | set(pause)
+    set_disabled_types(db, child_id, {k for k in off if not is_shared(k)})
+    for key in start:
+        if key not in was_off:
+            continue
+        before = _resumed_at(db, key)
+        _set_setting(db, child_key(db, "resumed", key), {"at": _now().isoformat()})
+        new = before is None and _get_chore_type(key, db).optional
+        if new and key in metas and not db.execute(select(Event.id).where(Event.chore_type == key).limit(1)).first():
+            last += 1
+            metas[key].sort_order = last  # a new one: after the others
+
+
+@router.get("/chore-types/presets")
+def list_presets(db: Session = Depends(get_db)):
+    """Sets of kinds for a stage of life: what each would start and pause now."""
+    off = _disabled_keys(db, _all_chore_type_metas(db))
+    types = _effective_chore_types(db, enabled_only=False)
+    months = relevance.months_old(current_child(db).birth_date, _now().astimezone(_profile_timezone(_get_profile_dict(db))).date())
+    return [relevance.preset_out(p, types, off, months) for p in relevance.PRESETS]
+
+
+@router.post("/chore-types/switch")
+def switch_chore_types(body: SwitchRequest, db: Session = Depends(get_db)):
+    """Several at once: `{start: [...], pause: [...], until?}`."""
+    _switch(db, body.start, body.pause, body.until)
+    db.commit()
+    return {"ok": True}
+
+
 @router.put("/chore-types/{key}/meta")
 def update_chore_type_meta(key: str, body: ChoreTypeMetaUpdate, db: Session = Depends(get_db)):
     _get_chore_type(key, db)  # 404s if the key doesn't exist at all
@@ -850,19 +915,9 @@ def update_chore_type_meta(key: str, body: ChoreTypeMetaUpdate, db: Session = De
     if m is None:
         m = ChoreTypeMeta(key=key, sort_order=0)
         db.add(m)
+        db.flush()
     if body.enabled is not None:
-        if is_shared(key):
-            was_off = not m.enabled
-            m.enabled = body.enabled
-        else:
-            child_id = current_child(db).id
-            off = disabled_types(db, child_id)
-            was_off = key in off
-            set_disabled_types(db, child_id, off - {key} if body.enabled else off | {key})
-        if body.enabled and was_off:
-            _set_setting(db, child_key(db, "resumed", key), {"at": _now().isoformat()})
-            if not db.execute(select(Event.id).where(Event.chore_type == key).limit(1)).first():
-                m.sort_order = db.execute(select(func.max(ChoreTypeMeta.sort_order))).scalar() + 1  # a new one: after the others
+        _switch(db, [key] if body.enabled else [], [] if body.enabled else [key], body.until)
     if "label_override" in body.model_fields_set:
         m.label_override = body.label_override
     if "icon_override" in body.model_fields_set:
@@ -1431,7 +1486,7 @@ def competition(db: Session = Depends(get_db)):
     # across all children: a type counts as long as one of them uses it
     metas = _all_chore_type_metas(db)
     off_for_all = set.intersection(*(disabled_types(db, c.id) for c in all_children(db)))
-    off_for_all |= {k for k, m in metas.items() if is_shared(k) and not m.enabled}
+    off_for_all |= _shared_off(db, metas)
     # what was done for a type that is paused by now still counts
     off_for_all -= (paused := off_for_all & set(db.execute(select(Event.chore_type).distinct()).scalars()))
     types = [ct for ct in _effective_chore_types(db, enabled_only=False) if ct.key not in off_for_all]

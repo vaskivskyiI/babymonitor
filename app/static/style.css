@@ -1336,3 +1336,35 @@ details.field-help[open] summary { margin-bottom: 0.2rem; }
 .other-kinds { border-top: 1px solid var(--border); margin-top: 0.4rem; color: var(--muted); }
 #ask-food { width: 100%; margin-bottom: 0.6rem; }
 .ask-small { display: block; margin-top: 0.8rem; color: var(--muted); font-size: 0.88rem; }
+.kind-sets { margin-bottom: 0.9rem; }
+.kind-set { width: 100%; background: none; border: none; border-top: 1px solid var(--border); color: var(--text); font: inherit; text-align: left; cursor: pointer; }
+.kind-until { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.4rem 0.8rem; padding: 0 1rem 0.7rem; color: var(--muted); font-size: 0.88rem; }
+.kind-until input { width: auto; }
+#sheet-body .kind-until { padding: 0.8rem 0; color: var(--text); }
+.kind-tick { display: flex; align-items: center; gap: 0.6rem; min-height: 40px; }
+.kind-tick input { width: 20px; height: 20px; flex: none; }
+.kind-set-actions { margin-top: 1rem; }
+
+/* ---------- what is eaten (foods.js) ---------- */
+/* checked to differ for colour-blind eyes too, in both modes */
+#food-box { --fc-milk: #2f8fd0; --fc-food: #bf7440; }
+:root[data-theme="dark"] #food-box { --fc-milk: #4a9edb; --fc-food: #cc7d47; }
+.food-tiles { display: flex; flex-wrap: wrap; gap: 0.4rem 2rem; margin-bottom: 0.4rem; }
+.food-tiles b { display: block; font-size: 1.4rem; line-height: 1.2; }
+.food-tiles span { color: var(--muted); font-size: 0.8rem; }
+.food-list h4 { margin: 0.9rem 0 0; font-size: 0.85rem; }
+.food-list small { color: var(--muted); }
+.cols-scroll { overflow-x: auto; }
+.cols-scroll svg { display: block; }
+.cols-chart rect.hit { fill: transparent; }
+.cols-chart g[data-col] { cursor: default; outline: none; }
+.cols-chart g[data-col].on .hit { fill: color-mix(in srgb, var(--text) 8%, transparent); }
+.cols-chart .milk { fill: var(--fc-milk); } .cols-chart .food { fill: var(--fc-food); } .cols-chart .one { fill: var(--fc-food); }
+.chart-legend .dot.milk { background: var(--fc-milk); } .chart-legend .dot.food { background: var(--fc-food); }
+.cols-chart text { fill: var(--muted); font-size: 11px; }
+.cols-read { min-height: 1.5em; margin: 0.4rem 0 0; font-size: 0.88rem; }
+.food-table { margin-top: 0.6rem; font-size: 0.88rem; }
+.food-table summary { color: var(--muted); cursor: pointer; min-height: 32px; }
+.food-table table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+.food-table th, .food-table td { padding: 0.3rem 0.4rem; border-top: 1px solid var(--border); text-align: right; }
+.food-table th:first-child { text-align: left; }

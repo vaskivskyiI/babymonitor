@@ -15,7 +15,7 @@ and show up for all of them.
 import os
 from contextlib import contextmanager
 from contextvars import ContextVar
-from datetime import date
+from datetime import date, datetime
 from typing import Optional
 from urllib.parse import parse_qs
 
@@ -139,7 +139,24 @@ def disabled_types(db: Session, child_id: int) -> set[str]:
     """The paused ones. Optional types are, until they are started."""
     row = find_setting(db, f"child:{child_id}:disabled_types")
     value = (row.value or {}) if row else {}
-    return set(value.get("keys", [])) | (_optional_types(db) - set(value.get("on", [])))
+    off = set(value.get("keys", [])) | (_optional_types(db) - set(value.get("on", [])))
+    return {k for k in off if not pause_over(db, child_id, k)}
+
+
+def pause_key(child_id: int, key: str) -> str:
+    return f"paused_until:{key}" if is_shared(key) else f"child:{child_id}:paused_until:{key}"
+
+
+def pause_end(db: Session, child_id: int, key: str) -> tuple[datetime, str] | None:
+    """The moment and the day on which a pause ends by itself, if it has one."""
+    row = find_setting(db, pause_key(child_id, key))
+    return (datetime.fromisoformat(row.value["at"]), row.value["date"]) if row and row.value else None
+
+
+def pause_over(db: Session, child_id: int, key: str) -> bool:
+    """Nothing has to run on that day: it is looked up whenever it matters."""
+    end = pause_end(db, child_id, key)
+    return end is not None and end[0] <= utcnow()
 
 
 def types_chosen(db: Session, child_id: int) -> bool:

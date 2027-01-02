@@ -411,6 +411,7 @@ const I18N = {
     "🥣 Purée": "🥣 Пюре",
     "🍽️ Meal": "🍽️ Їжа",
     "🍎 Snack": "🍎 Перекус",
+    "(didn't want it)": "(не захотіли)",
     "(just tasted)": "(лише скуштовано)",
     "(a little)": "(трохи)",
     "(about half)": "(приблизно половину)",
@@ -1980,7 +1981,9 @@ function openForm(choreTypeKey, mode, event, at) {
   document.getElementById("close-modal-btn").addEventListener("click", closeModal);
   document.getElementById("save-btn").addEventListener("click", async () => {
     const ok = await saveNow();
+    const saved = currentEventId;
     if (ok) closeModal();
+    if (ok && ct.key === "feeding") foodsLogged(saved);
   });
   if (delBtn) delBtn.addEventListener("click", () => deleteEvent(currentEventId));
 
@@ -2990,7 +2993,7 @@ function renderReminderRows() {
 }
 
 function cardSummary(ct) {
-  if (!ct.enabled) return recordedSpan(ct);
+  if (!ct.enabled) return [ct.paused_until && fill("until {day}", { day: pauseDay(ct.paused_until) }), recordedSpan(ct)].filter(Boolean).join(" · ");
   const bits = [ct.reminder_enabled === false ? `🔕 ${t("Reminder off")}` : scheduleSummary(ct.schedule)];
   const c = state.competition && state.competition.data && state.competition.data.chore_types.find((x) => x.key === ct.key);
   if (c && c.boards.length) {
@@ -3004,8 +3007,8 @@ function renderTypeCards() {
   const box = document.getElementById("chore-types-manager");
   if (!box) return;
   const on = (state.allTypes || []).filter((ct) => ct.enabled);
-  const paused = (state.allTypes || []).filter((ct) => !ct.enabled && (ct.records || !ct.is_builtin));
-  box.innerHTML = `<p class="field-help">${t("Choose what you write down at the moment. Pausing takes the card, its buttons and reminders away for the family; what was recorded stays in the history, the days and the statistics.")}</p>`;
+  const paused = (state.allTypes || []).filter((ct) => !ct.enabled && (ct.records || ct.paused_until || !ct.is_builtin));
+  box.innerHTML = `<p class="field-help">${t("Choose what you write down at the moment. Pausing takes the card, its buttons and reminders away for the family; what was recorded stays in the history, the days and the statistics.")}</p><button type="button" class="btn secondary kind-sets" data-presets>${t("Choose a set for this time")}</button>`;
   const pushOn = !!(state.push && state.push.subscribed);
   const muted = new Set((state.push && state.push.muted_types) || []);
 
@@ -3028,6 +3031,7 @@ function renderTypeCards() {
         <label class="switch" title="${t("Recorded now")}"><input aria-label="${esc(`${t("Recorded now")}: ${t(ct.label)}`)}" type="checkbox" class="ct-enabled-toggle" ${ct.enabled ? "checked" : ""}><span class="slider"></span></label>
         <span class="ct-caret">▾</span>
       </div>
+      ${ct.enabled ? "" : untilHtml(ct)}
       <div class="ct-card-body">
         <section class="ct-sec">
           <h4>⏰ ${t("Reminder")}</h4>
@@ -3776,6 +3780,7 @@ async function loadStats(explicitKey) {
   const ahead = document.getElementById("stats-ahead");
   const charts = document.getElementById("stats-charts");
   charts.innerHTML = `<p class="muted-note">${t("Loading…")}</p>`;
+  $("food-box").innerHTML = "";
 
   const data = await api(`/api/stats/${s.key}?${query}`);
   if (requestToken !== state.statsRequestToken) return; // a newer request superseded this one
@@ -3876,6 +3881,7 @@ async function loadStats(explicitKey) {
 
   const calc = document.getElementById("calculator-box");
   if (s.key === "feeding") {
+    showFoodStats(() => requestToken === state.statsRequestToken);
     loadFeedingCalculator();
     calc.classList.remove("hidden");
   } else {

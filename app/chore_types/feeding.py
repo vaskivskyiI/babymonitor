@@ -22,7 +22,13 @@ MEALS = ["puree", "meal"]
 FOOD = [*MEALS, "snack"]
 
 FOOD_NAMES = {"puree": "🥣 Purée", "meal": "🍽️ Meal", "snack": "🍎 Snack"}
-EATEN = {"taste": "just tasted", "little": "a little", "half": "about half", "most": "most of it", "all": "all of it"}
+EATEN = {"none": "didn't want it", "taste": "just tasted", "little": "a little", "half": "about half", "most": "most of it", "all": "all of it"}
+
+
+def split_foods(text) -> list[str]:
+    """"pasta, carrots" -> the two of them"""
+    return [f for f in (x.strip() for x in str(text or "").replace(";", ",").split(",")) if f]
+
 
 # the one-tap buttons: method, label, the ages (months) it is usual at, and
 # the ages at which it is offered although it was never used
@@ -214,7 +220,7 @@ class FeedingChoreType(ChoreType):
         data["total_amount_ml"] = total or None
 
         # several courses at one sitting are one meal
-        methods = {e.get("method") for e in entries}
+        methods = {e.get("method") for e in entries if e.get("eaten") != "none"}
         weighed = [e["amount_g"] for e in entries if e.get("method") in FOOD and isinstance(e.get("amount_g"), (int, float))]
         food = {
             "meals": 1 if methods & set(MEALS) else None,

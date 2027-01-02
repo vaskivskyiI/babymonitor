@@ -73,6 +73,9 @@ def main() -> None:
 
     events = []
 
+    foods = ["carrots", "apple", "pumpkin", "banana", "yogurt", "potato", "spinach", "pasta", "chicken", "egg", "rice", "peas", "salmon",
+             "bread", "cheese", "pear", "tomato", "lentils", "blueberries", "cucumber", "broccoli"]
+
     def log(key, at, data, notes=None):
         if at > now:
             return
@@ -90,6 +93,12 @@ def main() -> None:
             when = at(i * (24 / (8 if n < 200 else 5)))
             method = rng.choice(["breast_left", "breast_right", "formula", "pumped"])
             log("feeding", when, {"entries": [{"timestamp": when.isoformat(), "method": method, "amount_ml": rng.randrange(60, 220, 10)}]})
+            if n > 170 and i:  # first foods, then meals
+                food = ", ".join(rng.sample(foods[: 3 + (n - 170) // 12], 2))
+                course = {"timestamp": when.isoformat(), "method": "puree" if n < 270 else rng.choice(["meal", "meal", "snack"]), "food": food,
+                          "eaten": "none" if "spinach" in food else rng.choice(["little", "half", "most", "all"])}
+                if rng.random() < min(0.9, (n - 170) / 200):
+                    log("feeding", when + timedelta(hours=1.5), {"entries": [course]})
             log("diaper", when + timedelta(minutes=35), {"pee": rng.random() < 0.9, "poop": rng.random() < 0.35},
                 "a bit red, used cream" if rng.random() < 0.02 else None)
         for start, length in ((9, 1.3), (13, 1.8), (16.5, 0.8), (20.5, 9.2)):

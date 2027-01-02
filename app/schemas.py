@@ -244,8 +244,15 @@ class CustomChoreTypeUpdate(BaseModel):
 
 class ChoreTypeMetaUpdate(BaseModel):
     enabled: Optional[bool] = None
+    until: Optional[date] = None  # with `enabled: false`: recorded again from this day on
     label_override: Optional[str] = None
     icon_override: Optional[str] = None
+
+
+class SwitchRequest(BaseModel):
+    start: list[str] = Field(default=[], max_length=200)
+    pause: list[str] = Field(default=[], max_length=200)
+    until: Optional[date] = None  # for the paused ones
 
 
 class ButtonUpdate(BaseModel):

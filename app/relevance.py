@@ -129,3 +129,53 @@ def hints(types: list[ChoreType], off: set[str], use: dict[str, dict], months: O
     for ct in start[:MAX_START_HINTS]:
         out[ct.key] = {"do": "start", "why": "age"}
     return out
+
+
+# ---------- sets for a stage of life ----------
+
+EARLY = ["tummy_time", "crying", "head"]
+PRESETS = [
+    {
+        "key": "newborn", "label": "Newborn", "icon": "👶", "about": "Feeds, diapers, sleep and growth", "ages": (0, 5),
+        "start": ["feeding", "diaper", "sleep", "bath", "weight", "height", "head", "vitamin_d", "tummy_time"], "pause": ["water"],
+    },
+    {
+        "key": "solids", "label": "Starting solids", "icon": "🥣", "about": "First foods, water and the first teeth", "ages": (5, 12),
+        "start": ["feeding", "diaper", "sleep", "water", "teeth"], "pause": ["tummy_time", "crying"],
+    },
+    {
+        "key": "toddler", "label": "Toddler", "icon": "🧸", "about": "Meals, one nap, lots of outdoors", "ages": (12, 24),
+        "start": ["feeding", "diaper", "sleep", "teeth", "outdoors", "reading", "shoe_size"], "pause": EARLY,
+    },
+    {
+        "key": "potty", "label": "Potty training", "icon": "🚽", "about": "Successes, accidents and dry nights", "ages": (20, 42),
+        "start": ["potty", "dry_night"], "pause": EARLY,
+    },
+    {
+        "key": "preschool", "label": "Preschool", "icon": "🎨", "about": "No more diapers or feeds to count", "ages": (36, 72),
+        "start": ["teeth", "reading", "outdoors", "mood", "height", "weight", "shoe_size"],
+        "pause": [*EARLY, "feeding", "diaper", "bath", "water"],
+    },
+    {
+        "key": "school", "label": "School", "icon": "🎒", "about": "Homework, sport and growing", "ages": (72, None),
+        "start": ["homework", "sport", "reading", "screen_time", "helping", "height", "weight", "shoe_size"],
+        "pause": [*EARLY, "feeding", "diaper", "bath", "water", "potty", "dry_night", "sleep"],
+    },
+    {
+        "key": "break", "label": "Holiday", "icon": "🏖️", "about": "Only the essentials, the rest comes back on a day you choose", "ages": (0, None),
+        "start": [], "keep": ["feeding", "diaper", "sleep"], "until": True,
+    },
+]
+
+
+def preset_out(preset: dict, types: list[ChoreType], off: set[str], months: Optional[float]) -> dict:
+    keys = [ct.key for ct in types]
+    keep = preset.get("keep")
+    pause = [ct.key for ct in types if ct.per_child and ct.key not in keep] if keep else preset["pause"]
+    return {
+        **{k: preset[k] for k in ("key", "label", "icon", "about")},
+        "fits_age": months is not None and not keep and within(preset["ages"], max(0.0, months)),
+        "until": bool(preset.get("until")),  # asks for the day on which they come back
+        "start": [k for k in preset["start"] if k in keys and k in off],
+        "pause": [k for k in pause if k in keys and k not in off],
+    }

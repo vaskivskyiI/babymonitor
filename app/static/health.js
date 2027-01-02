@@ -272,6 +272,7 @@ const hTime = (iso) => `${isoDay(new Date(iso)) === todayIso() ? "" : `${new Dat
 const celsius = (r) => `${r.data.celsius.toLocaleString(locale(), { minimumFractionDigits: 1 })}°`;
 
 async function loadHealth() {
+  hl.foods = null; // read again when the page about food is open
   try {
     hl.data = await api("/api/health");
   } catch (err) {
@@ -325,6 +326,8 @@ function renderHealth() {
   $("h-country")?.addEventListener("change", (e) => hRun(() => api("/api/health/schedule", { method: "PUT", body: JSON.stringify({ country: e.target.value || null }) })));
   onAll(body, "[data-tooth]", (b) => tapTooth(Number(b.dataset.tooth)));
   bindHealth(body);
+  onAll(body, "[data-eaten]", (b) => noteFood(hl.foods.find((f) => f.name === b.dataset.eaten)));
+  if (hl.view === "food" && !hl.foods) loadFoods().then(() => state.tab === "health" && hl.view === "food" && renderHealth());
 }
 
 // The buttons shared by the Health page and the Today page.
@@ -655,21 +658,25 @@ function allergyRowHtml(r) {
 
 function foodHtml() {
   const foods = hRecords("food");
+  const eaten = (hl.foods || []).filter((f) => !f.record_id && f.times); // written down in a feeding
   const allergies = hRecords("allergy").sort((a, b) => !!a.end_date - !!b.end_date);
   const chip = ([key, label]) => {
     const mine = foods.filter((f) => f.data.allergen === key);
+    const guess = !mine.length && eaten.find((f) => f.allergen_guess === key);
+    if (guess) return `<button type="button" class="maybe" data-eaten="${esc(guess.name)}" title="${esc(fill("{food} was eaten. Was it that?", { food: guess.name }))}" ${canEdit() ? "" : "disabled"}>? ${t(label)}</button>`;
     const [cls, mark, words] = mine.some((f) => f.data.reaction) ? ["bad", "⚠", "reaction"] : mine.length ? ["ok", "✓", "tried"] : ["", "", "not tried yet"];
     return `<span class="${cls}" title="${t(words)}">${mark ? `${mark} ` : ""}${t(label)}</span>`;
   };
   const row = (f) => {
     const liked = LIKED.find(([v]) => v === f.data.liked);
-    return hRowHtml(f, f.name, [[hDay(f.date), hAge(f.date), liked && t(liked[2])].filter(Boolean).join(" · "), f.data.reaction && `⚠ ${t("reaction")}: ${f.data.reaction}`, f.notes], liked ? liked[1] : "🥄");
+    return hRowHtml(f, f.name, [[hDay(f.date), hAge(f.date), liked && t(liked[2])].filter(Boolean).join(" · "), f.data.reaction && `⚠ ${t("reaction")}: ${f.data.reaction}`, timesEaten((hl.foods || []).find((x) => x.record_id === f.id)), f.notes], liked ? liked[1] : "🥄");
   };
   return `${canEdit() ? `<div class="h-actions h-over"><button type="button" class="btn secondary" data-h-add="allergy">${t("+ Allergy")}</button></div>` : ""}
     ${hSection("Allergies", allergies.map(allergyRowHtml))}
-    ${foods.length ? `<h3 class="h-title">${t("Common allergens")}</h3><div class="h-tags h-allergens">${ALLERGENS.map(chip).join("")}</div>` : ""}
+    ${foods.length || eaten.length ? `<h3 class="h-title">${t("Common allergens")}</h3><div class="h-tags h-allergens">${ALLERGENS.map(chip).join("")}</div>` : ""}
     ${hSection("Foods tried", foods.map(row))}
-    ${foods.length || allergies.length ? "" : hEmpty("🥄", "Nothing here yet. Write down each new food, and you'll see what was new if there is a reaction.")}`;
+    ${eatenHtml(eaten)}
+    ${foods.length || allergies.length || eaten.length ? "" : hEmpty("🥄", "Nothing here yet. Write down each new food, and you'll see what was new if there is a reaction.")}`;
 }
 
 // ----- medicines -----

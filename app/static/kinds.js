@@ -15,6 +15,28 @@ Object.assign(I18N.uk, {
   "Paused. The period shown ends with the last entry, on {day}.": "Призупинено. Показаний період закінчується останнім записом, {day}.",
   "{x} paused. What was recorded stays.": "{x}: призупинено. Записане залишається.",
   "{x} is recorded from now on": "{x}: тепер записуємо",
+  "until {day}": "до {day}",
+  "Comes back by itself on": "Повернеться саме",
+  "{x} comes back on {day}": "{x}: повернеться {day}",
+  "Only when you turn it on": "Лише коли ввімкнете",
+  "Choose a set for this time": "Вибрати набір для цього періоду",
+  "Sets for a stage of life": "Набори для різного віку",
+  "Starts what is usual then and pauses the rest. You see what changes first.": "Починає типове для цього часу й призупиняє решту. Спершу побачите, що зміниться.",
+  "fits now": "підходить зараз",
+  "Starts": "Починаємо", "Pauses": "Призупиняємо",
+  "All of it is set like this already.": "Усе вже налаштовано саме так.",
+  "They come back on": "Повернуться",
+  "Use this set": "Застосувати",
+  "Back": "Назад",
+  "{x}: done": "{x}: готово",
+  "Choose a day after today": "Виберіть день після сьогодні",
+  "Newborn": "Немовля", "Feeds, diapers, sleep and growth": "Годування, підгузки, сон і ріст",
+  "Starting solids": "Перший прикорм", "First foods, water and the first teeth": "Перша їжа, вода й перші зуби",
+  "Toddler": "Малюк", "Meals, one nap, lots of outdoors": "Звичайна їжа, один денний сон, багато прогулянок",
+  "Potty training": "Вчимося на горщик", "Successes, accidents and dry nights": "Успіхи, пригоди та сухі ночі",
+  "Preschool": "Садочок", "No more diapers or feeds to count": "Більше не рахуємо підгузки й годування",
+  "School": "Школа", "Homework, sport and growing": "Домашні завдання, спорт і ріст",
+  "Holiday": "Відпустка", "Only the essentials, the rest comes back on a day you choose": "Лише найважливіше, решта повернеться у вибраний день",
   "nothing recorded": "записів немає",
   "entries: {n}": "записів: {n}",
   "Can be added": "Можна додати",
@@ -48,7 +70,7 @@ Object.assign(I18N.uk, {
   "Purée or porridge": "Пюре або каша",
   "Meal": "Звичайна їжа", "Meals": "Прийоми їжі", "Snack": "Перекус", "Snacks": "Перекуси",
   "What was eaten": "Що їли", "What was eaten?": "Що їли?", "How much": "Скільки", "Weighed": "Зважено", "Food weighed": "Зважена їжа",
-  "just tasted": "лише скуштовано", "a little": "трохи", "about half": "приблизно половину", "most of it": "майже все", "all of it": "усе",
+  "didn't want it": "не захотіли", "just tasted": "лише скуштовано", "a little": "трохи", "about half": "приблизно половину", "most of it": "майже все", "all of it": "усе",
   "e.g. pasta, carrots": "напр. макарони, морква",
   "How much was eaten? Everything here is optional.": "Скільки з'їли? Усе це необов'язково.",
   "Just save": "Просто зберегти",
@@ -123,6 +145,74 @@ async function setRecorded(key, on, undone) {
   if (!undone) actionToast(words, t("Undo"), () => setRecorded(key, !on, true));
 }
 
+// ---------- a pause with an end ----------
+
+const pauseDay = (iso) => new Date(`${iso}T12:00`).toLocaleDateString(locale(), { day: "numeric", month: "long", year: iso.slice(0, 4) === todayIso().slice(0, 4) ? undefined : "numeric" });
+const tomorrowIso = () => addDaysIso(todayIso(), 1);
+
+const untilHtml = (ct) =>
+  `<label class="kind-until"><span>${t("Comes back by itself on")}</span><input type="date" min="${tomorrowIso()}" value="${ct.paused_until || ""}" data-until="${esc(ct.key)}"></label>`;
+
+async function setPauseEnd(key, until) {
+  try {
+    await api(`/api/chore-types/${key}/meta`, { method: "PUT", body: JSON.stringify({ enabled: false, until: until || null }) });
+  } catch (err) {
+    toast(t("Error: ") + t(err.message));
+    return renderTypeCards();
+  }
+  await kindsChanged();
+  toast(until ? fill("{x} comes back on {day}", { x: t(choreType(key).label), day: pauseDay(until) }) : t("Only when you turn it on"));
+}
+
+// ---------- sets for a stage of life ----------
+
+let presets = [];
+
+async function openPresets() {
+  try {
+    presets = await api("/api/chore-types/presets");
+  } catch (err) {
+    return toast(t("Error: ") + err.message);
+  }
+  openSheet(
+    "Sets for a stage of life",
+    `<p class="field-help">${t("Starts what is usual then and pauses the rest. You see what changes first.")}</p>
+    ${presets.map((p) => `<button type="button" class="kind-row kind-set" data-preset="${p.key}"><span class="badge-ico" aria-hidden="true">${p.icon}</span><span class="kind-what"><b>${t(p.label)}${p.fits_age ? ` <span class="custom-pill">${t("fits now")}</span>` : ""}</b><small>${t(p.about)}</small></span>${icon("right")}</button>`).join("")}`
+  );
+}
+
+function openPreset(p) {
+  const name = (key) => {
+    const ct = state.allTypes?.find((x) => x.key === key) || choreType(key);
+    return `${esc(ct.icon)} ${esc(t(ct.label))}`;
+  };
+  const list = (title, keys, what) =>
+    keys.length ? `<h4>${t(title)}</h4>${keys.map((k) => `<label class="kind-tick"><input type="checkbox" checked data-set-${what}="${esc(k)}"> ${name(k)}</label>`).join("")}` : "";
+  const nothing = !p.start.length && !p.pause.length;
+  openSheet(
+    p.label,
+    `<p class="field-help">${t(p.about)}</p>${list("Starts", p.start, "start")}${list("Pauses", p.pause, "pause")}
+    ${nothing ? `<p class="muted-note">${t("All of it is set like this already.")}</p>` : ""}
+    ${p.until && !nothing ? `<label class="kind-until"><span>${t("They come back on")}</span><input type="date" id="set-until" min="${tomorrowIso()}" value="${addDaysIso(todayIso(), 14)}"></label>` : ""}
+    <div class="modal-actions kind-set-actions">${nothing ? "" : `<button type="button" class="btn" data-set-use="${p.key}">${t("Use this set")}</button>`}<button type="button" class="btn secondary" data-presets>${t("Back")}</button></div>`
+  );
+}
+
+async function useSet(p, button) {
+  const ticked = (what) => [...$("sheet-body").querySelectorAll(`[data-set-${what}]:checked`)].map((x) => x.getAttribute(`data-set-${what}`));
+  const [start, pause] = [ticked("start"), ticked("pause")];
+  const send = (body) => api("/api/chore-types/switch", { method: "POST", body: JSON.stringify(body) }).then(kindsChanged);
+  button.disabled = true;
+  try {
+    await send({ start, pause, until: $("set-until")?.value || null });
+  } catch (err) {
+    button.disabled = false;
+    return toast(t("Error: ") + t(err.message));
+  }
+  closeSheet();
+  actionToast(fill("{x}: done", { x: t(p.label) }), t("Undo"), () => send({ start: pause, pause: start }).catch((err) => toast(t("Error: ") + err.message)));
+}
+
 function showKindsSettings() {
   closeSheet();
   showTab("settings");
@@ -132,7 +222,7 @@ function showKindsSettings() {
 // ---------- what can be added ----------
 
 function catalogHtml() {
-  const rest = (state.allTypes || []).filter((ct) => !ct.enabled && ct.is_builtin && !ct.records);
+  const rest = (state.allTypes || []).filter((ct) => !ct.enabled && ct.is_builtin && !ct.records && !ct.paused_until);
   const row = (ct) => `<div class="kind-row">${badgeHtml(ct.key, ct.icon)}<span class="kind-what"><b>${esc(t(ct.label))}</b><small>${esc([ct.about && t(ct.about), agesText(ct.ages)].filter(Boolean).join(" · "))}</small></span>
       <button type="button" class="btn secondary" data-kind-start="${esc(ct.key)}" aria-label="${esc(`${t("Start recording")}: ${t(ct.label)}`)}">${t("Start recording")}</button></div>`;
   const grouped = (types) =>
@@ -168,7 +258,8 @@ function buttonsSectionHtml(ct) {
 }
 
 $("chore-types-manager").addEventListener("change", async (e) => {
-  const { button, kind } = e.target.dataset;
+  const { button, kind, until } = e.target.dataset;
+  if (until) return setPauseEnd(until, e.target.value);
   if (!button) return;
   try {
     await api(`/api/chore-types/${kind}/buttons`, { method: "PUT", body: JSON.stringify({ key: button, show: e.target.value }) });
@@ -182,6 +273,7 @@ $("chore-types-manager").addEventListener("change", async (e) => {
 $("chore-types-manager").addEventListener("click", (e) => {
   const key = e.target.closest("[data-kind-start]")?.dataset.kindStart;
   if (key) setRecorded(key, true);
+  if (e.target.closest("[data-presets]")) openPresets();
 });
 
 // ---------- suggestions on Today ----------
@@ -233,6 +325,11 @@ $("sheet-body").addEventListener("click", (e) => {
     closeSheet();
     openForm(once, "create");
   } else if (e.target.closest("[data-kinds]")) showKindsSettings();
+  else if (e.target.closest("[data-presets]")) openPresets();
+  const at = (attr) => e.target.closest(`[data-${attr}]`)?.getAttribute(`data-${attr}`);
+  const [look, use] = [at("preset"), at("set-use")];
+  if (look) openPreset(presets.find((p) => p.key === look));
+  if (use) useSet(presets.find((p) => p.key === use), e.target.closest("button"));
 });
 
 // ---------- feeding: the right questions for milk and for food ----------
@@ -258,7 +355,7 @@ async function promptFood(eventId, qa) {
     `<input type="text" id="ask-food" autocomplete="off" placeholder="${esc(t("e.g. pasta, carrots"))}" aria-label="${t("What was eaten?")}">
       ${foods.length ? `<span class="chip-row day-add">${foods.slice(0, 10).map((f) => `<button type="button" class="chip" data-food="${esc(f)}">${esc(f)}</button>`).join("")}</span>` : ""}
       <span class="ask-small">${t("How much was eaten? Everything here is optional.")}</span>`,
-    [...["just tasted:taste", "a little:little", "about half:half", "most of it:most", "all of it:all"].map((x) => ({ label: t(x.split(":")[0]), value: x.split(":")[1] })), { label: t("Just save"), value: "", primary: true }]
+    [...["didn't want it:none", "just tasted:taste", "a little:little", "about half:half", "most of it:most", "all of it:all"].map((x) => ({ label: t(x.split(":")[0]), value: x.split(":")[1] })), { label: t("Just save"), value: "", primary: true }]
   );
   const food = $("ask-food").value.trim();
   if (answer === null || (!answer && !food)) return false;
@@ -274,6 +371,7 @@ async function promptFood(eventId, qa) {
     return false;
   }
   toast("Saved");
+  foodsLogged(eventId);
   return true;
 }
 

@@ -345,6 +345,12 @@ phone remembered.
   (under "Recorded earlier"), the week and the competition. Turn it on again any
   time - nothing is overdue because of the pause. A single entry of something
   paused can still be added under **＋ Add → Something else**.
+- **A pause can have an end**: give a paused kind the day on which it comes back
+  by itself, e.g. after a holiday.
+- **Sets for a stage of life** (Settings → What we record → Choose a set): newborn,
+  starting solids, toddler, potty training, preschool, school, and holiday (only
+  the essentials until a day you choose). Each shows first what it would start and
+  pause; untick what you don't want. It can be undone.
 - **Kinds for every age**, started when you want them: vitamin D, tummy time,
   crying, nails, outdoors, brushing teeth, reading, potty, nights without a
   diaper, mood, shoe size, screen time, sport, practice, helping at home and
@@ -357,6 +363,13 @@ phone remembered.
   there are milk (cow's or other), purée or porridge, meal and snack. For food
   the app asks what it was and how much was eaten - both can be skipped, and
   foods used before are offered. The form shows only what fits the chosen type.
+- **Foods you have written down** in a feeding show up in Health → Food by
+  themselves. After a food eaten for the first time (up to two years of age) the
+  app offers to note how it went or a reaction; it says so if the food has an
+  allergy or an earlier reaction noted. A common allergen is only guessed from the
+  name, shown with "?", until you confirm it.
+- **Food on the feeding statistics**: different foods per week, favourites, what is
+  often left, what is new, and how milk gives way to meals month by month.
 - **Buttons that follow use**: of the feeding buttons only those in use are shown.
   One not used for three weeks disappears; choose that type once in the form and
   it is back. First foods, meals and milk appear when their age comes. Each can
@@ -930,7 +943,9 @@ and entries in the future are refused.
 - `GET /api/chore-types?include_disabled=` - list chore types (built-in + custom) with field schemas, in display order; also how many entries each has (`records`, `first_at`, `last_at`), whether it fits the age, a suggestion (`hint`) and which buttons are `shown`
 - `POST /api/chore-types` - create a custom chore type `{key, label, icon, fields, interval_minutes?}`
 - `PUT /api/chore-types/{key}/definition` - edit a custom chore type's label/icon/fields/interval
-- `PUT /api/chore-types/{key}/meta` - rename/re-icon any chore type (built-in or custom), or start/pause it with `enabled`
+- `PUT /api/chore-types/{key}/meta` - rename/re-icon any chore type (built-in or custom), or start/pause it with `enabled`; a pause may have an end, `until: "YYYY-MM-DD"`
+- `GET /api/chore-types/presets` - sets for a stage of life, with what each would `start` and `pause` now; `POST /api/chore-types/switch` `{start: [keys], pause: [keys], until?}` - several at once
+- `GET /api/foods` - every food written down in a feeding, with first and last day, how often, the health record about it and a noted `allergy`; `GET /api/foods/stats` - variety by week, favourites, often left, new, and milk feeds and meals per day by month
 - `PUT /api/chore-types/{key}/buttons` `{key, show}` - `show` is `auto` (by use), `always` or `never`; `PUT /api/chore-types/{key}/hint` `{do: "start"|"pause"}` - wave a suggestion off
 - `POST /api/chore-types/reorder` - `{keys: [...]}` in the desired display order
 - `DELETE /api/chore-types/{key}` - delete a custom chore type and its events (built-ins can only be paused)

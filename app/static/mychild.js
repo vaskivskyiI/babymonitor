@@ -360,6 +360,7 @@ const failed = (err) => toast("Error: " + err.message);
 let actionToastTimer = null;
 function actionToast(text, label, onClick) {
   const el = $("action-toast");
+  $("toast").classList.add("hidden"); // same spot
   el.innerHTML = `<span>${esc(text)}</span><button type="button">${esc(label)}</button>`;
   el.classList.remove("hidden");
   clearTimeout(actionToastTimer);

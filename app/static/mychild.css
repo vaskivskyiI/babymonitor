@@ -520,3 +520,6 @@ a.btn { display: inline-flex; align-items: center; justify-content: center; }
 .bk-row .bk-photo { aspect-ratio: 3 / 4; }
 .bk-row figcaption { margin-top: 0.25rem; }
 .bk-row figcaption small { display: block; color: #666; font-weight: 400; }
+.h-tags button { min-height: 32px; padding: 0.2rem 0.7rem; border: 1px solid var(--border); border-radius: 16px; background: none; color: var(--text); font: inherit; font-size: 0.85rem; cursor: pointer; }
+.h-tags button small { color: var(--muted); }
+.h-allergens .maybe { min-height: 0; padding: 0.1rem 0.6rem; border-style: dashed; border-radius: 12px; font-size: 0.8rem; }
