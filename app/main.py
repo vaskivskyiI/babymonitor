@@ -1,9 +1,8 @@
 import asyncio
 import logging
-import time
 
 from fastapi import FastAPI, Request
-from fastapi.responses import FileResponse, HTMLResponse
+from fastapi.responses import HTMLResponse, Response
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
@@ -26,10 +25,12 @@ from app.looking_back import router as looking_back_router
 from app.traditions import router as traditions_router
 from app.push import ensure_vapid_keys, reminder_loop
 from app.push import router as push_router
+from app.web import CompressMiddleware, asset_version
 
 load_builtin_types()
 
 app = FastAPI(title="MyChild")
+app.add_middleware(CompressMiddleware)
 app.add_middleware(ChildMiddleware)
 app.add_middleware(AuthMiddleware)  # added last = runs first
 app.include_router(auth_router)
@@ -47,9 +48,9 @@ app.include_router(backup_router)
 app.mount("/static", StaticFiles(directory="app/static"), name="static")
 templates = Jinja2Templates(directory="app/templates")
 
-# Cache-busts style.css/app.js on every process restart (i.e. every deploy),
-# so browsers don't need a manual hard-refresh to pick up UI changes.
-ASSET_VERSION = str(int(time.time()))
+# Part of the address of every script and style: browsers keep them for good
+# and still pick up a new version at once.
+ASSET_VERSION = asset_version()
 
 
 def _seed_chore_type_order() -> None:
@@ -137,7 +138,9 @@ async def on_startup():
 
 @app.get("/", response_class=HTMLResponse)
 def index(request: Request):
-    return templates.TemplateResponse("index.html", {"request": request, "asset_version": ASSET_VERSION})
+    return templates.TemplateResponse(
+        request, "index.html", {"asset_version": ASSET_VERSION}, headers={"Cache-Control": "no-cache"}
+    )
 
 
 @app.get("/healthz")
@@ -149,4 +152,6 @@ def healthz():
 def service_worker():
     # served from the root (not /static/) so its default scope covers the
     # whole app, including "/" - required for install prompts to fire
-    return FileResponse("app/static/sw.js", media_type="application/javascript")
+    with open("app/static/sw.js", encoding="utf-8") as f:
+        script = f.read().replace("{{ asset_version }}", ASSET_VERSION)
+    return Response(script, media_type="application/javascript", headers={"Cache-Control": "no-cache"})

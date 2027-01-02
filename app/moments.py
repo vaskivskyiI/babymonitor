@@ -3,6 +3,7 @@ Milestones, memories and the look-back views built from them - and from the
 everyday tracking data, so years of logged feeds and naps become part of the
 story too (monthly chapters, automatic "firsts", the calendar).
 """
+import copy
 import re
 from collections import defaultdict
 from datetime import date, datetime, timedelta, timezone
@@ -10,6 +11,7 @@ from datetime import date as date_type  # the models below have a field called `
 from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import func, or_, select
 from sqlalchemy.exc import IntegrityError
@@ -17,8 +19,8 @@ from sqlalchemy.orm import Session
 
 from app import health
 from app import media as media_store
-from app.api import _effective_chore_types, _get_profile_dict, _profile_timezone, _set_setting
-from app.children import child_events, child_key, current_child, get_child
+from app.api import _effective_chore_types, _get_profile_dict, _profile_timezone, _set_setting, local_days, past_stamp, recent_start
+from app.children import child_events, child_key, current_child, find_setting, get_child
 from app.db import get_db
 from app.milestones import BY_KEY, CATALOG, CATEGORIES, CATEGORY_KEYS, SOURCES, season
 from app.occasions import OCCASION_PATTERN
@@ -90,7 +92,7 @@ def age_in_months(birth: date, on: date) -> int:
 
 def _outs(db: Session, rows: list[Moment]) -> list[dict]:
     """Serialize many moments with two lookups in total, not two per moment."""
-    files = media_store.attached(db, "moment_id")
+    files = media_store.attached(db, "moment_id", [m.id for m in rows])
     names = {p.id: p.name for p in db.execute(select(Person)).scalars()}
     return [
         {
@@ -110,9 +112,9 @@ def _outs(db: Session, rows: list[Moment]) -> list[dict]:
             "favorite": m.favorite,
             "person_id": m.person_id,
             "person_name": names.get(m.person_id),
-            "created_at": as_utc(m.created_at),
-            "updated_at": as_utc(m.updated_at),
-            "deleted_at": as_utc(m.deleted_at),
+            "created_at": m.created_at.isoformat(),
+            "updated_at": m.updated_at.isoformat(),
+            "deleted_at": m.deleted_at.isoformat() if m.deleted_at else None,
             "media": files.get(m.id, []),
         }
         for m in rows
@@ -167,7 +169,7 @@ def list_moments(
     deleted: bool = Query(False, description="the recently deleted ones instead"),
     db: Session = Depends(get_db),
 ):
-    stmt = select(Moment).where(
+    stmt = select(*Moment.__table__.c).where(
         Moment.child_id == current_child(db).id,
         Moment.deleted_at.is_not(None) if deleted else Moment.deleted_at.is_(None),
     )
@@ -177,8 +179,9 @@ def list_moments(
         stmt = stmt.where(Moment.date >= since)
     if until:
         stmt = stmt.where(Moment.date <= until)
-    rows = db.execute(stmt.order_by(Moment.date.desc(), Moment.time.desc(), Moment.id.desc())).scalars().all()
-    return _outs(db, rows)
+    rows = db.execute(stmt.order_by(Moment.date.desc(), Moment.time.desc(), Moment.id.desc())).all()
+    # straight to JSON: there can be thousands, and nothing in them needs converting
+    return JSONResponse(_outs(db, rows))
 
 
 @router.post("/moments")
@@ -296,7 +299,7 @@ def purge_expired(db: Session) -> None:
 
 
 def _hidden(db: Session) -> list[str]:
-    s = db.get(Setting, child_key(db, HIDDEN_KEY))
+    s = find_setting(db, child_key(db, HIDDEN_KEY))
     return list((s.value or {}).get("keys", [])) if s else []
 
 
@@ -341,21 +344,19 @@ ROUND_COUNTS = (100, 500, 1000, 2000, 3000, 5000, 10000, 15000, 20000)
 
 def _tracking_digest(db: Session) -> dict:
     """One pass over every event: totals per month of age, and the highlights.
-    The result is cached until an event, a type or the profile changes."""
+    How far it got a month ago is kept until an older event, a type or the
+    profile changes, so usually only the last weeks are read."""
     types = {ct.key: ct for ct in _effective_chore_types(db, enabled_only=False)}
     profile = _get_profile_dict(db)
+    tz = _profile_timezone(profile)
+    cutoff = recent_start(tz)
     stamp = (
-        db.execute(
-            select(func.count(Event.id), func.max(Event.updated_at), func.max(Event.id)).where(child_events(db))
-        ).one()._tuple(),
+        cutoff,
+        past_stamp(db, cutoff, child_events(db)),
         tuple((k, ct.label, ct.icon) for k, ct in types.items()),
         tuple(sorted((k, str(v)) for k, v in profile.items())),
     )
     child_id = current_child(db).id
-    if child_id in _digest_cache and _digest_cache[child_id][0] == stamp:
-        return _digest_cache[child_id][1]
-
-    tz = _profile_timezone(profile)
     birth = _birth(db)
     birth_weight = profile.get("birth_weight_g")
     sum_fields = {
@@ -366,24 +367,43 @@ def _tracking_digest(db: Session) -> dict:
         k: [f for f in ct.fields if f.numeric_stat and f.type == "number" and f.stat_agg == "last"]
         for k, ct in types.items()
     }
-    months: dict[int, dict] = {}
-    counts: dict[str, int] = defaultdict(int)
-    highlights: list[dict] = []
-    longest: dict | None = None
-    weight_marks = [2, 3, 4] if birth_weight else []
+    known = _digest_cache.get(child_id)
+    fresh = known is None or known[0] != stamp
+    months: dict[int, dict]
+    counts: dict[str, int]
+    highlights: list[dict]
+    longest: dict | None
+    months, counts, highlights, longest, weight_marks = (
+        ({}, defaultdict(int), [], None, [2, 3, 4] if birth_weight else []) if fresh else copy.deepcopy(known[1])
+    )
+
+    local = local_days(tz)
+    of_day: dict[date, tuple[str, dict | None]] = {}  # its text, and the month of age it is in
+
+    def about(day: date) -> tuple[str, dict | None]:
+        month = None
+        if birth is not None and day >= birth:
+            month = months.setdefault(age_in_months(birth, day), {"counts": {}, "sums": {}, "last": {}})
+        return day.isoformat(), month
 
     rows = db.execute(
         select(Event.chore_type, Event.timestamp, Event.data)
-        .where(child_events(db))
+        .where(child_events(db), *([] if fresh else [Event.timestamp >= cutoff]))
         .order_by(Event.timestamp, Event.id)
     )
     for key, ts, data in rows:
+        if fresh and ts >= cutoff:  # from here on it is read again each time
+            _digest_cache[child_id] = (stamp, copy.deepcopy((months, counts, highlights, longest, weight_marks)))
+            fresh = False
         ct = types.get(key)
         if ct is None:
             continue
         data = data or {}
-        day = as_utc(ts).astimezone(tz).date()
-        base = {"date": day.isoformat(), "icon": ct.icon, "label": ct.label, "chore_type": key}
+        day = local(ts)
+        if day not in of_day:
+            of_day[day] = about(day)
+        iso, month = of_day[day]
+        base = {"date": iso, "icon": ct.icon, "label": ct.label, "chore_type": key}
 
         counts[key] += 1
         if counts[key] == 1:
@@ -398,9 +418,8 @@ def _tracking_digest(db: Session) -> dict:
             times = weight_marks.pop(0)
             highlights.append({**base, "type": "weight_times", "n": times, "weight_g": data["weight_g"]})
 
-        if birth is None or day < birth:
+        if month is None:
             continue
-        month = months.setdefault(age_in_months(birth, day), {"counts": {}, "sums": {}, "last": {}})
         month["counts"][key] = month["counts"].get(key, 0) + 1
         for f in sum_fields[key]:
             value = data.get(f.name)
@@ -410,12 +429,12 @@ def _tracking_digest(db: Session) -> dict:
         for f in last_fields[key]:
             if isinstance(data.get(f.name), (int, float)):
                 month["last"][f"{key}.{f.name}"] = data[f.name]
+    if fresh:  # nothing recent
+        _digest_cache[child_id] = (stamp, copy.deepcopy((months, counts, highlights, longest, weight_marks)))
     if longest:
         highlights.append(longest)
     highlights.sort(key=lambda h: h["date"])
-    value = {"months": months, "highlights": highlights}
-    _digest_cache[child_id] = (stamp, value)
-    return value
+    return {"months": months, "highlights": highlights}
 
 
 _digest_cache: dict[int, tuple] = {}

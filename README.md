@@ -3,12 +3,37 @@
 Self-hosted app to record a child's life: everyday tracking (diapers,
 feedings, sleep, pumping, ...) with statistics, and the things worth looking
 back on - milestones, photos, videos, stories, funny quotes. Built to run in
-Podman on a home server, with a mobile-friendly web UI and a JSON API for Home
-Assistant.
+Podman on a home server, with a web UI made for both phone and PC and a JSON API
+for Home Assistant.
 
 It is the continuation of **Baby Monitor**. The container, database file, data
 folder and Home Assistant integration keep the `babymonitor` name on purpose,
 so updating in place keeps working - see [Upgrading](#upgrading-from-baby-monitor).
+
+## Finding your way around
+
+- **On a phone** the pages are in a bar at the bottom: Today, Tracking, Story and
+  *More* (Milestones, Health, Competition, Settings). **On a PC** they are in a
+  sidebar, and the Today page uses the extra room for what is coming up.
+- **＋ Add** records anything from any page: every chore type with its one-tap
+  buttons, a moment, a milestone, a temperature or a medicine.
+- **The day on one line** at the top of Today: sleep as bands, everything else as
+  marks, with the day's totals. The arrows go to earlier days; tap the line to
+  open that day in the history.
+- **Undo** instead of "Are you sure?": after a one-tap entry or deleting one, the
+  message at the bottom takes it back.
+- **Light or dark**: follows the device unless you choose otherwise (the moon at
+  the top, or Settings → Appearance). Each device remembers its own choice.
+- **Keyboard**: `N` add, `M` moment, `/` search the history, `1`–`7` pages, `?`
+  the list.
+
+### With years of entries
+
+It stays quick however much is recorded: pages open with what the device already
+knows and are refreshed from the server, long lists are drawn and fetched only as
+far as you scroll, and answers are compressed. To see for yourself, fill an empty
+folder with made-up years: `python scripts/demo_data.py demo` (see the top of
+[the script](scripts/demo_data.py)).
 
 ## Milestones, photos and the story
 
@@ -349,12 +374,12 @@ phone remembered.
   currently-open session if there is one - repeated taps build up the
   same checkpoint - or start a new one otherwise.
 - **Fast edit of the previous entry**: every dashboard card's last-event
-  line - tap it (or its ✏️) to jump straight to editing that entry, e.g.
+  line - tap it to jump straight to editing that entry, e.g.
   log "started pumping" with just a side selected, then tap it later to
   fill in the amount, no need to go through History. New entries are
   only created via the explicit action buttons, never by tapping the
   card itself.
-- **Set an alarm for the next feed** (or any reminder): tap the 🔔 next
+- **Set an alarm for the next feed** (or any reminder): tap the bell next
   to a "Next due" time to download a calendar event with an alarm at
   that moment - works on any phone via its own Calendar app, no push
   infrastructure or HTTPS required.
@@ -404,12 +429,12 @@ phone remembered.
 - **Reminders on/off and per-cycle timing**: every chore's reminder has
   an on/off switch in Settings → Reminders (turning it off keeps the
   interval, and hides the "Next" time and stops the pushes). On the
-  dashboard, ⏱ next to the "Next" time lets you change *this one* due
+  dashboard, the clock next to the "Next" time lets you change *this one* due
   time - "in 30 min / 1 h / 2 h / 3 h / 4 h / 5 h / 6 h" from now, or at a specific
   clock time - e.g. a longer gap after a night feed. It's marked ✎ and
   reverts to the normal interval as soon as the next event is logged (or
   if you change that chore's interval). Probiotic's due time is local
-  midnight, so its push arrives then; switch it off or move it with ⏱ if
+  midnight, so its push arrives then; switch it off or move it with the clock if
   that's unwelcome.
 - **Baby info bar**: the Dashboard leads with the baby's name, current
   age, latest weight and latest height at a glance.
@@ -459,12 +484,14 @@ phone remembered.
   [Reference ranges used](#reference-ranges-used) below.
 - Every event's timestamp defaults to "now" but is fully editable.
 - Dashboard shows time since last event, time until the next one is due
-  alongside the actual clock time it's due at (e.g. "Next 2h 15m
-  (14:30)") - per chore type, based on a configurable interval - and
+  alongside the actual clock time it's due at (e.g. "Next
+  14:30 · in 2h 15m") - per chore type, based on a configurable interval - and
   today's totals (e.g. wet/poopy diaper counts, ml fed, latest weight).
 - History view to browse/edit/delete past events, always sorted
   chronologically by event time regardless of the order they were
-  entered in (so backdating one doesn't leave it out of place).
+  entered in (so backdating one doesn't leave it out of place). Older entries
+  load while you scroll; search the notes, filter by type and person, or jump
+  to a date.
 - **Stats**: an at-a-glance overview (one card per chore type) shows
   yesterday's value - or the latest weight/height with its WHO percentile -
   next to its healthy range with a ✓ / ▲ / ▼ flag and a sparkline over the
@@ -855,7 +882,7 @@ and entries in the future are refused.
 - `GET /api/people` / `POST /api/people` / `PUT /api/people/{id}` / `DELETE /api/people/{id}` - manage household members events can be attributed to; deleting one unassigns (not deletes) their past events
 - `POST /api/events` - log an event `{chore_type, timestamp?, data, notes?, person_id?, client_uid?}`; sending the same `client_uid` (32 hex digits, made up by you) again returns the first entry instead of adding another
 - `GET /api/week?monday=` - one week against the one before (default: the last complete week); `GET /api/siblings` - growth, milestones and photos of all children by age in days
-- `GET /api/events?chore_type=&since=&until=&limit=` - list events
+- `GET /api/events?chore_type=&since=&until=&limit=&person_id=&q=&before_id=` - list events, newest first; `chore_type` takes several separated by commas, `person_id=0` means nobody, `q` searches the notes, and `before_id` continues after the last entry of the previous answer
 - `GET/PUT/DELETE /api/events/{id}` - fetch/edit/delete a single event
 - `GET /api/status` / `GET /api/status/{key}` - last event, next due time, active session id, `open_event_id` (for start/end types like sleep), and today's totals per numeric field
 - `GET /api/stats/{key}?days=90&forecast_days=0` (or `all_time=true`) - daily aggregation for charts, zero-filled for every calendar day from birth / the first logged event. Each day has `count`, one value per numeric field, `age_days`, and the healthy range for that date as `<field>_ref_min` / `_ref_max` (plus `_ref_mid` for WHO curves); `count` covers events per day (feeds/day for `feeding`). Today is flagged `partial: true`. With `forecast_days` > 0 the list runs on into the future (`future: true`, ranges only) and `forecast` holds a projection per metric. Also: `references` (source label/url per metric), `latest` (last weight/height reading with `percentile`/`z` when the profile has a sex), `has_guidance`, and `growth_rate` for `weight`

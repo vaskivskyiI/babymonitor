@@ -3,6 +3,7 @@ The family's own yearly days (a name day, the day we moved in), the years of
 one occasion next to each other, and what of all this belongs in the phone's
 calendar and in a notice a week ahead.
 """
+import functools
 from datetime import date, timedelta
 from typing import Optional
 
@@ -161,7 +162,7 @@ def all_years(db: Session) -> list[dict]:
     ]
     out = []
     for kind in kinds:
-        key, days = kind["key"], kind.pop("days")
+        key, days = kind["key"], functools.lru_cache(maxsize=None)(kind.pop("days"))
         party = key == "birthday" or key.startswith("t:")
         found: dict[int, list[int]] = {}
         spans_of = {}
@@ -170,6 +171,15 @@ def all_years(db: Session) -> list[dict]:
             if any(a <= today and z >= since for a, z in spans):
                 found[year] = []
                 spans_of[year] = [(max(a, since), min(z, today)) for a, z in spans if a <= today and z >= since]
+
+        @functools.lru_cache(maxsize=None)  # many moments share a day
+        def year_of_day(day: date, wide: int) -> int | None:
+            # the years around it: a window may reach across New Year
+            for year in (day.year - 1, day.year, day.year + 1):
+                if any(-max(a, wide) <= (day - d).days <= max(z, wide) for d, a, z in days(year)):
+                    return year
+            return None
+
         for m in moments:
             if told[m.id] == key:
                 found.setdefault(_year_of(m, lambda y: days(y)[0][0]), []).append(m.id)
@@ -177,11 +187,8 @@ def all_years(db: Session) -> list[dict]:
                 continue
             elif not told[m.id] or (told[m.id].startswith("t:") and not key.startswith("t:")):
                 wide = WIDE if party and m.kind == "celebration" and not told[m.id] else 0
-                # the years around it: a window may reach across New Year
-                for year in (m.date.year - 1, m.date.year, m.date.year + 1):
-                    if any(-max(a, wide) <= (m.date - d).days <= max(z, wide) for d, a, z in days(year)):
-                        found.setdefault(year, []).append(m.id)
-                        break
+                if (year := year_of_day(m.date, wide)) is not None:
+                    found.setdefault(year, []).append(m.id)
         first = kind["milestone"]
         if first in recorded or not birth:
             kind["milestone"] = None

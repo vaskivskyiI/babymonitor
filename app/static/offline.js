@@ -172,7 +172,7 @@ async function api(path, opts = {}) {
   const timeout = off.down ? 5000 : path === "/api/auth/state" || keepable ? 9000 : method === "GET" ? 20000 : undefined;
   try {
     const value = await apiFetch(path, { ...opts, timeout });
-    if (method === "GET") remember(path, value);
+    if (method === "GET" && opts.keep !== false) remember(path, value); // not every page of a long list
     reached();
     return method === "GET" ? withMoments(path, value) : value;
   } catch (err) {

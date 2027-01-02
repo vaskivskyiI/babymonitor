@@ -68,7 +68,10 @@ def all_children(db: Session) -> list[Child]:
 
 def current_child(db: Session) -> Child:
     wanted = _requested.get()
-    child = db.get(Child, wanted) if wanted is not None else next(iter(all_children(db)), None)
+    child = db.remembered(
+        ("child", wanted),
+        lambda: db.get(Child, wanted) if wanted is not None else next(iter(all_children(db)), None),
+    )
     if child is None:
         raise HTTPException(404, "Unknown child")
     return child
@@ -98,14 +101,33 @@ def child_key(db: Session, name: str, chore_type: str | None = None) -> str:
     return key if chore_type and is_shared(chore_type) else f"child:{current_child(db).id}:{key}"
 
 
+# kept for every reminder sent: too many to read them all each time
+MANY_SETTINGS = ("push_ack:", "push_notified:")
+
+
+def find_setting(db: Session, key: str) -> Setting | None:
+    """A page asks for dozens of settings, most of which were never set, so
+    they are read once per request instead of one by one."""
+    if key.startswith(MANY_SETTINGS):
+        return db.get(Setting, key)
+    rows = db.remembered(
+        "settings",
+        lambda: {
+            s.key: s
+            for s in db.execute(select(Setting).where(*(Setting.key.not_like(f"{x}%") for x in MANY_SETTINGS))).scalars()
+        },
+    )
+    return rows.get(key)
+
+
 def disabled_types(db: Session, child_id: int) -> set[str]:
-    row = db.get(Setting, f"child:{child_id}:disabled_types")
+    row = find_setting(db, f"child:{child_id}:disabled_types")
     return set((row.value or {}).get("keys", [])) if row else set()
 
 
 def set_disabled_types(db: Session, child_id: int, keys: set[str]) -> None:
     key = f"child:{child_id}:disabled_types"
-    row = db.get(Setting, key)
+    row = find_setting(db, key)
     if row is None:
         row = Setting(key=key, value={})
         db.add(row)

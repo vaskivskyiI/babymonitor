@@ -254,10 +254,18 @@ const birthIso = () => mc.story?.birth_date || state.profile?.birth_date || null
 
 // ---------- data ----------
 
-const typicalByKey = () => Object.fromEntries((mc.miles?.typical || []).map((x) => [x.key, x]));
+// Looked up for every moment on a page, so made once per answer of the server.
+function indexOf(list, make) {
+  if (!indexOf.made.has(list)) indexOf.made.set(list, make(list));
+  return indexOf.made.get(list);
+}
+indexOf.made = new WeakMap();
+
+const NO_TYPICAL = [];
+const typicalByKey = () => indexOf(mc.miles?.typical || NO_TYPICAL, (list) => Object.fromEntries(list.map((x) => [x.key, x])));
 const typicalTitle = (x) => (state.lang === "uk" ? x.uk : x.en);
 
-const momentById = (id) => mc.moments.find((m) => String(m.id) === String(id)); // one kept on this phone has no number yet
+const momentById = (id) => indexOf(mc.moments, (list) => new Map(list.map((m) => [String(m.id), m]))).get(String(id)); // one kept on this phone has no number yet
 
 function momentTitle(m) {
   if (m.title) return m.title;
@@ -272,12 +280,46 @@ function momentIcon(m) {
   return cat ? cat.icon : kindOf(m.kind).icon;
 }
 
-async function fetchMoments() {
+// True when something is different from what was known.
+function fetchMoments() {
+  const request = fetchMomentsNow().finally(() => mc.loading === request && (mc.loading = null));
+  mc.loading = request;
+  return request;
+}
+
+async function fetchMomentsNow() {
+  const turn = (mc.turn = (mc.turn || 0) + 1);
   const yearly = api("/api/traditions").catch((err) => {
     if (!err.offline) throw err;
     return NO_TRADITIONS; // never seen by this phone yet
   });
-  [mc.moments, mc.story, mc.miles, mc.traditions] = await Promise.all([api("/api/moments"), api("/api/story"), api("/api/milestones"), yearly, canEdit() && loadImmich()]);
+  const answers = await Promise.all([api("/api/moments"), api("/api/story"), api("/api/milestones"), yearly, canEdit() && loadImmich()]);
+  // asked again meanwhile, after a change: this answer may lack it
+  return turn === mc.turn ? takeMoments(answers) : mc.loading;
+}
+
+function takeMoments([moments, story, miles, traditions, immichAnswer]) {
+  const text = JSON.stringify([moments, story, miles, traditions, !!immichAnswer?.connected]);
+  if (text === mc.known) return false;
+  Object.assign(mc, { moments, story, miles, traditions, known: text });
+  return true;
+}
+
+// Draws what is known at once - from this visit, or remembered by this phone
+// from the last one - and again only if the server has something else.
+async function showMoments(draw) {
+  let drawn = false;
+  if (!mc.story) {
+    const kept = await Promise.all(["/api/moments", "/api/story", "/api/milestones", "/api/traditions"].map((p) => recall(p))).catch(() => []);
+    if (!mc.story && kept.length && kept.every(Boolean)) takeMoments(kept.map((x) => x.value));
+  }
+  if (mc.story) {
+    draw();
+    drawn = true;
+  }
+  const before = mc.known;
+  await (mc.loading || fetchMoments());
+  if (!drawn || mc.known !== before) draw();
 }
 
 // After anything changed: refetch and redraw whatever is on screen.
@@ -350,7 +392,7 @@ function momentCardHtml(m) {
             <div class="meta">${meta}</div>
           </div>
           <button type="button" class="icon-btn fav-btn ${m.favorite ? "on" : ""}" aria-pressed="${m.favorite}" aria-label="${t("Favorite")}" title="${t("Favorite")}">${m.favorite ? "♥" : "♡"}</button>
-          <button type="button" class="icon-btn edit-moment-btn" aria-label="${t("Edit")}" title="${t("Edit")}">✏️</button>
+          <button type="button" class="icon-btn edit-moment-btn" aria-label="${t("Edit")}" title="${t("Edit")}">${icon("edit")}</button>
         </div>
         ${m.story ? `<p class="moment-story">${esc(m.story)}</p>` : ""}
       </div>
@@ -389,14 +431,7 @@ function bindMomentCards(root) {
 
 // ---------- story page ----------
 
-async function loadStory() {
-  try {
-    await fetchMoments();
-  } catch (err) {
-    return failed(err);
-  }
-  renderStory();
-}
+const loadStory = () => showMoments(() => state.tab === "story" && renderStory()).catch(failed);
 
 function renderStory() {
   const name = mc.story.name;
@@ -405,10 +440,9 @@ function renderStory() {
   const sub = [birth ? ageText(birth, todayIso()) : "", nMoments(mc.moments.length), photos ? nFiles(photos) : ""].filter(Boolean).join(" · ");
   $("story-head").innerHTML = `
     <div class="story-hero">
-      <div class="story-actions"><button type="button" class="btn secondary" id="story-book">📕 ${t("Photo book")}</button>
+      <div><h2>${esc(name ? t("{name}'s story").replace("{name}", name) : t("Our story"))}</h2><p>${esc(sub)}</p></div>
+      <div class="story-actions">${canEdit() ? `<button type="button" class="btn" id="story-add">${icon("plus")} ${t("Moment")}</button>` : ""}<button type="button" class="btn secondary" id="story-book">📕 ${t("Photo book")}</button>
       ${canEdit() ? `<button type="button" class="btn secondary" id="story-import">🖼️ ${t("Import photos")}</button>${immich.connected ? `<button type="button" class="btn secondary" id="story-immich">${t("Import from Immich")}</button>` : ""}` : ""}</div>
-      <h2>${esc(name ? t("{name}'s story").replace("{name}", name) : t("Our story"))}</h2>
-      <p>${esc(sub)}</p>
     </div>
     <div class="segmented" role="group">${[
       ["timeline", "Timeline"],
@@ -445,6 +479,7 @@ function renderStory() {
   const tab = head.querySelector("[data-view].active");
   if (tab) tab.parentElement.scrollLeft = tab.offsetLeft - (tab.parentElement.clientWidth - tab.offsetWidth) / 2; // five don't fit every phone
   $("story-book").onclick = openBook;
+  if ($("story-add")) $("story-add").onclick = () => startMoment();
   bindSuggestHint(head);
   if ($("story-immich")) $("story-immich").onclick = importFromImmich;
   if ($("story-import")) $("story-import").onclick = () => $("import-files").click();
@@ -459,9 +494,10 @@ function renderStory() {
     renderStory();
     $("story-head").querySelector("[data-kind]").parentElement.scrollLeft = scroll;
   });
+  const search = debounce(renderStoryBody, 120);
   $("story-search")?.addEventListener("input", (e) => {
     mc.query = e.target.value;
-    renderStoryBody();
+    search();
   });
   $("story-order")?.addEventListener("click", () => {
     mc.oldestFirst = !mc.oldestFirst;
@@ -551,6 +587,9 @@ function buildChapters() {
     const d = parseDay(iso);
     let key, title, sub = "", tracking = null;
     const n = birth ? ageParts(birth, iso).months : null;
+    // asked for every moment, so the words are only put together for a new chapter
+    const known = chapters.get(birth ? Math.max(n, -1) : d.getFullYear() * 12 + d.getMonth());
+    if (known) return known;
     if (birth && n < 0) {
       [key, title] = [-1, t("Before birth")];
     } else if (birth) {
@@ -602,29 +641,68 @@ function renderTimeline() {
           .map(
             (c) => `<section class="chapter" data-chapter="${c.key}">
         <header class="chapter-head"><h2>${esc(c.title)}</h2><span>${esc(c.sub)}</span></header>
-        ${trackingLineHtml(c.tracking)}
-        ${c.items
-          .map((i) =>
-            i.moment
-              ? momentCardHtml(i.moment)
-              : `<div class="highlight ${i.born ? "born" : ""}"><span class="moment-dot" aria-hidden="true">${i.born ? "👶" : i.highlight.icon}</span><span>${esc(
-                  i.born || highlightText(i.highlight)
-                )}</span><time>${parseDay(i.date).toLocaleDateString(locale(), { day: "numeric", month: "short" })}</time></div>`
-          )
-          .join("")}
+        ${trackingLineHtml(c.tracking)}<div data-later></div>
       </section>`
           )
           .join("")
       : filtering
         ? `<p class="muted-note">${t("Nothing matches.")}</p>`
         : "");
-  bindMomentCards(body);
+  const wide = body.clientWidth - 46;
+  fillLater(
+    [...body.querySelectorAll("[data-later]")].map((el, i) => ({
+      el,
+      id: `chapter${chapters[i].key}`,
+      height: chapters[i].items.reduce((sum, x) => sum + (x.moment ? 115 + (x.moment.media.length ? wide * 0.75 : 0) : 44), 0),
+      html: () => chapters[i].items.map(storyItemHtml).join(""),
+      ready: bindMomentCards,
+    }))
+  );
   onAll(body, "[data-go-settings]", () => showTab("settings"));
   onAll(body, "[data-year]", (b) => {
     const y = Number(b.dataset.year);
     const target = [...body.querySelectorAll("[data-chapter]")].find((c) => Number(c.dataset.chapter) >= 0 && Math.floor(Number(c.dataset.chapter) / 12) === y);
-    target?.scrollIntoView({ behavior: "smooth", block: "start" });
+    if (target) fillPart(target.querySelector("[data-later]"));
+    target?.scrollIntoView({ block: "start" });
   });
+}
+
+const storyItemHtml = (i) =>
+  i.moment
+    ? momentCardHtml(i.moment)
+    : `<div class="highlight ${i.born ? "born" : ""}"><span class="moment-dot" aria-hidden="true">${i.born ? "👶" : i.highlight.icon}</span><span>${esc(
+        i.born || highlightText(i.highlight)
+      )}</span><time>${parseDay(i.date).toLocaleDateString(locale(), { day: "numeric", month: "short" })}</time></div>`;
+
+// ---------- long pages ----------
+// Years of moments are not drawn at once: each part holds its place with its
+// (at first guessed) height and is filled in shortly before it is scrolled to.
+
+const later = { heights: new Map(), parts: new Map(), watch: null };
+
+function fillLater(parts) {
+  later.watch?.disconnect();
+  later.parts = new Map(parts.map((p) => [p.el, p]));
+  later.watch = new IntersectionObserver((seen) => seen.forEach((x) => x.isIntersecting && fillPart(x.target)), { rootMargin: "1500px 0px" });
+  for (const p of parts) {
+    p.el.style.minHeight = `${Math.round(later.heights.get(p.id) || p.height)}px`;
+    later.watch.observe(p.el);
+  }
+  if (parts.length && window.scrollY < 500) fillPart(parts[0].el); // on screen right now: without a blank moment
+}
+
+function fillPart(el) {
+  const p = later.parts.get(el);
+  if (!p) return;
+  later.parts.delete(el);
+  later.watch.unobserve(el);
+  const { top, bottom, height } = el.getBoundingClientRect();
+  el.innerHTML = p.html();
+  el.style.minHeight = "";
+  p.ready(el);
+  later.heights.set(p.id, el.offsetHeight);
+  // above the screen: what is being looked at must not move (not every browser sees to it)
+  if (top < 0 && bottom < innerHeight / 2) window.scrollBy(0, el.offsetHeight - height);
 }
 
 function renderPhotos() {
@@ -640,13 +718,23 @@ function renderPhotos() {
     if (!groups.has(key)) groups.set(key, []);
     groups.get(key).push(i);
   });
-  body.innerHTML = [...groups]
+  const months = [...groups];
+  body.innerHTML = months
     .map(
-      ([key, list]) => `<section class="photo-month"><h2>${esc(key ? parseDay(`${key}-01`).toLocaleDateString(locale(), { month: "long", year: "numeric" }) : t("Date unknown"))}</h2>
-      <div class="photo-grid">${list.map((i) => tileHtml(i.file, momentTitle(i.moment))).join("")}</div></section>`
+      ([key]) => `<section class="photo-month"><h2>${esc(key ? parseDay(`${key}-01`).toLocaleDateString(locale(), { month: "long", year: "numeric" }) : t("Date unknown"))}</h2><div data-later></div></section>`
     )
     .join("");
-  onAll(body, "[data-file]", (b) => openLightbox(items, b.dataset.file));
+  const columns = Math.floor((body.clientWidth + 3) / 107) || 1;
+  const row = (body.clientWidth + 3) / columns;
+  fillLater(
+    [...body.querySelectorAll("[data-later]")].map((el, i) => ({
+      el,
+      id: `photos${months[i][0]}`,
+      height: Math.ceil(months[i][1].length / columns) * row,
+      html: () => `<div class="photo-grid">${months[i][1].map((x) => tileHtml(x.file, momentTitle(x.moment))).join("")}</div>`,
+      ready: (box) => onAll(box, "[data-file]", (b) => openLightbox(items, b.dataset.file)),
+    }))
+  );
 }
 
 // ---------- calendar ----------
@@ -787,14 +875,7 @@ function milestoneGroup(x, age) {
   return x.to_m >= age ? "now" : "earlier";
 }
 
-async function loadMilestones() {
-  try {
-    await fetchMoments();
-  } catch (err) {
-    return failed(err);
-  }
-  renderMilestones();
-}
+const loadMilestones = () => showMoments(() => state.tab === "milestones" && renderMilestones()).catch(failed);
 
 function milestoneRowHtml(x) {
   return `<div class="ms-row" data-key="${x.key}">
@@ -803,7 +884,7 @@ function milestoneRowHtml(x) {
     ${
       x.hidden
         ? `<button type="button" class="btn secondary ms-show">${t("Show again")}</button>`
-        : `<button type="button" class="icon-btn ms-hide" aria-label="${t("Not for us")}" title="${t("Not for us")}">✕</button>
+        : `<button type="button" class="icon-btn ms-hide" aria-label="${t("Not for us")}" title="${t("Not for us")}">${icon("close")}</button>
            <button type="button" class="btn ms-record">${t("Record")}</button>`
     }
   </div>`;
@@ -1534,14 +1615,7 @@ document.addEventListener("keydown", (e) => {
 
 // ---------- Today page: looking back + what's typical now ----------
 
-async function loadHomeExtras() {
-  try {
-    await fetchMoments();
-  } catch (err) {
-    return; // the dashboard itself works without it
-  }
-  renderHomeExtras();
-}
+const loadHomeExtras = () => showMoments(renderHomeExtras).catch(() => {}); // the dashboard itself works without it
 
 // Moments from this very day in earlier years, or one/three/six months ago.
 function lookBack() {
@@ -1679,10 +1753,6 @@ async function importFile(file) {
 
 // ---------- wiring ----------
 
-$("add-moment-btn").addEventListener("click", async () => {
-  if (!mc.miles) await fetchMoments().catch(failed);
-  openMomentForm();
-});
 $("moment-modal-close").addEventListener("click", closeMomentForm);
 // A stray tap beside the form must not throw away a story; only ✕/Cancel/Esc
 // (which ask first) close it once something was entered.

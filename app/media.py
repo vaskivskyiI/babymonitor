@@ -413,11 +413,14 @@ def purge_detached(db: Session, older_than: datetime) -> int:
     return len(rows)
 
 
-def attached(db: Session, owner: str) -> dict[int, list[dict]]:
-    """Files by the id of what they belong to; `owner` is "moment_id" or "health_id"."""
+def attached(db: Session, owner: str, ids: list[int] | None = None) -> dict[int, list[dict]]:
+    """Files by the id of what they belong to; `owner` is "moment_id" or
+    "health_id". A short list of `ids` spares reading all the others."""
     column = getattr(Media, owner)
     files: dict[int, list[dict]] = {}
-    for f in db.execute(select(Media).where(column.is_not(None)).order_by(Media.sort_order, Media.id)).scalars():
+    mine = column.in_(ids) if ids is not None and len(ids) <= 500 else column.is_not(None)
+    # plain rows: building thousands of objects takes longer than the query
+    for f in db.execute(select(*Media.__table__.c).where(mine).order_by(Media.sort_order, Media.id)):
         files.setdefault(getattr(f, owner), []).append(media_out(f))
     return files
 

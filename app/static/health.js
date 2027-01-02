@@ -295,7 +295,7 @@ function renderHealth() {
   const views = [["vaccine", "Vaccines"], ["illness", "Illnesses"], ["medicine", "Medicines"], ["appointment", "Visits"], ["food", "Food"], ["tooth", "Teeth"]];
   const add = { vaccine: "+ Vaccination", illness: "+ Illness", medicine: "+ Medicine", appointment: "+ Visit", food: "+ Food" }[hl.view];
   body.innerHTML = `
-    <div class="ms-top"><h2 class="page-title">${t("Health")}</h2><button type="button" class="icon-btn h-print" data-h-print title="${t("Summary for the doctor")}" aria-label="${t("Summary for the doctor")}">🖨️</button>${add && canEdit() ? `<button type="button" class="btn" data-h-add="${hl.view}">${t(add)}</button>` : ""}</div>
+    <div class="ms-top"><h2 class="page-title">${t("Health")}</h2><button type="button" class="icon-btn h-print" data-h-print title="${t("Summary for the doctor")}" aria-label="${t("Summary for the doctor")}">${icon("print")}</button>${add && canEdit() ? `<button type="button" class="btn" data-h-add="${hl.view}">${t(add)}</button>` : ""}</div>
     <div class="segmented h-views" role="group">${views
       .map(([v, l]) => `<button type="button" data-h-view="${v}" class="${hl.view === v ? "active" : ""}" aria-pressed="${hl.view === v}">${t(l)}</button>`)
       .join("")}</div>

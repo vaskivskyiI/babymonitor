@@ -3,8 +3,8 @@ import os
 import sqlite3
 import uuid
 
-from sqlalchemy import create_engine, text
-from sqlalchemy.orm import DeclarativeBase, sessionmaker
+from sqlalchemy import create_engine, event, text
+from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
 
 DB_PATH = os.environ.get("DB_PATH", "/data/babymonitor.db")
 # photos and videos live as plain files next to the database
@@ -15,7 +15,34 @@ engine = create_engine(
     connect_args={"check_same_thread": False},
 )
 
-SessionLocal = sessionmaker(bind=engine, autoflush=False, autocommit=False)
+
+@event.listens_for(engine, "connect")
+def _tune(conn, _record):
+    conn.execute("PRAGMA cache_size = -16000")  # 16 MB, enough to keep years of entries at hand
+    conn.execute("PRAGMA temp_store = MEMORY")
+    # SQLite's own lower() knows only a-z
+    conn.create_function("lower_any", 1, lambda s: s.lower() if isinstance(s, str) else None, deterministic=True)
+
+
+class AppSession(Session):
+    """Remembers in `lookups` what one request asks for again and again (the
+    settings, the child, the chore types). Forgotten as soon as anything is
+    written, so it never shows an old state."""
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.lookups: dict = {}
+
+    def remembered(self, key, find):
+        if key not in self.lookups:
+            self.lookups[key] = find()
+        return self.lookups[key]
+
+
+for _change in ("after_flush_postexec", "after_commit", "after_rollback"):
+    event.listen(AppSession, _change, lambda session, *_: session.lookups.clear())
+
+SessionLocal = sessionmaker(bind=engine, class_=AppSession, autoflush=False, autocommit=False)
 
 
 class Base(DeclarativeBase):
@@ -194,3 +221,6 @@ def init_db():
     Base.metadata.create_all(bind=engine)
     _migrate_add_columns()
     migrate_to_children(DB_PATH)
+    with engine.begin() as conn:
+        # the newest entries of one type without reading the others
+        conn.execute(text("CREATE INDEX IF NOT EXISTS ix_events_type_time ON events (chore_type, timestamp, child_id)"))

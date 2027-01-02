@@ -23,7 +23,7 @@ from sqlalchemy.orm import Session
 
 from app.api import _get_profile_dict, _profile_timezone, _set_setting
 from app import media as media_store
-from app.children import child_key, current_child
+from app.children import child_key, current_child, find_setting
 from app.db import get_db
 from app.models import Child, HealthRecord, Media, Person, Setting, as_utc, utcnow
 from app.vaccine_schedules import SCHEDULES, doses_for
@@ -198,7 +198,7 @@ def _today(db: Session) -> date_type:
 
 def _outs(db: Session, rows: list[HealthRecord]) -> list[dict]:
     names = {p.id: p.name for p in db.execute(select(Person)).scalars()}
-    files = media_store.attached(db, "health_id")
+    files = media_store.attached(db, "health_id", [r.id for r in rows])
     return [
         {
             "id": r.id,
@@ -386,7 +386,7 @@ class SkipIn(BaseModel):
 
 
 def _skipped(db: Session) -> list[str]:
-    s = db.get(Setting, child_key(db, SKIPPED_KEY))
+    s = find_setting(db, child_key(db, SKIPPED_KEY))
     return list((s.value or {}).get("keys", [])) if s else []
 
 

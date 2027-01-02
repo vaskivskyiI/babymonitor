@@ -406,6 +406,7 @@ const I18N = {
     "Dry change": "Суха зміна",
     "peed during change": "пісяв під час зміни",
     "pooped during change": "какав під час зміни",
+    "🍶 Pumped": "🍶 Зціджене",
     "💧 Wet": "💧 Мокрий",
     "💩 Dirty": "💩 Брудний",
     "💧💩 Both": "💧💩 Обидва",
@@ -452,7 +453,7 @@ function tSummary(str) {
   for (const key of I18N_SUMMARY_KEYS[state.lang]) {
     if (result.includes(key)) result = result.split(key).join(dict[key]);
   }
-  return result;
+  return result.replace(/(\d)h\b/g, "$1 год").replace(/(\d)m\b/g, "$1 хв"); // "9h 40m"
 }
 
 function setLang(lang) {
@@ -474,7 +475,11 @@ function applyStaticTranslations() {
   document.querySelectorAll("[data-i18n-placeholder]").forEach((el) => {
     el.placeholder = t(el.dataset.i18nPlaceholder);
   });
-  document.querySelectorAll("[data-i18n-label]").forEach((el) => el.setAttribute("aria-label", t(el.dataset.i18nLabel)));
+  document.querySelectorAll("[data-i18n-label]").forEach((el) => {
+    el.setAttribute("aria-label", t(el.dataset.i18nLabel));
+    if (el.tagName !== "LABEL") el.title = t(el.dataset.i18nLabel);
+  });
+  document.querySelectorAll("[data-i18n-title]").forEach((el) => (el.title = t(el.dataset.i18nTitle)));
 }
 
 const state = {
@@ -576,12 +581,19 @@ function toast(msg) {
   setTimeout(() => el.classList.add("hidden"), 2500);
 }
 
+// "45m", "2h 5m", "3d 4h"
+function shortTime(mins) {
+  const [d, h, m] = state.lang === "uk" ? [" д", " год", " хв"] : ["d", "h", "m"];
+  const two = (a, x, b, y) => (b ? `${a}${x} ${b}${y}` : `${a}${x}`);
+  if (mins < 60) return `${mins}${m}`;
+  if (mins < 1440) return two(Math.floor(mins / 60), h, mins % 60, m);
+  return two(Math.floor(mins / 1440), d, Math.floor((mins % 1440) / 60), h);
+}
+
 function fmtDurationMinutes(minutes) {
   minutes = Math.round(minutes);
   if (minutes <= 90) return `${minutes}${t("min")}`;
-  const h = Math.floor(minutes / 60);
-  const m = minutes % 60;
-  return m ? `${h}h ${m}m` : `${h}h`;
+  return shortTime(minutes);
 }
 
 // Formats a field's value for display given its declared type/display hint
@@ -595,7 +607,7 @@ function fmtFieldValue(field, value) {
 // it's clear exactly when "next"/"overdue" actually is, not just how long.
 function fmtClockTime(dateOrIso) {
   const d = dateOrIso instanceof Date ? dateOrIso : new Date(dateOrIso);
-  return d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  return d.toLocaleTimeString(locale(), { hour: "2-digit", minute: "2-digit" });
 }
 
 // bare=true returns just the duration ("2h 15m"), no "ago"/"in" wrapper -
@@ -607,11 +619,8 @@ function fmtRelative(dateIso, futureLabel = "in", bare = false) {
   const future = diffMs >= 0;
   diffMs = Math.abs(diffMs);
   const mins = Math.round(diffMs / 60000);
-  let text;
   if (mins < 1) return t("just now");
-  else if (mins < 60) text = `${mins}m`;
-  else if (mins < 60 * 24) text = `${Math.floor(mins / 60)}h ${mins % 60}m`;
-  else text = `${Math.floor(mins / (60 * 24))}d ${Math.floor((mins % (60 * 24)) / 60)}h`;
+  const text = shortTime(mins);
   if (bare) return text;
   return future ? `${t(futureLabel)} ${text}` : `${text} ${t("ago")}`;
 }
@@ -643,6 +652,7 @@ function loadTab(name) {
     else loadStats();
   }
   if (name === "competition") loadCompetition();
+  if (name === "dashboard" && state.statuses) loadDashboard().catch(() => {});
   if (name === "settings") loadSettings();
 }
 
@@ -661,7 +671,7 @@ function showTab(name) {
     else b.removeAttribute("aria-current");
   });
   document.getElementById("tracking-nav").classList.toggle("hidden", !tracking);
-  document.getElementById("add-moment-btn").classList.toggle("hidden", tracking || ["settings", "health", "competition"].includes(name));
+  document.getElementById("more-btn").classList.toggle("active", ["milestones", "health", "competition", "settings"].includes(name));
   history.replaceState(null, "", name === "dashboard" ? location.pathname : `#${name}`);
   if (!again) window.scrollTo(0, 0);
   if (name === "stats") showStatsOverview();
@@ -669,7 +679,10 @@ function showTab(name) {
 }
 
 function initTabs() {
-  document.querySelectorAll("[data-tab]").forEach((btn) => btn.addEventListener("click", () => showTab(btn.dataset.tab)));
+  document.addEventListener("click", (e) => {
+    const btn = e.target.closest("[data-tab]");
+    if (btn) showTab(btn.dataset.tab);
+  });
 }
 
 // ---------- dashboard ----------
@@ -703,249 +716,221 @@ function fmtAge(days) {
   return `${months.toFixed(months < 10 ? 1 : 0)}${u.mo}`;
 }
 
+// ---------- small drawing helpers ----------
+
+// The shapes are in index.html.
+const icon = (name) => `<svg class="ico" aria-hidden="true"><use href="#i-${name}"/></svg>`;
+
+// Kinds the app knows have their colour in style.css; own ones get one from their name.
+const CAT_COLORS = new Set(["feeding", "sleep", "diaper", "water", "pumping", "probiotic", "bath", "weight", "height", "head"]);
+function catAttr(key, cls = "", style = "") {
+  if (CAT_COLORS.has(key)) return `class="${cls} cat-${key}"${style && ` style="${style}"`}`;
+  let hue = 0;
+  for (const c of String(key)) hue = (hue * 31 + c.charCodeAt(0)) % 360;
+  return `class="${cls}" style="--cat:hsl(${hue} 42% 52%);${style}"`;
+}
+const badgeHtml = (key, emoji) => `<span ${catAttr(key, "badge-ico")} aria-hidden="true">${esc(emoji)}</span>`;
+
+// Sets innerHTML only when it differs, so the regular refresh costs nothing
+// and never closes, scrolls or unfocuses what is on screen.
+function setHtml(el, html) {
+  if (el.shownHtml === html) return false;
+  el.innerHTML = html;
+  el.shownHtml = html;
+  return true;
+}
+
+// "4 months 12 days"
+function exactAge(profile) {
+  if (!profile?.birth_date) return "";
+  const a = ageParts(profile.birth_date, todayIso());
+  if (a.total < 0) return fmtAge(profile.age_days) || "";
+  if (a.months < 1) return nDays(a.total);
+  return a.months >= 24 || !a.days ? monthsText(a.months) : `${monthsText(a.months)} ${nDays(a.days)}`;
+}
+
 function renderBabyInfoBar(profile, statuses) {
-  const bar = document.getElementById("baby-info-bar");
-  const weightStatus = statuses.find((s) => s.chore_type === "weight");
-  const heightStatus = statuses.find((s) => s.chore_type === "height");
-  const chips = [];
-
-  const ageText = profile && fmtAge(profile.age_days);
-  if (ageText) chips.push(`<div class="info-chip"><span class="info-val">${ageText}</span><span class="info-lbl">${t("old")}</span></div>`);
-
-  const w = weightStatus?.last_event?.data?.weight_g;
-  if (w != null) {
-    chips.push(
-      `<div class="info-chip"><span class="info-val">${(w / 1000).toFixed(2)}kg</span><span class="info-lbl">${t("weight")}</span></div>`
-    );
-  }
-
-  const h = heightStatus?.last_event?.data?.height_cm;
-  if (h != null) {
-    chips.push(`<div class="info-chip"><span class="info-val">${h}cm</span><span class="info-lbl">${t("height")}</span></div>`);
-  }
-
-  if (!chips.length) {
-    bar.classList.add("hidden");
-    bar.innerHTML = "";
-    return;
-  }
-  bar.classList.remove("hidden");
-  const name = profile && profile.name;
-  bar.innerHTML = `
-    ${name ? `<div class="baby-name">👶 ${esc(name)}</div>` : ""}
-    <div class="info-chips">${chips.join("")}</div>
-  `;
+  const last = (key) => statuses.find((s) => s.chore_type === key)?.last_event?.data;
+  const uk = state.lang === "uk";
+  const chip = (value, label) => `<div class="info-chip"><span class="info-val">${value}</span><span class="info-lbl">${t(label)}</span></div>`;
+  const w = last("weight")?.weight_g;
+  const h = last("height")?.height_cm;
+  const chips = [w != null ? chip(`${(w / 1000).toFixed(2)} ${uk ? "кг" : "kg"}`, "weight") : "", h != null ? chip(`${h} ${uk ? "см" : "cm"}`, "height") : ""].join("");
+  const day = new Date().toLocaleDateString(locale(), { weekday: "long", day: "numeric", month: "long" });
+  setHtml(
+    document.getElementById("baby-info-bar"),
+    `<div><h1>${esc(profile?.name || t("Today"))}</h1><p>${esc([exactAge(profile), day].filter(Boolean).join(" · "))}</p></div>${chips ? `<div class="info-chips">${chips}</div>` : ""}`
+  );
 }
 
 // Live facts from the server for a card (sleep: how long asleep/awake, last sleep).
-function extraLinesHtml(x) {
-  if (!x || !Object.keys(x).length) return "";
+function extraFacts(x) {
+  if (!x) return [];
   const d = fmtDurationMinutes;
   const parts = [];
   if (x.sleeping_minutes != null) {
-    parts.push(`😴 ${t("Asleep for")} <b>${d(x.sleeping_minutes)}</b>`);
+    parts.push(`${t("Asleep for")} <b>${d(x.sleeping_minutes)}</b>`);
     if (x.awake_before_minutes != null) parts.push(`${t("awake before")} ${d(x.awake_before_minutes)}`);
     if (x.last_sleep_minutes != null) parts.push(`${t("last sleep")} ${d(x.last_sleep_minutes)}`);
   } else {
-    if (x.awake_minutes != null) parts.push(`☀️ ${t("Awake for")} <b>${d(x.awake_minutes)}</b>`);
+    if (x.awake_minutes != null) parts.push(`${t("Awake for")} <b>${d(x.awake_minutes)}</b>`);
     if (x.last_sleep_minutes != null) parts.push(`${t("slept")} ${d(x.last_sleep_minutes)}`);
     if (x.awake_before_minutes != null) parts.push(`${t("awake before")} ${d(x.awake_before_minutes)}`);
   }
-  return parts.length ? `<div class="since-row">${parts.map((p) => `<span>${p}</span>`).join("")}</div>` : "";
+  return parts;
 }
 
+// When the next one is due, in words.
+function dueInfo(s) {
+  const mode = (s.schedule && s.schedule.mode) || "off";
+  const daily = mode === "calendar_day" && !s.next_due_overridden;
+  let text = "";
+  let cls = "ok";
+  if (!s.reminder_enabled) {
+    // switched off in Settings - say so (only for chores that have a
+    // reminder to switch off), rather than silently showing nothing
+    if (mode !== "off") [text, cls] = [t("Reminder off"), "off"];
+  } else if (daily && s.last_event) {
+    // "once per day" reminders reset at local midnight, not 24h after the
+    // last one - a live countdown-to-midnight isn't meaningful, so show
+    // "Tomorrow" once satisfied, or an overdue-by based on the last time + 24h
+    // (a more intuitive reference than "since midnight").
+    if (!s.overdue) text = t("Next: tomorrow");
+    else {
+      cls = "overdue";
+      const since = new Date(new Date(s.last_event.timestamp).getTime() + 24 * 3600 * 1000);
+      text = since <= new Date() ? `${t("Overdue by")} ${fmtRelative(since.toISOString(), "in", true)} (${fmtClockTime(since)})` : t("Due today");
+    }
+  } else if (s.next_due) {
+    cls = s.overdue ? "overdue" : "ok";
+    text = s.overdue
+      ? `${t("Overdue by")} ${fmtRelative(s.next_due, "in", true)} (${fmtClockTime(s.next_due)})`
+      : `${t("Next")} ${entryTime(s.next_due)} · ${t("in")} ${fmtRelative(s.next_due, "in", true)}`;
+  }
+  if (!text) return null;
+  if (s.next_due_overridden && s.reminder_enabled) text += " ✎";
+  // an alarm only for a real future time: not the daily kind, not overdue
+  const alarm = s.next_due && !s.overdue && !daily;
+  let share = null; // of the interval that has passed
+  if (alarm && s.last_event) {
+    const from = +new Date(s.last_event.timestamp);
+    const all = +new Date(s.next_due) - from;
+    if (all > 0) share = Math.round(Math.min(1, Math.max(0, (Date.now() - from) / all)) * 100);
+  }
+  return { text, cls, alarm, edit: s.reminder_enabled && mode !== "off", share };
+}
+
+// The buttons of one kind, on its card and in the "Add" sheet. Start and end
+// of a sleep, and the one-tap presets, are recorded at once without a form
+// ("right now" is nearly always meant); "+" opens the form.
+function actionsHtml(s, ct) {
+  const more = (action, title) => `<button type="button" class="quick-btn more-btn" data-action="${action}" title="${t(title)}" aria-label="${t(title)}: ${esc(t(ct.label))}">${icon("plus")}</button>`;
+  let buttons;
+  if (!ct) return "";
+  if (ct.has_start_end) {
+    buttons = s?.open_event_id
+      ? `<button type="button" class="quick-btn end-btn" data-action="quick-end">${t("End")} ${esc(t(ct.label))}</button>${more("end", "Edit exact time")}`
+      : `<button type="button" class="quick-btn" data-action="quick-start">${t("Start")} ${esc(t(ct.label))}</button>${more("start", "Edit exact time")}`;
+  } else if (ct.quick_actions && ct.quick_actions.length) {
+    buttons = `${ct.quick_actions.map((qa, i) => `<button type="button" class="quick-btn" data-quick="${i}">${esc(tSummary(qa.label))}</button>`).join("")}${more("new", "Start a new one")}`;
+  } else {
+    buttons = `<button type="button" class="quick-btn" data-action="new">${t(s?.active_session_event_id ? "+ New" : "+ Log now")}</button>`;
+  }
+  return `<div class="quick-actions-row">${buttons}</div>`;
+}
+
+function cardHtml(s) {
+  const ct = choreType(s.chore_type);
+  const ev = s.last_event;
+  const due = dueInfo(s);
+  const button = (action, name, title) => `<button type="button" class="icon-btn" data-action="${action}" title="${t(title)}" aria-label="${t(title)}">${icon(name)}</button>`;
+  const since = { pee: "💧", poop: "💩" };
+  const facts = [
+    ...Object.entries(s.last_true || {}).map(([f, ts]) => `${since[f] || t(f)} ${fmtRelative(ts)}`),
+    ...extraFacts(s.extra),
+  ];
+  const today = (ct ? ct.fields : []).filter((f) => f.numeric_stat && (s.today[f.name] || 0) > 0).map((f) => esc(`${t(f.label)}: ${fmtFieldValue(f, s.today[f.name])}`));
+  if (today.length) facts.push(`${t("Today:")} ${today.join(", ")}`);
+  const slots = (s.slots_today || []).map((sl) => {
+    const tip = sl.done_at ? `${t("done at")} ${fmtClockTime(sl.done_at)}` : sl.missed ? t("missed") : t("upcoming");
+    return `<span class="slot ${sl.done_at ? "done" : sl.missed ? "missed" : ""}" title="${tip}">${sl.done_at ? "✓ " : ""}${sl.time}</span>`;
+  });
+  const said = ev ? plainSummary(ev, s.icon) : "";
+  const mins = ev ? (Date.now() - new Date(ev.timestamp)) / 60000 : 0;
+  const top = `${badgeHtml(s.chore_type, s.icon)}<span class="card-main"><span class="label">${esc(t(s.label))}${s.open_event_id ? `<span class="live-pill">${t("now")}</span>` : ""}</span>
+      <span class="last-summary">${ev ? esc(said === t(s.label) ? entryTime(ev.timestamp) : said) : t("No events yet")}</span></span>
+      ${ev ? `<span class="card-when"><b>${mins < 1 ? t("now") : fmtRelative(ev.timestamp, "in", true)}</b><small>${mins < 1 ? "" : t(mins < 0 ? "ahead" : "ago")}</small></span>` : ""}`;
+  return `<article ${catAttr(s.chore_type, `card ${ev ? "" : "no-entry"} ${due?.cls === "overdue" ? "overdue" : ""}`)} data-card="${esc(s.chore_type)}">
+    ${ev ? `<button type="button" class="card-top" data-action="edit-last" title="${t("Edit last entry")}">${top}</button>` : `<div class="card-top">${top}</div>`}
+    ${
+      due
+        ? `<div class="due ${due.cls}"><div class="due-line"><span>${due.text}</span><span class="due-btns">${due.edit ? button("edit-due", "clock", "Change the next reminder time") : ""}${
+            due.alarm ? button("alarm", "bell", "Add a calendar alarm for this") : ""
+          }</span></div>${due.share == null ? "" : `<div class="due-bar"><i style="width:${due.share}%"></i></div>`}</div>`
+        : ""
+    }
+    ${facts.length ? `<div class="since-row">${facts.map((p) => `<span>${p}</span>`).join("")}</div>` : ""}
+    ${slots.length ? `<div class="slots-row" title="${t("Aimed times today")}">${slots.join("")}</div>` : ""}
+    ${actionsHtml(s, ct)}
+  </article>`;
+}
+
+// "14:05", with the day unless it is today
+function entryTime(iso) {
+  const d = new Date(iso);
+  const today = d.toDateString() === new Date().toDateString();
+  return `${today ? "" : `${d.toLocaleDateString(locale(), { weekday: "short", day: "numeric", month: "short" })}, `}${fmtClockTime(d)}`;
+}
+
+// An entry in words, without the icon that is shown beside it anyway.
+function plainSummary(ev, emoji) {
+  const text = tSummary(ev.summary);
+  return emoji && text.startsWith(emoji) ? text.slice(emoji.length).trim() || t(choreType(ev.chore_type)?.label) : text;
+}
+
+const statusOf = (key) => (state.statuses || []).find((s) => s.chore_type === key);
+
+// Cards and the "Add" sheet are redrawn often, so their clicks are caught here.
+function onActionClick(e) {
+  const btn = e.target.closest("[data-action], [data-quick]");
+  const key = btn?.closest("[data-card]")?.dataset.card;
+  if (!key) return;
+  const ct = choreType(key);
+  const s = statusOf(key) || { chore_type: key };
+  if (typeof closeSheet === "function") closeSheet();
+  if (btn.dataset.quick != null) {
+    const qa = ct.quick_actions[Number(btn.dataset.quick)];
+    if (["increment", "absolute", "log"].includes(qa.mode)) runFieldQuickAction(key, qa, s);
+    else logQuickAction(key, qa);
+    return;
+  }
+  const action = btn.dataset.action;
+  if (action === "alarm") downloadAlarmICS(s.label, s.next_due);
+  else if (action === "edit-due") openDueModal(s);
+  else if (action === "edit-last") editLastEntry(key, s.last_event.id).catch((err) => toast("Error: " + err.message));
+  else handleCardAction(key, action, (ct.has_start_end ? s.open_event_id : s.active_session_event_id) || null).catch((err) => toast("Error: " + err.message));
+}
+document.getElementById("cards").addEventListener("click", onActionClick);
+
+let dashboardRequest = 0;
 async function loadDashboard() {
-  let [statuses, profile] = await Promise.all([api("/api/status"), api("/api/profile")]);
+  const request = ++dashboardRequest;
+  let [statuses, profile] = await Promise.all([api("/api/status"), api("/api/profile"), loadRibbon()]);
   if (!state.tzSynced) {
     profile = await syncTimezone(profile);
     state.tzSynced = true;
   }
-  state.profile = profile;
-  renderBabyInfoBar(profile, statuses);
-  const container = document.getElementById("cards");
-  container.innerHTML = "";
-  statuses.forEach((s) => {
-    const card = document.createElement("div");
-    card.className = "card";
-    const ct = choreType(s.chore_type);
-
-    // "last event" chip - the headline info on the card, right above the action button.
-    // The pencil is a fast path to fix up/fill in the previous entry (e.g. add
-    // the amount to a pumping session logged when it started) without going
-    // through History.
-    let lastHtml = `<div class="last-chip empty">${t("No events yet")}</div>`;
-    if (s.last_event) {
-      const openBadge = s.open_event_id ? '<span class="live-pill">live</span>' : "";
-      lastHtml = `<div class="last-chip">
-          <div class="last-chip-text">
-            <div class="last-summary">${esc(tSummary(s.last_event.summary))}${openBadge}</div>
-            <div class="last-time">${fmtRelative(s.last_event.timestamp)}</div>
-          </div>
-          <button type="button" class="edit-last-btn" data-action="edit-last" title="${t("Edit last entry")}">✏️</button>
-        </div>`;
-    }
-
-    let dueText = "";
-    let dueClass = "ok";
-    const schedMode = (s.schedule && s.schedule.mode) || "off";
-    const dailyMode = schedMode === "calendar_day";
-    const hasReminder = schedMode !== "off";
-    if (!s.reminder_enabled) {
-      // switched off in Settings - say so (only for chores that have a
-      // reminder to switch off), rather than silently showing nothing
-      if (hasReminder) {
-        dueText = `🔕 ${t("Reminder off")}`;
-        dueClass = "off";
-      }
-    } else if (dailyMode && s.last_event && !s.next_due_overridden) {
-      // "once per day" reminders reset at local midnight, not 24h after the
-      // last dose - a live countdown-to-midnight isn't meaningful, so show
-      // "Tomorrow" once satisfied, or an overdue-by based on the last dose
-      // time + 24h (a more intuitive reference than "since midnight").
-      if (!s.overdue) {
-        dueText = t("Next: tomorrow");
-      } else {
-        dueClass = "overdue";
-        const reference = s.last_event ? new Date(new Date(s.last_event.timestamp).getTime() + 24 * 3600 * 1000) : null;
-        dueText =
-          reference && reference <= new Date()
-            ? `${t("Overdue by")} ${fmtRelative(reference.toISOString(), "in", true)} (${fmtClockTime(reference)})`
-            : t("Due today");
-      }
-    } else if (s.next_due) {
-      dueClass = s.overdue ? "overdue" : "ok";
-      dueText = `${s.overdue ? t("Overdue by") : t("Next")} ${fmtRelative(s.next_due, "in", true)} (${fmtClockTime(s.next_due)})`;
-    }
-    if (s.next_due_overridden && s.reminder_enabled) dueText += " ✎";
-    // "Set alarm" - only for a real future due time (a plain interval-based
-    // reminder, not the daily-reset kind, and not already overdue - there's
-    // nothing to count down to at that point).
-    const showAlarm = s.next_due && !s.overdue && !(dailyMode && !s.next_due_overridden);
-    // "Change next time" - whenever there's a live reminder to adjust
-    const showEditDue = s.reminder_enabled && hasReminder;
-    const dueHtml = dueText
-      ? `<div class="due ${dueClass}">
-          <span>${dueText}</span>
-          <span class="due-btns">
-            ${showEditDue ? `<button type="button" class="alarm-btn" data-action="edit-due" title="${t("Change the next reminder time")}">⏱</button>` : ""}
-            ${showAlarm ? `<button type="button" class="alarm-btn" data-action="alarm" title="${t("Add a calendar alarm for this")}">🔔</button>` : ""}
-          </span>
-        </div>`
-      : "";
-
-    let buttonsHtml;
-    let targetEventId = null;
-    if (ct && ct.has_start_end) {
-      // Primary button is instant (no popup) since start/end almost always
-      // just means "right now"; the "+" opens the modal for a specific
-      // time instead (e.g. logging a nap that already happened).
-      if (s.open_event_id) {
-        targetEventId = s.open_event_id;
-        buttonsHtml = `<div class="quick-actions-row">
-            <button class="quick-btn end-btn" data-action="quick-end">⏰ ${t("End")} ${esc(t(ct.label))}</button>
-            <button class="icon-btn more-btn" data-action="end" title="${t("Edit exact time")}">+</button>
-          </div>`;
-      } else {
-        buttonsHtml = `<div class="quick-actions-row">
-            <button class="quick-btn" data-action="quick-start">${esc(ct.icon)} ${t("Start")} ${esc(t(ct.label))}</button>
-            <button class="icon-btn more-btn" data-action="start" title="${t("Edit exact time")}">+</button>
-          </div>`;
-      }
-    } else if (ct && ct.quick_actions && ct.quick_actions.length) {
-      // one-tap presets - logged/updated instantly, no form. Field-targeting
-      // ones (increment/absolute) apply to the open session if there is one.
-      // Adding a fuller checkpoint (e.g. a weighed entry) to an open session
-      // happens via editing it (pencil / tap the previous entry), which has
-      // its own "+ Add checkpoint" inside the entries builder - no separate
-      // dashboard-level action needed.
-      targetEventId = s.active_session_event_id || null;
-      buttonsHtml = `
-        <div class="quick-actions-row">
-          ${ct.quick_actions
-            .map((qa, i) => `<button class="quick-btn pill" data-quick="${i}">${esc(tSummary(qa.label))}</button>`)
-            .join("")}
-          <button class="icon-btn more-btn" data-action="new" title="${t("Start a new one")}">+</button>
-        </div>`;
-    } else if (s.active_session_event_id) {
-      targetEventId = s.active_session_event_id;
-      buttonsHtml = `<button class="quick-btn secondary-btn" data-action="new">${t("+ New")}</button>`;
-    } else {
-      buttonsHtml = `<button class="quick-btn" data-action="new">${t("+ Log now")}</button>`;
-    }
-
-    let sinceHtml = "";
-    if (s.last_true && Object.keys(s.last_true).length) {
-      const icons = { pee: "💧", poop: "💩" };
-      sinceHtml = `<div class="since-row">${Object.entries(s.last_true)
-        .map(([f, ts]) => `<span>${icons[f] || t(f)} ${fmtRelative(ts)}</span>`)
-        .join("")}</div>`;
-    }
-    let slotsHtml = "";
-    if (s.slots_today && s.slots_today.length) {
-      slotsHtml = `<div class="slots-row" title="${t("Aimed times today")}">${s.slots_today
-        .map((sl) => {
-          const cls = sl.done_at ? "done" : sl.missed ? "missed" : "";
-          const tip = sl.done_at ? `${t("done at")} ${fmtClockTime(sl.done_at)}` : sl.missed ? t("missed") : t("upcoming");
-          return `<span class="slot ${cls}" title="${tip}">${sl.done_at ? "✓ " : ""}${sl.time}</span>`;
-        })
-        .join("")}</div>`;
-    }
-    const extraHtml = extraLinesHtml(s.extra);
-    let todayHtml = "";
-    if (ct) {
-      const parts = ct.fields
-        .filter((f) => f.numeric_stat && (s.today[f.name] || 0) > 0)
-        .map((f) => esc(`${t(f.label)}: ${fmtFieldValue(f, s.today[f.name])}`));
-      if (parts.length) todayHtml = `<div class="today">${t("Today:")} ${parts.join(", ")}</div>`;
-    }
-    card.innerHTML = `
-      <div class="card-head"><div class="icon">${esc(s.icon)}</div><div class="label">${esc(t(s.label))}</div></div>
-      ${lastHtml}
-      ${dueHtml}
-      ${sinceHtml}
-      ${extraHtml}
-      ${slotsHtml}
-      ${todayHtml}
-      ${buttonsHtml}
-    `;
-    card.querySelectorAll("[data-action]").forEach((btn) => {
-      btn.addEventListener("click", (e) => {
-        e.stopPropagation();
-        if (btn.dataset.action === "alarm") {
-          downloadAlarmICS(s.label, s.next_due);
-        } else if (btn.dataset.action === "edit-due") {
-          openDueModal(s);
-        } else if (btn.dataset.action === "edit-last") {
-          editLastEntry(s.chore_type, s.last_event.id);
-        } else {
-          handleCardAction(s.chore_type, btn.dataset.action, targetEventId);
-        }
-      });
-    });
-    card.querySelectorAll("[data-quick]").forEach((btn) => {
-      btn.addEventListener("click", (e) => {
-        e.stopPropagation();
-        const qa = ct.quick_actions[Number(btn.dataset.quick)];
-        if (qa.mode === "increment" || qa.mode === "absolute" || qa.mode === "log") {
-          runFieldQuickAction(s.chore_type, qa, s);
-        } else {
-          logQuickAction(s.chore_type, qa);
-        }
-      });
-    });
-    // Clicking the previous-entry display edits it (same as the pencil) -
-    // creating a new entry only happens via the explicit action buttons above.
-    if (s.last_event) {
-      const chipEl = card.querySelector(".last-chip");
-      chipEl.classList.add("clickable");
-      chipEl.addEventListener("click", (e) => {
-        e.stopPropagation();
-        editLastEntry(s.chore_type, s.last_event.id);
-      });
-    }
-    container.appendChild(card);
-  });
+  if (request !== dashboardRequest) return; // a newer answer is on its way
+  renderDashboard(statuses, profile);
   maybePromptMissingAmount(statuses);
+}
+
+function renderDashboard(statuses, profile) {
+  state.profile = profile;
+  state.statuses = statuses;
+  renderBabyInfoBar(profile, statuses);
+  setHtml(document.getElementById("cards"), statuses.map(cardHtml).join(""));
+  renderRibbon();
 }
 
 // ---------- change next reminder time ----------
@@ -1474,11 +1459,11 @@ async function editLastEntry(choreTypeKey, eventId) {
 async function logQuickAction(choreTypeKey, qa) {
   if (!(await confirmNewEvent(choreTypeKey))) return;
   try {
-    await api("/api/events", {
+    const made = await api("/api/events", {
       method: "POST",
       body: JSON.stringify({ chore_type: choreTypeKey, data: qa.data, person_id: currentPersonId() }),
     });
-    toast(qa.label + " logged");
+    loggedToast(`${tSummary(qa.label)} ✓`, made);
     refreshCurrentView();
   } catch (err) {
     toast("Error: " + err.message);
@@ -1491,10 +1476,11 @@ async function logQuickAction(choreTypeKey, qa) {
 async function quickStart(choreTypeKey) {
   if (!(await confirmNewEvent(choreTypeKey))) return;
   try {
-    await api("/api/events", {
+    const made = await api("/api/events", {
       method: "POST",
       body: JSON.stringify({ chore_type: choreTypeKey, data: {}, person_id: currentPersonId() }),
     });
+    loggedToast(`${t(choreType(choreTypeKey)?.label || choreTypeKey)} ✓`, made);
     refreshCurrentView();
   } catch (err) {
     toast("Error: " + err.message);
@@ -1508,6 +1494,7 @@ async function quickEnd(eventId) {
       method: "PUT",
       body: JSON.stringify({ data: { ...event.data, ended_at: new Date().toISOString() } }),
     });
+    loggedToast(`${t("End")} ${t(choreType(event.chore_type)?.label || event.chore_type)} ✓`, event, { ...event.data, ended_at: null });
     refreshCurrentView();
   } catch (err) {
     toast("Error: " + err.message);
@@ -1552,15 +1539,16 @@ async function runFieldQuickAction(choreTypeKey, qa, status) {
     // PUT replaces the whole `data` object, so merge onto the event's
     // existing data (e.g. a typed note) instead of dropping everything else.
     const data = { ...(event ? event.data : {}), [qa.entries_field]: entries };
+    let made = event;
     if (event) {
       await api(`/api/events/${event.id}`, { method: "PUT", body: JSON.stringify({ data }) });
     } else {
-      await api("/api/events", {
+      made = await api("/api/events", {
         method: "POST",
         body: JSON.stringify({ chore_type: choreTypeKey, data, person_id: currentPersonId() }),
       });
     }
-    toast(qa.label);
+    loggedToast(`${tSummary(qa.label)} ✓`, made, event?.data);
     refreshCurrentView();
   } catch (err) {
     toast("Error: " + err.message);
@@ -1673,7 +1661,7 @@ function attachNumberListHandlers(form, field, initialValues, onMutate) {
   function addRow(v) {
     const row = document.createElement("div");
     row.className = "number-list-row";
-    row.innerHTML = `<input type="number" step="any" value="${v ?? ""}"><button type="button" class="icon-btn remove-row">✕</button>`;
+    row.innerHTML = `<input type="number" step="any" value="${v ?? ""}"><button type="button" class="icon-btn remove-row">${icon("close")}</button>`;
     row.querySelector(".remove-row").addEventListener("click", () => {
       row.remove();
       onMutate();
@@ -1709,7 +1697,7 @@ function buildEntryRowHtml(entryFields, entry) {
       html += cell(label, `<input type="text" class="entry-field" data-name="${f.name}" value="${esc(val ?? "")}">`, true);
     }
   });
-  return `<div class="entry-row">${html}<button type="button" class="icon-btn remove-entry" title="${t("Delete")}">✕</button></div>`;
+  return `<div class="entry-row">${html}<button type="button" class="icon-btn remove-entry" title="${t("Delete")}">${icon("close")}</button></div>`;
 }
 
 function attachEntriesHandlers(form, field, initialEntries, onMutate) {
@@ -1965,16 +1953,45 @@ function closeModal() {
   currentDebouncedSave = null;
 }
 
-async function deleteEvent(id) {
-  if (!confirm(t("Delete this event?"))) return;
+// No question first: it can be taken back.
+async function deleteEvent(id, ev) {
   try {
+    ev ||= await api(`/api/events/${id}`);
     await api(`/api/events/${id}`, { method: "DELETE" });
   } catch (err) {
     return toast("Error: " + err.message);
   }
   closeModal();
-  toast("Deleted");
   refreshCurrentView();
+  actionToast(t("Deleted"), t("Undo"), () => restoreEvent(ev));
+}
+
+async function restoreEvent(ev) {
+  const waiting = typeof ev.id === "string"; // never reached the server (see offline.js)
+  try {
+    if (waiting) await api(`/api/events/${ev.id}/restore`, { method: "POST" });
+    else
+      await api("/api/events", {
+        method: "POST",
+        body: JSON.stringify({ chore_type: ev.chore_type, timestamp: ev.timestamp, data: ev.data, notes: ev.notes, person_id: ev.person_id, child_id: ev.child_id }),
+      });
+  } catch (err) {
+    return toast("Error: " + err.message);
+  }
+  refreshCurrentView();
+}
+
+// After a one-tap entry: a mis-tap is taken back just as quickly.
+function loggedToast(text, event, before) {
+  actionToast(tSummary(text), t("Undo"), async () => {
+    try {
+      if (before) await api(`/api/events/${event.id}`, { method: "PUT", body: JSON.stringify({ data: before }) });
+      else await api(`/api/events/${event.id}`, { method: "DELETE" });
+    } catch (err) {
+      return toast("Error: " + err.message);
+    }
+    refreshCurrentView();
+  });
 }
 
 function refreshCurrentView() {
@@ -1984,85 +2001,147 @@ function refreshCurrentView() {
 }
 
 // ---------- history ----------
+// The newest entries first; older ones follow while scrolling, each request
+// continuing after the last entry shown, so it stays quick however long the
+// diary is.
 
-const HISTORY_PAGE = 200;
-let historyShown = HISTORY_PAGE;
+const HISTORY_PAGE = 80;
+const hist = { events: [], more: false, busy: false, request: 0, type: "", person: "", q: "", date: "" };
+const histEl = (id) => document.getElementById(`history-${id}`);
 
+function historyPath(limit, after) {
+  const p = new URLSearchParams({ limit });
+  if (hist.type) p.set("chore_type", hist.type);
+  if (hist.person) p.set("person_id", hist.person);
+  if (hist.q) p.set("q", hist.q);
+  if (hist.date) p.set("until", new Date(`${hist.date}T23:59:59.999`).toISOString());
+  if (after) p.set("before_id", after);
+  return `/api/events?${p}`;
+}
+
+// The first page, or after a change as much as was on screen.
 async function loadHistory() {
-  const select = document.getElementById("history-filter");
-  if (select.options.length <= 1 || select.dataset.lang !== state.lang) {
-    const selected = select.value;
-    select.querySelectorAll("option:not(:first-child)").forEach((o) => o.remove());
-    state.choreTypes.forEach((ct) => {
-      const opt = document.createElement("option");
-      opt.value = ct.key;
-      opt.textContent = `${ct.icon} ${t(ct.label)}`;
-      select.appendChild(opt);
-    });
-    select.dataset.lang = state.lang;
-    select.value = selected;
+  fillHistoryFilters();
+  const request = ++hist.request;
+  const limit = Math.min(1000, Math.max(HISTORY_PAGE, hist.events.length));
+  const filtered = hist.type || hist.person || hist.q || hist.date;
+  let events;
+  try {
+    events = await api(historyPath(limit), { keep: !filtered && limit === HISTORY_PAGE });
+  } catch (err) {
+    if (request === hist.request) toast("Error: " + err.message);
+    return;
   }
-  const type = select.value;
-  const events = await api(`/api/events?limit=${historyShown + 1}${type ? `&chore_type=${type}` : ""}`);
-  // Defensive: always show newest-first by actual event time, regardless of
-  // insertion order or any backend sort quirks (e.g. backdated entries).
-  events.sort((a, b) => new Date(b.timestamp) - new Date(a.timestamp));
-  const more = events.length > historyShown;
-  if (more) events.pop(); // only asked for to know there is more
-  const list = document.getElementById("history-list");
-  list.innerHTML = "";
-  const locale = state.lang === "uk" ? "uk-UA" : undefined;
-  const dayKey = (d) => `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`;
-  const todayKey = dayKey(new Date());
-  const yesterdayKey = dayKey(new Date(Date.now() - 86400000));
-  let lastDay = null;
-  events.forEach((ev) => {
-    const ct = choreType(ev.chore_type);
-    const d = new Date(ev.timestamp);
-    // a heading per day, so each row only needs its time
-    if (dayKey(d) !== lastDay) {
-      lastDay = dayKey(d);
-      const head = document.createElement("div");
-      head.className = "history-day";
-      const nice = d.toLocaleDateString(locale, { weekday: "long", month: "short", day: "numeric" });
-      head.textContent = lastDay === todayKey ? `${t("Today")} · ${nice}` : lastDay === yesterdayKey ? `${t("Yesterday")} · ${nice}` : nice;
-      list.appendChild(head);
-    }
-    const item = document.createElement("div");
-    item.className = "history-item";
-    item.innerHTML = `
-      <div class="history-main">
-        <div><strong>${ev.summary.startsWith(ct.icon) ? "" : `${esc(ct.icon)} `}${tSummary(esc(ev.summary))}</strong>${ev.person_name ? ` <span class="person-pill">${esc(ev.person_name)}</span>` : ""}</div>
-        <div class="meta">${d.toLocaleTimeString(locale, { hour: "2-digit", minute: "2-digit" })}${ev.notes || ev.data.notes ? " · " + esc([ev.notes, ev.data.notes].filter(Boolean).join(" · ")) : ""}</div>
-      </div>
-      <div class="actions">
-        <button class="icon-btn edit-btn" title="${t("Edit")}">✏️</button>
-        <button class="icon-btn del-btn" title="${t("Delete")}">🗑️</button>
-      </div>`;
-    item.querySelector(".edit-btn").addEventListener("click", () => openForm(ev.chore_type, "edit", ev));
-    item.querySelector(".del-btn").addEventListener("click", () => deleteEvent(ev.id));
-    list.appendChild(item);
-  });
-  if (!events.length) list.innerHTML = `<p style="color:var(--muted)">${t("No events yet.")}</p>`;
-  if (more) {
-    const btn = document.createElement("button");
-    btn.type = "button";
-    btn.className = "btn secondary";
-    btn.textContent = t("Show older");
-    btn.onclick = () => {
-      historyShown += HISTORY_PAGE;
-      loadHistory();
-    };
-    list.appendChild(btn);
+  if (request !== hist.request) return; // the filter was changed meanwhile
+  hist.busy = false;
+  hist.more = events.length === limit;
+  hist.events = events;
+  renderHistory();
+}
+
+async function loadOlderHistory() {
+  if (hist.busy || !hist.more) return;
+  hist.busy = true;
+  const request = hist.request;
+  try {
+    const older = await api(historyPath(HISTORY_PAGE, hist.events[hist.events.length - 1].id), { keep: false });
+    if (request !== hist.request) return;
+    hist.more = older.length === HISTORY_PAGE;
+    hist.events.push(...older);
+    renderHistory(hist.events.length - older.length);
+  } catch (err) {
+    if (request !== hist.request) return;
+    hist.more = false; // not over and over; the button tries again
+    histEl("list").querySelector(".history-more").innerHTML = `<button type="button" class="btn secondary" data-older>${t("Show older")}</button>`;
+  } finally {
+    if (request === hist.request) hist.busy = false;
   }
 }
 
-document.addEventListener("DOMContentLoaded", () => {
-  document.getElementById("history-filter").addEventListener("change", () => {
-    historyShown = HISTORY_PAGE;
-    loadHistory();
-  });
-  document.getElementById("history-refresh").addEventListener("click", loadHistory);
+function fillHistoryFilters() {
+  const types = state.knownTypes.map((ct) => `<option value="${esc(ct.key)}">${esc(ct.icon)} ${esc(t(ct.label))}</option>`).join("");
+  const people = state.people.map((p) => `<option value="${p.id}">${esc(p.name)}</option>`).join("");
+  if (setHtml(histEl("filter"), `<option value="">${t("All types")}</option>${types}`)) histEl("filter").value = hist.type;
+  if (setHtml(histEl("person"), `<option value="">${t("Everyone")}</option>${people}<option value="0">${t("Unassigned")}</option>`)) histEl("person").value = hist.person;
+  histEl("clear").classList.toggle("hidden", !(hist.type || hist.person || hist.q || hist.date));
+}
+
+const historyDayKey = (iso) => new Date(iso).toDateString();
+
+function historyRowHtml(ev) {
+  const ct = choreType(ev.chore_type);
+  const notes = [ev.notes, ev.data.notes].filter(Boolean).join(" · ");
+  const marked = (text) => {
+    const at = hist.q ? text.toLowerCase().indexOf(hist.q.toLowerCase()) : -1;
+    return at < 0 ? esc(text) : `${esc(text.slice(0, at))}<mark>${esc(text.slice(at, at + hist.q.length))}</mark>${esc(text.slice(at + hist.q.length))}`;
+  };
+  const small = [ev.person_name && esc(ev.person_name), notes && marked(notes)].filter(Boolean).join(" · ");
+  return `<div class="history-item" data-event="${ev.id}"><button type="button" class="history-main"><time>${fmtClockTime(ev.timestamp)}</time>${badgeHtml(ev.chore_type, ct?.icon || "•")}
+    <span class="history-text">${esc(plainSummary(ev, ct?.icon))}${small ? `<small>${small}</small>` : ""}</span></button>
+    <button type="button" class="icon-btn del-btn" title="${t("Delete")}" aria-label="${t("Delete")}">${icon("trash")}</button></div>`;
+}
+
+function historyDayHtml(events) {
+  const d = new Date(events[0].timestamp);
+  const nice = d.toLocaleDateString(locale(), { weekday: "long", month: "long", day: "numeric", year: d.getFullYear() === new Date().getFullYear() ? undefined : "numeric" });
+  const key = d.toDateString();
+  const near = key === new Date().toDateString() ? "Today" : key === new Date(Date.now() - 86400000).toDateString() ? "Yesterday" : "";
+  const counts = new Map();
+  for (const ev of events) counts.set(ev.chore_type, (counts.get(ev.chore_type) || 0) + 1);
+  return `<section class="history-day" data-day="${key}"><h3>${near ? `${t(near)} · ` : ""}${esc(nice)}<small>${[...counts].map(([k, n]) => `${esc(choreType(k)?.icon || "•")} ${n}`).join("&ensp;")}</small></h3>
+    <div class="history-rows">${events.map(historyRowHtml).join("")}</div></section>`;
+}
+
+// Draws from entry `from` on: everything, or only what has just arrived.
+function renderHistory(from = 0) {
+  const list = histEl("list");
+  // the last day on screen may go on in what arrived
+  if (from) while (from > 0 && historyDayKey(hist.events[from - 1].timestamp) === historyDayKey(hist.events[from]?.timestamp)) from -= 1;
+  const days = [];
+  for (const ev of hist.events.slice(from)) {
+    const key = historyDayKey(ev.timestamp);
+    if (days.at(-1)?.key === key) days.at(-1).events.push(ev);
+    else days.push({ key, events: [ev] });
+  }
+  const html = days.map((d) => historyDayHtml(d.events)).join("");
+  const more = hist.more ? `<div class="history-more">${t("Loading…")}</div>` : "";
+  if (!from) {
+    list.innerHTML = (html || `<div class="empty"><p>${t(hist.type || hist.person || hist.q || hist.date ? "Nothing matches." : "No events yet.")}</p></div>`) + more;
+  } else {
+    list.querySelector(".history-more")?.remove();
+    if (days[0]) [...list.children].filter((x) => x.dataset.day === days[0].key).forEach((x) => x.remove());
+    list.insertAdjacentHTML("beforeend", html + more);
+  }
+  const end = list.querySelector(".history-more");
+  historyWatch.disconnect();
+  if (end) historyWatch.observe(end);
+}
+
+const historyWatch = new IntersectionObserver((seen) => seen.some((x) => x.isIntersecting) && loadOlderHistory(), { rootMargin: "1200px" });
+
+function filterHistory(change) {
+  Object.assign(hist, change, { events: [] });
+  loadHistory();
+}
+
+histEl("filter").addEventListener("change", (e) => filterHistory({ type: e.target.value }));
+histEl("person").addEventListener("change", (e) => filterHistory({ person: e.target.value }));
+histEl("date").addEventListener("change", (e) => filterHistory({ date: e.target.value }));
+histEl("search").addEventListener("input", debounce((e) => filterHistory({ q: histEl("search").value.trim() }), 250));
+histEl("clear").addEventListener("click", () => {
+  for (const id of ["filter", "person", "date", "search"]) histEl(id).value = "";
+  filterHistory({ type: "", person: "", date: "", q: "" });
+});
+histEl("list").addEventListener("click", (e) => {
+  if (e.target.closest("[data-older]")) {
+    hist.more = true;
+    return loadOlderHistory();
+  }
+  const id = e.target.closest("[data-event]")?.dataset.event;
+  const ev = id && hist.events.find((x) => String(x.id) === id);
+  if (!ev) return;
+  if (e.target.closest(".del-btn")) deleteEvent(ev.id, ev);
+  else if (choreType(ev.chore_type)) openForm(ev.chore_type, "edit", ev);
 });
 
 // ---------- stats: charts ----------
@@ -2433,7 +2512,7 @@ const COMP_PERIODS = [
 const COMP_LEADER_PERIODS = ["today", "7", "30"];
 const COMP_POINTS = [3, 2, 1]; // for 1st, 2nd, 3rd
 const MEDALS = ["🥇", "🥈", "🥉"];
-const PERSON_COLORS = ["#6c5ce7", "#f5a524", "#12b886", "#e5484d", "#0ea5e9", "#ec4899", "#84cc16", "#f97316"];
+const PERSON_COLORS = ["#5560c4", "#f5a524", "#12b886", "#e5484d", "#0ea5e9", "#ec4899", "#84cc16", "#f97316"];
 const UNASSIGNED_COLOR = "#9aa0aa";
 
 function esc(s) {
@@ -2935,7 +3014,7 @@ function renderTypeCards() {
         <div class="ct-save-row"><button type="button" class="btn save-settings-btn">${t("Save")}</button></div>
         <section class="ct-sec ct-comp"></section>
         <section class="ct-sec">
-          <h4>✏️ ${t("Name, fields and quick actions")}</h4>
+          <h4>${t("Name, fields and quick actions")}</h4>
           <div class="row">
             <button type="button" class="btn secondary ct-edit-btn">${t("Edit")}</button>
             ${ct.is_builtin ? "" : `<button type="button" class="btn danger ct-delete-btn">${t("Delete")}</button>`}
@@ -3237,7 +3316,7 @@ function showStatsDetail(key) {
 async function loadStatsOverview() {
   const box = document.getElementById("stats-overview");
   loadWeek();
-  box.innerHTML = `<p class="muted-note">${t("Loading…")}</p>`;
+  if (!box.querySelector(".overview-grid")) box.innerHTML = `<p class="muted-note">${t("Loading…")}</p>`; // else what was there stays until the answer
   const results = await Promise.all(
     state.choreTypes.map((ct) => {
       // weigh-ins are sparse, so show their whole history; everything else, the last month
@@ -4017,7 +4096,7 @@ function fieldBuilderRowHtml(f) {
     <input type="text" class="cf-unit" placeholder="unit" value="${esc(field.unit || "")}" style="width:70px">
     <label class="cf-numeric"><input type="checkbox" class="cf-numeric-input" ${field.numeric_stat ? "checked" : ""}> track in stats</label>
     <input type="text" class="cf-options" placeholder="options: value:Label, value2:Label2" value="${esc(optionsStr)}">
-    <button type="button" class="icon-btn cf-remove">✕</button>
+    <button type="button" class="icon-btn cf-remove">${icon("close")}</button>
   </div>`;
 }
 
@@ -4199,7 +4278,7 @@ async function renderQuickActionsSection(ct, entriesField) {
         .map(
           (qa) => `<div class="qa-row" data-id="${qa.id}">
             <span class="qa-label">${esc(qa.label)}</span>
-            <button type="button" class="icon-btn qa-delete-btn" data-id="${qa.id}">🗑️</button>
+            <button type="button" class="icon-btn qa-delete-btn" data-id="${qa.id}">${icon("trash")}</button>
           </div>`
         )
         .join("")
@@ -4717,17 +4796,38 @@ initTabs();
 
 // Called by account.js once someone is signed in.
 async function startApp() {
+  // The child this device showed last is almost always the right one, so what
+  // it needs is asked for at once, and what is remembered is shown meanwhile.
+  const guess = Number(new URL(location.href).searchParams.get("child") || localStorage.getItem(CHILD_KEY)) || null;
+  if (guess) state.child = { id: guess };
+  const people = loadPeople();
+  people.catch(() => {}); // waited for below
+  const types = guess ? loadChoreTypes().then(() => true, () => false) : false;
+  await paintRemembered().catch(() => {});
   await loadChildren();
-  await Promise.all([loadChoreTypes(), loadPeople()]);
+  if (!(await types) || state.child.id !== guess) await loadChoreTypes();
+  await people;
   await loadDashboard();
   loadHomeExtras();
   loadHealth();
-  setInterval(() => loadDashboard().catch(() => {}), 30000); // offline for a moment: the next try will do
+  const refresh = () => document.hidden || state.tab !== "dashboard" || loadDashboard().catch(() => {}); // offline for a moment: the next try will do
+  setInterval(refresh, 30000);
+  document.addEventListener("visibilitychange", refresh); // back on screen: not half a minute of old numbers
   // If this browser is subscribed but the server has lost it (database reset,
   // subscription rotated), quietly register it again - otherwise reminders
   // stop without any sign of it until Settings is next opened.
   loadPushState();
   setInterval(refreshPushStatus, 15000);
+}
+
+async function paintRemembered() {
+  if (!state.child) return;
+  const [types, statuses, profile, people] = await Promise.all(["/api/chore-types?include_disabled=true", "/api/status", "/api/profile", "/api/people"].map((p) => recall(p)));
+  if (!types || !statuses || !profile || state.statuses) return;
+  state.knownTypes = types.value;
+  state.choreTypes = state.knownTypes.filter((c) => c.enabled);
+  state.people = people?.value || [];
+  renderDashboard(statuses.value, profile.value);
 }
 
 if ("serviceWorker" in navigator) {

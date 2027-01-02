@@ -3,7 +3,7 @@ import os
 
 from PIL import Image, ImageDraw
 
-BG = (108, 92, 231, 255)  # #6c5ce7
+BG = (15, 107, 111, 255)  # #0f6b6f
 FG = (255, 255, 255, 255)
 
 

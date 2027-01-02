@@ -5,7 +5,15 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>MyChild</title>
 <meta name="description" content="Everyday tracking, milestones, photos and memories of your child.">
-<meta name="theme-color" content="#6c5ce7">
+<meta name="theme-color" content="#edf2f0">
+<script>
+// before the first paint, so that a dark room never gets a white flash
+document.documentElement.dataset.theme = (() => {
+  let choice;
+  try { choice = localStorage.getItem("mc_theme"); } catch (e) { /* storage is off */ }
+  return choice === "dark" || choice === "light" ? choice : matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+})();
+</script>
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
@@ -18,20 +26,52 @@
 </head>
 <body class="signed-out">
 <div id="auth-screen" class="auth-screen"></div>
-<header class="topbar">
-  <h1><span>👶 MyChild</span> <select id="child-switch" class="child-switch hidden"></select></h1>
-  <button type="button" class="icon-btn top-settings" data-tab="settings" data-i18n-label="Settings" aria-label="Settings">⚙️</button>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="i-home" viewBox="0 0 24 24"><path d="M4 11 12 4l8 7v8a1 1 0 0 1-1 1h-4.5v-5.5h-5V20H5a1 1 0 0 1-1-1z"/></symbol>
+  <symbol id="i-pulse" viewBox="0 0 24 24"><path d="M3 12h4l2.5-7 5 14 2.5-7h4"/></symbol>
+  <symbol id="i-book" viewBox="0 0 24 24"><path d="M12 6.5C10 5 7 4.5 4 4.8v13.4c3-.3 6 .2 8 1.8 2-1.6 5-2.1 8-1.8V4.8C17 4.5 14 5 12 6.5zM12 6.5V20"/></symbol>
+  <symbol id="i-star" viewBox="0 0 24 24"><path d="m12 3.8 2.5 5.2 5.7.8-4.1 4 1 5.7L12 16.8l-5.1 2.7 1-5.7-4.1-4 5.7-.8z"/></symbol>
+  <symbol id="i-health" viewBox="0 0 24 24"><path d="M12 20s-7.5-4.6-7.5-10.2A4.3 4.3 0 0 1 12 7a4.3 4.3 0 0 1 7.5 2.8C19.5 15.4 12 20 12 20zM12 10v5M9.5 12.5h5"/></symbol>
+  <symbol id="i-trophy" viewBox="0 0 24 24"><path d="M8 4h8v6a4 4 0 0 1-8 0zM8 5.5H4.5c0 3 1.2 5 3.7 5.3M16 5.5h3.5c0 3-1.2 5-3.7 5.3M12 14v3.5M8.5 20h7M9.5 20c0-1.5 1-2.5 2.5-2.5s2.5 1 2.5 2.5"/></symbol>
+  <symbol id="i-sliders" viewBox="0 0 24 24"><path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/></symbol>
+  <symbol id="i-grid" viewBox="0 0 24 24"><circle cx="6" cy="12" r="1.3"/><circle cx="12" cy="12" r="1.3"/><circle cx="18" cy="12" r="1.3"/></symbol>
+  <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+  <symbol id="i-close" viewBox="0 0 24 24"><path d="m6.5 6.5 11 11M17.5 6.5l-11 11"/></symbol>
+  <symbol id="i-edit" viewBox="0 0 24 24"><path d="m4.5 19.5.9-4L15.7 5.2a1.7 1.7 0 0 1 2.4 0l.7.7a1.7 1.7 0 0 1 0 2.4L8.5 18.6z"/></symbol>
+  <symbol id="i-trash" viewBox="0 0 24 24"><path d="M5 7h14M9.5 7V4.8h5V7M7 7l.8 12.2h8.4L17 7M10.3 10.5v5.3M13.7 10.5v5.3"/></symbol>
+  <symbol id="i-search" viewBox="0 0 24 24"><circle cx="10.8" cy="10.8" r="5.8"/><path d="m15.2 15.2 4.8 4.8"/></symbol>
+  <symbol id="i-left" viewBox="0 0 24 24"><path d="m14.5 5.5-6.5 6.5 6.5 6.5"/></symbol>
+  <symbol id="i-right" viewBox="0 0 24 24"><path d="m9.5 5.5 6.5 6.5-6.5 6.5"/></symbol>
+  <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path d="M12 7.5V12l3 2"/></symbol>
+  <symbol id="i-bell" viewBox="0 0 24 24"><path d="M6 16.5V11a6 6 0 0 1 12 0v5.5l1.3 1.5H4.7zM10 20.3h4"/></symbol>
+  <symbol id="i-moon" viewBox="0 0 24 24"><path d="M19.5 14.5A8 8 0 0 1 9.5 4.5a8 8 0 1 0 10 10z"/></symbol>
+  <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3.8"/><path d="M12 3v2M12 19v2M3 12h2M19 12h2M5.6 5.6 7 7M17 17l1.4 1.4M5.6 18.4 7 17M17 7l1.4-1.4"/></symbol>
+  <symbol id="i-print" viewBox="0 0 24 24"><path d="M7.5 9V4h9v5M7.5 16.5H5A1 1 0 0 1 4 15.5V10a1 1 0 0 1 1-1h14a1 1 0 0 1 1 1v5.5a1 1 0 0 1-1 1h-2.5M7.5 14h9v6h-9z"/></symbol>
+</svg>
+<header class="side">
+  <button type="button" class="brand" data-tab="dashboard"><img src="/static/icon.svg" alt="" width="34" height="34"><span>MyChild</span></button>
+  <select id="child-switch" class="child-switch hidden"></select>
+  <button type="button" class="btn side-add edit-only" data-quick-add><svg class="ico" aria-hidden="true"><use href="#i-plus"/></svg><span data-i18n="Add">Add</span></button>
   <nav class="tabs" aria-label="Main">
-    <button class="tab-btn active" data-tab="dashboard"><span class="tab-ico" aria-hidden="true">🏠</span><span class="tab-label" data-i18n="Today">Today</span></button>
-    <button class="tab-btn" data-tab="story"><span class="tab-ico" aria-hidden="true">📖</span><span class="tab-label" data-i18n="Story">Story</span></button>
-    <button class="tab-btn" data-tab="milestones"><span class="tab-ico" aria-hidden="true">⭐</span><span class="tab-label" data-i18n="Milestones">Milestones</span></button>
-    <button class="tab-btn" data-tab="health"><span class="tab-ico" aria-hidden="true">🩺</span><span class="tab-label" data-i18n="Health">Health</span></button>
-    <button class="tab-btn" data-tab="tracking"><span class="tab-ico" aria-hidden="true">📈</span><span class="tab-label" data-i18n="Tracking">Tracking</span></button>
-    <button class="tab-btn" data-tab="competition"><span class="tab-ico" aria-hidden="true">🏆</span><span class="tab-label" data-i18n="Competition">Competition</span></button>
-    <button class="tab-btn nav-settings" data-tab="settings"><span class="tab-ico" aria-hidden="true">⚙️</span><span class="tab-label" data-i18n="Settings">Settings</span></button>
+    <button type="button" class="tab-btn active" data-tab="dashboard" data-i18n-title="Today"><svg class="ico" aria-hidden="true"><use href="#i-home"/></svg><span class="tab-label" data-i18n="Today">Today</span></button>
+    <button type="button" class="tab-btn" data-tab="tracking" data-i18n-title="Tracking"><svg class="ico" aria-hidden="true"><use href="#i-pulse"/></svg><span class="tab-label" data-i18n="Tracking">Tracking</span></button>
+    <button type="button" class="tab-btn" data-tab="story" data-i18n-title="Story"><svg class="ico" aria-hidden="true"><use href="#i-book"/></svg><span class="tab-label" data-i18n="Story">Story</span></button>
+    <button type="button" class="tab-btn" data-tab="milestones" data-i18n-title="Milestones"><svg class="ico" aria-hidden="true"><use href="#i-star"/></svg><span class="tab-label" data-i18n="Milestones">Milestones</span></button>
+    <button type="button" class="tab-btn" data-tab="health" data-i18n-title="Health"><svg class="ico" aria-hidden="true"><use href="#i-health"/></svg><span class="tab-label" data-i18n="Health">Health</span></button>
+    <button type="button" class="tab-btn" data-tab="competition" data-i18n-title="Competition"><svg class="ico" aria-hidden="true"><use href="#i-trophy"/></svg><span class="tab-label" data-i18n="Competition">Competition</span></button>
+    <button type="button" class="tab-btn nav-settings" data-tab="settings" data-i18n-title="Settings"><svg class="ico" aria-hidden="true"><use href="#i-sliders"/></svg><span class="tab-label" data-i18n="Settings">Settings</span></button>
   </nav>
+  <button type="button" id="theme-toggle" class="icon-btn" data-i18n-label="Light or dark" aria-label="Light or dark"><svg class="ico only-light" aria-hidden="true"><use href="#i-moon"/></svg><svg class="ico only-dark" aria-hidden="true"><use href="#i-sun"/></svg></button>
 </header>
+<nav class="bottom-bar" aria-label="Main">
+    <button type="button" class="tab-btn active" data-tab="dashboard" data-i18n-title="Today"><svg class="ico" aria-hidden="true"><use href="#i-home"/></svg><span class="tab-label" data-i18n="Today">Today</span></button>
+    <button type="button" class="tab-btn" data-tab="tracking" data-i18n-title="Tracking"><svg class="ico" aria-hidden="true"><use href="#i-pulse"/></svg><span class="tab-label" data-i18n="Tracking">Tracking</span></button>
+    <button type="button" class="bar-add edit-only" data-quick-add data-i18n-label="Add" aria-label="Add"><svg class="ico" aria-hidden="true"><use href="#i-plus"/></svg></button>
+    <button type="button" class="tab-btn" data-tab="story" data-i18n-title="Story"><svg class="ico" aria-hidden="true"><use href="#i-book"/></svg><span class="tab-label" data-i18n="Story">Story</span></button>
+    <button type="button" class="tab-btn" id="more-btn" aria-haspopup="dialog"><svg class="ico" aria-hidden="true"><use href="#i-grid"/></svg><span class="tab-label" data-i18n="More">More</span></button>
+</nav>
 
+<div class="content">
 <div id="offline-bar" class="offline-bar hidden" role="status"></div>
 
 <main id="app">
@@ -41,10 +81,13 @@
   </nav>
 
   <section id="tab-dashboard" class="tab-panel active">
-    <div id="baby-info-bar" class="baby-info-bar hidden"></div>
-    <div id="home-health"></div>
-    <div id="cards" class="cards"></div>
-    <div id="home-extras"></div>
+    <div id="baby-info-bar" class="hero"></div>
+    <div class="home">
+      <div id="ribbon" class="ribbon"></div>
+      <div id="home-health"></div>
+      <div id="cards" class="cards"></div>
+      <div id="home-extras"></div>
+    </div>
   </section>
 
   <section id="tab-story" class="tab-panel">
@@ -61,9 +104,12 @@
   </section>
 
   <section id="tab-history" class="tab-panel">
-    <div class="row filter-row">
-      <select id="history-filter"><option value="" data-i18n="All types">All types</option></select>
-      <button id="history-refresh" class="btn secondary" data-i18n="Refresh">Refresh</button>
+    <div class="history-tools">
+      <label class="search-box"><svg class="ico" aria-hidden="true"><use href="#i-search"/></svg><input type="search" id="history-search" data-i18n-placeholder="Search the notes" data-i18n-label="Search the notes" autocomplete="off"></label>
+      <select id="history-filter" data-i18n-label="Type"><option value="" data-i18n="All types">All types</option></select>
+      <select id="history-person" data-i18n-label="Person"></select>
+      <input type="date" id="history-date" data-i18n-label="Jump to a date">
+      <button type="button" id="history-clear" class="link-btn hidden" data-i18n="Show everything">Show everything</button>
     </div>
     <div id="history-list" class="history-list"></div>
   </section>
@@ -105,10 +151,14 @@
     <div class="settings-grid">
       <div class="settings-col">
         <div class="settings-row">
+          <div><strong data-i18n="Appearance">Appearance</strong></div>
+          <div id="theme-choice" class="segmented" role="group"></div>
+        </div>
+        <div class="settings-row">
           <div><strong data-i18n="Language">Language</strong></div>
           <select id="lang-switcher" class="lang-switcher">
-            <option value="en">EN</option>
-            <option value="uk">UK</option>
+            <option value="en">English</option>
+            <option value="uk">Українська</option>
           </select>
         </div>
         <div class="section-heading"><h2 data-i18n="My account">My account</h2></div>
@@ -133,12 +183,13 @@
     </div>
   </section>
 </main>
+</div>
 
 <div id="modal-backdrop" class="modal-backdrop hidden">
   <div class="modal">
     <div class="modal-header">
       <h2 id="modal-title">Log event</h2>
-      <button id="modal-close" class="icon-btn">✕</button>
+      <button id="modal-close" class="icon-btn" data-i18n-label="Close" aria-label="Close"><svg class="ico" aria-hidden="true"><use href="#i-close"/></svg></button>
     </div>
     <form id="modal-form"></form>
   </div>
@@ -148,7 +199,7 @@
   <div class="modal">
     <div class="modal-header">
       <h2 id="ct-modal-title">Add chore type</h2>
-      <button id="ct-modal-close" class="icon-btn">✕</button>
+      <button id="ct-modal-close" class="icon-btn" data-i18n-label="Close" aria-label="Close"><svg class="ico" aria-hidden="true"><use href="#i-close"/></svg></button>
     </div>
     <form id="ct-modal-form"></form>
   </div>
@@ -158,7 +209,7 @@
   <div class="modal">
     <div class="modal-header">
       <h2 id="ask-modal-title"></h2>
-      <button id="ask-modal-close" class="icon-btn">✕</button>
+      <button id="ask-modal-close" class="icon-btn" data-i18n-label="Close" aria-label="Close"><svg class="ico" aria-hidden="true"><use href="#i-close"/></svg></button>
     </div>
     <div id="ask-modal-body"></div>
   </div>
@@ -168,19 +219,27 @@
   <div class="modal">
     <div class="modal-header">
       <h2 id="due-modal-title">Next reminder</h2>
-      <button id="due-modal-close" class="icon-btn">✕</button>
+      <button id="due-modal-close" class="icon-btn" data-i18n-label="Close" aria-label="Close"><svg class="ico" aria-hidden="true"><use href="#i-close"/></svg></button>
     </div>
     <div id="due-modal-body"></div>
   </div>
 </div>
 
-<button id="add-moment-btn" class="fab" type="button"><span aria-hidden="true">＋</span> <span data-i18n="Moment">Moment</span></button>
+<div id="sheet-backdrop" class="modal-backdrop hidden">
+  <div class="modal sheet-modal" role="dialog" aria-modal="true" aria-labelledby="sheet-title">
+    <div class="modal-header">
+      <h2 id="sheet-title"></h2>
+      <button id="sheet-close" class="icon-btn" type="button" data-i18n-label="Close" aria-label="Close"><svg class="ico" aria-hidden="true"><use href="#i-close"/></svg></button>
+    </div>
+    <div id="sheet-body"></div>
+  </div>
+</div>
 
 <div id="moment-modal-backdrop" class="modal-backdrop hidden">
   <div class="modal moment-modal" role="dialog" aria-modal="true" aria-labelledby="moment-modal-title">
     <div class="modal-header">
       <h2 id="moment-modal-title"></h2>
-      <button id="moment-modal-close" class="icon-btn" type="button" aria-label="Close">✕</button>
+      <button id="moment-modal-close" class="icon-btn" type="button" data-i18n-label="Close" aria-label="Close"><svg class="ico" aria-hidden="true"><use href="#i-close"/></svg></button>
     </div>
     <form id="moment-form"></form>
   </div>
@@ -190,7 +249,7 @@
   <div class="modal moment-modal" role="dialog" aria-modal="true" aria-labelledby="health-modal-title">
     <div class="modal-header">
       <h2 id="health-modal-title"></h2>
-      <button id="health-modal-close" class="icon-btn" type="button" aria-label="Close">✕</button>
+      <button id="health-modal-close" class="icon-btn" type="button" data-i18n-label="Close" aria-label="Close"><svg class="ico" aria-hidden="true"><use href="#i-close"/></svg></button>
     </div>
     <form id="health-form"></form>
   </div>
@@ -200,7 +259,7 @@
   <div class="modal moment-modal" role="dialog" aria-modal="true" aria-labelledby="import-modal-title">
     <div class="modal-header">
       <h2 id="import-modal-title"></h2>
-      <button id="import-modal-close" class="icon-btn" type="button" aria-label="Close">✕</button>
+      <button id="import-modal-close" class="icon-btn" type="button" data-i18n-label="Close" aria-label="Close"><svg class="ico" aria-hidden="true"><use href="#i-close"/></svg></button>
     </div>
     <div id="import-body"></div>
   </div>
@@ -209,7 +268,7 @@
   <div class="modal imm-modal" role="dialog" aria-modal="true" aria-labelledby="suggest-modal-title">
     <div class="modal-header">
       <h2 id="suggest-modal-title" data-i18n="Photos you could add">Photos you could add</h2>
-      <button id="suggest-modal-close" class="icon-btn" type="button" aria-label="Close">✕</button>
+      <button id="suggest-modal-close" class="icon-btn" type="button" data-i18n-label="Close" aria-label="Close"><svg class="ico" aria-hidden="true"><use href="#i-close"/></svg></button>
     </div>
     <div id="suggest-filters"></div>
     <div id="suggest-list" class="sug-list"></div>
@@ -220,7 +279,7 @@
   <div class="modal imm-modal" role="dialog" aria-modal="true" aria-labelledby="immich-modal-title">
     <div class="modal-header">
       <h2 id="immich-modal-title">Immich</h2>
-      <button id="immich-modal-close" class="icon-btn" type="button" aria-label="Close">✕</button>
+      <button id="immich-modal-close" class="icon-btn" type="button" data-i18n-label="Close" aria-label="Close"><svg class="ico" aria-hidden="true"><use href="#i-close"/></svg></button>
     </div>
     <div id="immich-filters"></div>
     <div id="immich-grid" class="imm-grid"></div>
@@ -247,6 +306,7 @@
 <script src="/static/import.js?v={{ asset_version }}"></script>
 <script src="/static/immich.js?v={{ asset_version }}"></script>
 <script src="/static/suggest.js?v={{ asset_version }}"></script>
+<script src="/static/shell.js?v={{ asset_version }}"></script>
 <script src="/static/account.js?v={{ asset_version }}"></script>
 </body>
 </html>

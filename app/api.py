@@ -5,8 +5,9 @@ from datetime import date, datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel
-from sqlalchemy import func, select
+from sqlalchemy import and_, func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -18,6 +19,7 @@ from app.children import (
     child_key,
     current_child,
     disabled_types,
+    find_setting,
     get_child,
     is_shared,
     set_disabled_types,
@@ -78,6 +80,10 @@ def _custom_chore_type(row: CustomChoreType) -> DynamicChoreType:
 
 
 def _get_chore_type(key: str, db: Session | None = None):
+    return db.remembered(("type", key), lambda: _find_chore_type(key, db)) if db is not None else _find_chore_type(key)
+
+
+def _find_chore_type(key: str, db: Session | None = None):
     """Look up a chore type by key: builtin Python plugins first, then
     custom (DB-defined) types. Works regardless of enabled/sort state -
     that's only applied when *listing* types."""
@@ -141,7 +147,7 @@ def _effective_chore_types(db: Session, enabled_only: bool = True) -> list[Chore
 
 
 def _interval_minutes(db: Session, ct) -> int | None:
-    setting = db.get(Setting, child_key(db, "interval", ct.key))
+    setting = find_setting(db, child_key(db, "interval", ct.key))
     if setting and setting.value and "interval_minutes" in setting.value:
         return setting.value["interval_minutes"]
     return ct.default_interval_minutes
@@ -151,7 +157,7 @@ def _reminder_enabled(db: Session, key: str) -> bool:
     """Master on/off for a chore type's reminder, independent of its interval
     (so turning it off keeps the configured interval for when it's turned
     back on). Defaults to on."""
-    setting = db.get(Setting, child_key(db, "reminder", key))
+    setting = find_setting(db, child_key(db, "reminder", key))
     if setting and setting.value and "enabled" in setting.value:
         return bool(setting.value["enabled"])
     return True
@@ -160,14 +166,14 @@ def _reminder_enabled(db: Session, key: str) -> bool:
 def _push_lead_minutes(db: Session, key: str) -> int:
     """How many minutes before the due time the push notification goes out
     (0 = at the due time). Shares the `reminder:{key}` row with the on/off flag."""
-    setting = db.get(Setting, child_key(db, "reminder", key))
+    setting = find_setting(db, child_key(db, "reminder", key))
     if setting and setting.value:
         return int(setting.value.get("lead_minutes") or 0)
     return 0
 
 
 def _update_reminder_setting(db: Session, key: str, **changes) -> None:
-    setting = db.get(Setting, child_key(db, "reminder", key))
+    setting = find_setting(db, child_key(db, "reminder", key))
     value = dict(setting.value) if setting and setting.value else {}
     value.update(changes)
     _set_setting(db, child_key(db, "reminder", key), value)
@@ -183,7 +189,7 @@ def _next_due_override(db: Session, key: str, last: Event | None) -> tuple[datet
     longer gap after a night feed) as (due, when it was set). It's tied to
     the event it was set for, so logging the next event drops it and the
     normal interval applies again."""
-    setting = db.get(Setting, child_key(db, "next_due_override", key))
+    setting = find_setting(db, child_key(db, "next_due_override", key))
     if not setting or not setting.value:
         return None
     if setting.value.get("event_id") != (last.id if last else None):
@@ -203,7 +209,7 @@ def _schedule_for(db: Session, ct) -> dict:
     """The chore type's reminder schedule: what was configured in the app, or -
     for anything never touched - exactly what it did before schedules existed
     (its interval setting / default, or once-per-calendar-day)."""
-    s = db.get(Setting, child_key(db, "schedule", ct.key))
+    s = find_setting(db, child_key(db, "schedule", ct.key))
     if s and s.value and s.value.get("mode"):
         return sched.normalize(s.value)
     return sched.from_legacy(_interval_minutes(db, ct), ct.daily_reminder)
@@ -248,7 +254,7 @@ def _nudge_cfg(db: Session, key: str) -> dict:
     """"Usually done about now" reminders for once-a-day items: on/off and the
     window around the usual time (minutes before / after) in which logging
     something else triggers the question."""
-    s = db.get(Setting, child_key(db, "nudge", key))
+    s = find_setting(db, child_key(db, "nudge", key))
     cfg = dict(NUDGE_DEFAULT)
     if s and s.value:
         cfg.update({k: s.value[k] for k in NUDGE_DEFAULT if k in s.value})
@@ -308,14 +314,14 @@ def _compute_next_due(db: Session, ct, last: Event | None, tz: ZoneInfo) -> tupl
 def _session_window_minutes(db: Session, ct) -> int | None:
     if not ct.session_window_configurable:
         return None
-    setting = db.get(Setting, child_key(db, "session_window", ct.key))
+    setting = find_setting(db, child_key(db, "session_window", ct.key))
     if setting and setting.value and "session_window_minutes" in setting.value:
         return setting.value["session_window_minutes"]
     return ct.default_session_window_minutes
 
 
 def _set_setting(db: Session, key: str, value: dict) -> None:
-    setting = db.get(Setting, key)
+    setting = find_setting(db, key)
     if setting is None:
         setting = Setting(key=key, value={})
         db.add(setting)
@@ -329,8 +335,8 @@ def _event_out(ct, event: Event, db: Session | None = None) -> EventOut:
     out = EventOut.model_validate(event)
     out.summary = ct.summarize(event.data)
     if db is not None and event.person_id is not None:
-        person = db.get(Person, event.person_id)
-        out.person_name = person.name if person else None
+        names = db.remembered("people", lambda: dict(db.execute(select(Person.id, Person.name)).tuples().all()))
+        out.person_name = names.get(event.person_id)
     return out
 
 
@@ -391,7 +397,7 @@ def delete_person(person_id: int, db: Session = Depends(get_db)):
 
 def _get_profile_dict(db: Session) -> dict:
     """The current child's details plus the household's timezone."""
-    setting = db.get(Setting, PROFILE_KEY)
+    setting = find_setting(db, PROFILE_KEY)
     child = current_child(db)
     return {
         "name": child.name,
@@ -408,6 +414,21 @@ def _profile_timezone(profile: dict) -> ZoneInfo:
         return ZoneInfo(name)
     except Exception:
         return ZoneInfo("UTC")
+
+
+def local_days(tz: ZoneInfo):
+    """A function giving the local calendar day of a UTC time, for going
+    through years of entries: the offset is looked up once an hour."""
+    offsets: dict[int, timedelta] = {}
+
+    def day(ts: datetime) -> date:
+        hour = ts.toordinal() * 24 + ts.hour
+        offset = offsets.get(hour)
+        if offset is None:
+            offset = offsets[hour] = ts.astimezone(tz).utcoffset()
+        return (ts + offset).date()
+
+    return day
 
 
 def _age_days(profile: dict, at: datetime) -> int | None:
@@ -484,12 +505,11 @@ def _quick_action_dict(row: QuickActionDef) -> dict:
 
 
 def _configured_quick_actions(db: Session, key: str) -> list[dict]:
-    stmt = (
-        select(QuickActionDef)
-        .where(QuickActionDef.chore_type_key == key)
-        .order_by(QuickActionDef.sort_order, QuickActionDef.id)
+    rows = db.remembered(
+        "quick_actions",
+        lambda: db.execute(select(QuickActionDef).order_by(QuickActionDef.sort_order, QuickActionDef.id)).scalars().all(),
     )
-    return [_quick_action_dict(r) for r in db.execute(stmt).scalars().all()]
+    return [_quick_action_dict(r) for r in rows if r.chore_type_key == key]
 
 
 # ---------- most-used values ("smart presets") ----------
@@ -534,7 +554,7 @@ def _event_amounts(db: Session, chore_type: str, field: str) -> list:
 
 
 def _usage_raw(db: Session, scope: str) -> list:
-    s = db.get(Setting, f"usage:{scope}")
+    s = find_setting(db, f"usage:{scope}")
     return list(s.value.get("values", [])) if s and s.value else []
 
 
@@ -775,11 +795,11 @@ def update_settings(key: str, body: SettingsUpdate, db: Session = Depends(get_db
         if body.interval_minutes != _interval_minutes(db, ct):
             # a new interval should take effect right away, not be shadowed
             # by an older one-off next-due override
-            override = db.get(Setting, child_key(db, "next_due_override", ct.key))
+            override = find_setting(db, child_key(db, "next_due_override", ct.key))
             if override is not None:
                 db.delete(override)
         _set_setting(db, child_key(db, "interval", ct.key), {"interval_minutes": body.interval_minutes})
-        current = db.get(Setting, child_key(db, "schedule", ct.key))
+        current = find_setting(db, child_key(db, "schedule", ct.key))
         if current and current.value and current.value.get("mode") == "interval" and body.interval_minutes:
             _set_setting(db, child_key(db, "schedule", ct.key), {"mode": "interval", "interval_minutes": body.interval_minutes})
     if ct.session_window_configurable and "session_window_minutes" in fields_set:
@@ -812,7 +832,7 @@ def update_schedule(key: str, body: ScheduleUpdate, db: Session = Depends(get_db
     if schedule["mode"] == "interval":
         _set_setting(db, child_key(db, "interval", ct.key), {"interval_minutes": schedule["interval_minutes"]})
     # a new schedule takes effect right away, not shadowed by an older one-off override
-    override = db.get(Setting, child_key(db, "next_due_override", ct.key))
+    override = find_setting(db, child_key(db, "next_due_override", ct.key))
     if override is not None:
         db.delete(override)
     db.commit()
@@ -826,7 +846,7 @@ def update_next_due(key: str, body: NextDueUpdate, db: Session = Depends(get_db)
     event is logged."""
     ct = _get_chore_type(key, db)
     tz = _profile_timezone(_get_profile_dict(db))
-    existing = db.get(Setting, child_key(db, "next_due_override", ct.key))
+    existing = find_setting(db, child_key(db, "next_due_override", ct.key))
     if body.due_at is None:
         if existing is not None:
             db.delete(existing)
@@ -927,15 +947,30 @@ def create_event(body: EventCreate, db: Session = Depends(get_db)):
 
 @router.get("/events", response_model=list[EventOut])
 def list_events(
-    chore_type: str | None = None,
+    chore_type: str | None = Query(None, description="one, or several separated by commas"),
     since: datetime | None = None,
     until: datetime | None = None,
     limit: int = Query(100, le=20000),
+    person_id: int | None = Query(None, description="0: nobody"),
+    q: str | None = Query(None, max_length=100, description="text in the notes"),
+    before_id: int | None = Query(None, description="continue after this entry, the last one of the previous answer"),
     db: Session = Depends(get_db),
 ):
     stmt = select(Event).where(child_events(db)).order_by(Event.timestamp.desc(), Event.id.desc()).limit(limit)
     if chore_type:
-        stmt = stmt.where(Event.chore_type == chore_type)
+        stmt = stmt.where(Event.chore_type.in_(chore_type.split(",")))
+    if person_id is not None:
+        stmt = stmt.where(Event.person_id == person_id if person_id else Event.person_id.is_(None))
+    if q and q.strip():
+        written = func.coalesce(Event.notes, "") + " " + func.coalesce(func.json_extract(Event.data, "$.notes"), "")
+        stmt = stmt.where(func.lower_any(written).contains(q.strip().lower(), autoescape=True))
+    if before_id is not None:
+        last = db.get(Event, before_id)
+        if last is None:
+            raise HTTPException(404, "Event not found")
+        stmt = stmt.where(
+            or_(Event.timestamp < last.timestamp, and_(Event.timestamp == last.timestamp, Event.id < last.id))
+        )
     if since:
         stmt = stmt.where(Event.timestamp >= since)
     if until:
@@ -1013,11 +1048,16 @@ def _last_true(ct, db: Session) -> dict:
         return {}
     remaining = set(ct.last_true_groups)
     found: dict = {}
-    stmt = select(Event).where(Event.chore_type == ct.key, child_events(db)).order_by(Event.timestamp.desc(), Event.id.desc()).limit(500)
-    for e in db.execute(stmt).scalars():
+    stmt = (
+        select(Event.timestamp, Event.data)
+        .where(Event.chore_type == ct.key, child_events(db))
+        .order_by(Event.timestamp.desc(), Event.id.desc())
+        .limit(500)
+    )
+    for ts, data in db.execute(stmt):  # usually done after a few
         for group in list(remaining):
-            if any(e.data.get(f) for f in ct.last_true_groups[group]):
-                found[group] = as_utc(e.timestamp)
+            if any(data.get(f) for f in ct.last_true_groups[group]):
+                found[group] = ts
                 remaining.discard(group)
         if not remaining:
             break
@@ -1134,8 +1174,27 @@ COMPETITION_HIDDEN_KEY = "competition_hidden"
 COMPETITION_WEIGHTS_KEY = "competition_weights"
 
 
+RECENT_DAYS = 31  # further back entries rarely change, so what they add up to is kept
+
+
+def past_stamp(db: Session, until: datetime, *where) -> tuple:
+    """Changes when any entry before `until` is added, edited or deleted."""
+    return tuple(
+        db.execute(
+            select(func.count(Event.id), func.max(Event.updated_at), func.max(Event.id)).where(Event.timestamp < until, *where)
+        ).one()
+    )
+
+
+def recent_start(tz: ZoneInfo) -> datetime:
+    return _today_bounds(tz)[0] - timedelta(days=RECENT_DAYS)
+
+
+_past_days: tuple = (None, None)  # the competition's days before that: (stamp, daily)
+
+
 def _competition_weight_overrides(db: Session) -> dict[str, float]:
-    setting = db.get(Setting, COMPETITION_WEIGHTS_KEY)
+    setting = find_setting(db, COMPETITION_WEIGHTS_KEY)
     return dict(setting.value.get("weights", {})) if setting and setting.value else {}
 
 
@@ -1171,7 +1230,7 @@ def _competition_hidden(db: Session) -> list[str]:
     """Board ids the household has decided not to compete in. One list for
     everybody: what is worth competing over is a shared rule, so it must not
     differ from phone to phone."""
-    setting = db.get(Setting, COMPETITION_HIDDEN_KEY)
+    setting = find_setting(db, COMPETITION_HIDDEN_KEY)
     return sorted(setting.value.get("boards", [])) if setting and setting.value else []
 
 
@@ -1206,22 +1265,39 @@ def competition(db: Session = Depends(get_db)):
         "all": None,
     }
     people = db.execute(select(Person).order_by(Person.sort_order, Person.id)).scalars().all()
+    local = local_days(tz)
+    iso: dict[date, str] = {}
+
+    def day_of(ts: datetime) -> str:
+        d = local(ts)
+        return iso.get(d) or iso.setdefault(d, d.isoformat())
 
     chore_type_results = []
     weight_overrides = _competition_weight_overrides(db)
     # per local day: board -> bucket -> value. Points are earned per day (each
     # day is one round) and summed over the window, so a wider window can
     # only ever add points - see compStandings() in app.js.
-    daily: dict[str, dict[str, dict[str, float]]] = defaultdict(lambda: defaultdict(lambda: defaultdict(float)))
+    def by_day():
+        return defaultdict(lambda: defaultdict(lambda: defaultdict(float)))
+
+    daily: dict[str, dict[str, dict[str, float]]] = by_day()
     scores: dict[str, dict[str, dict[str, float]]] = {p: {} for p in COMPETITION_PERIODS}
     # across all children: a type counts as long as one of them uses it
     metas = _all_chore_type_metas(db)
     off_for_all = set.intersection(*(disabled_types(db, c.id) for c in all_children(db)))
     off_for_all |= {k for k, m in metas.items() if is_shared(k) and not m.enabled}
-    for ct in _effective_chore_types(db, enabled_only=False):
-        if ct.key in off_for_all:
-            continue
-        events = db.execute(select(Event).where(Event.chore_type == ct.key)).scalars().all()
+    types = [ct for ct in _effective_chore_types(db, enabled_only=False) if ct.key not in off_for_all]
+    cutoff = recent_start(tz)
+    stamp = (past_stamp(db, cutoff), cutoff, str(tz), tuple(ct.key for ct in types))
+    global _past_days
+    known = _past_days[1] if _past_days[0] == stamp else None
+    past = known if known is not None else by_day()
+    for ct in types:
+        events = db.execute(
+            select(Event.timestamp, Event.person_id, Event.data).where(
+                Event.chore_type == ct.key, *([Event.timestamp >= cutoff] if known is not None else [])
+            )
+        )
 
         # "last"-aggregated fields (e.g. weight_g, height_cm) are point-in-
         # time readings, not something to sum - summing several weight
@@ -1243,37 +1319,33 @@ def competition(db: Session = Depends(get_db)):
             for b in boards:
                 scores[period][b["id"]] = defaultdict(float)
 
-        for e in events:
-            ts = as_utc(e.timestamp)
-            bucket = str(e.person_id) if e.person_id is not None else "unassigned"
-            day_scores = daily[ts.astimezone(tz).date().isoformat()]
-            day_scores[f"{ct.key}:count"][bucket] += 1
-            for d in ct.derived_counts:
-                if _derived_hit(d, e.data):
-                    day_scores[f"{ct.key}:{d['name']}"][bucket] += 1
-            for f in fields:
-                val = e.data.get(f.name)
-                if isinstance(val, (int, float)):
-                    day_scores[f"{ct.key}:{f.name}"][bucket] += val
-            for period in COMPETITION_PERIODS:
-                lower = since[period]
-                if lower is not None and ts < lower:
-                    continue
-                board_scores = scores[period]
-                board_scores[f"{ct.key}:count"][bucket] += 1
-                for d in ct.derived_counts:
-                    if _derived_hit(d, e.data):
-                        board_scores[f"{ct.key}:{d['name']}"][bucket] += 1
-                for f in fields:
-                    val = e.data.get(f.name)
-                    # bool is a subclass of int in Python, so True/False already
-                    # contribute 1/0 here - no separate boolean-counting branch
-                    if isinstance(val, (int, float)):
-                        board_scores[f"{ct.key}:{f.name}"][bucket] += val
+        derived = [(f"{ct.key}:{d['name']}", d) for d in ct.derived_counts]
+        summed = [(f"{ct.key}:{f.name}", f.name) for f in fields]
+        for ts, person_id, data in events:
+            bucket = str(person_id) if person_id is not None else "unassigned"
+            gained = [(f"{ct.key}:count", 1)] + [(board, 1) for board, d in derived if _derived_hit(d, data)]
+            for board, name in summed:
+                val = data.get(name)
+                # bool is a subclass of int in Python, so True/False contribute 1/0
+                if val and isinstance(val, (int, float)):
+                    gained.append((board, val))
+            day_scores = (past if ts < cutoff else daily)[day_of(ts)]
+            for board, val in gained:
+                day_scores[board][bucket] += val
+            for period, lower in since.items():
+                if lower is not None and ts >= lower:
+                    for board, val in gained:
+                        scores[period][board][bucket] += val
 
         chore_type_results.append({"key": ct.key, "label": ct.label, "icon": ct.icon, "boards": boards})
+    _past_days = (stamp, past)
+    daily.update(past)
+    for boards_of_day in daily.values():
+        for board, by in boards_of_day.items():
+            for bucket, val in by.items():
+                scores["all"][board][bucket] += val
 
-    return {
+    return JSONResponse({
         "people": [{"id": p.id, "name": p.name, "color": p.color} for p in people],
         "today": now.astimezone(tz).date().isoformat(),
         "periods": list(COMPETITION_PERIODS),
@@ -1291,7 +1363,7 @@ def competition(db: Session = Depends(get_db)):
             }
             for period, boards in scores.items()
         },
-    }
+    })
 
 
 @router.get("/status/{key}", response_model=StatusOut)

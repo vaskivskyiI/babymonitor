@@ -39,7 +39,7 @@ from sqlalchemy.orm import Session
 
 from app import media as media_store
 from app.auth import Identity, admin, signed_in
-from app.children import child_key, current_child
+from app.children import child_key, current_child, find_setting
 from app.db import get_db
 from app.moments import _hidden
 from app.occasions import OCCASION_PATTERN, OCCASIONS
@@ -85,12 +85,12 @@ class LinkIn(BaseModel):
 
 
 def _value(db: Session, key: str) -> str | None:
-    row = db.get(Setting, key)
+    row = find_setting(db, key)
     return (row.value or {}).get("value") if row else None
 
 
 def _store(db: Session, key: str, value: str | None) -> None:
-    row = db.get(Setting, key)
+    row = find_setting(db, key)
     if value is None:
         if row is not None:
             db.delete(row)
@@ -492,7 +492,7 @@ def _dated(db: Session):
 def _not_wanted(db: Session, what: str) -> None:
     key = child_key(db, NO_PHOTO_KEY)
     uids = [u for u in _no_photo(db) if u != what] + [what]
-    row = db.get(Setting, key)
+    row = find_setting(db, key)
     if row is None:
         db.add(Setting(key=key, value={"uids": uids}))
     else:
@@ -502,7 +502,7 @@ def _not_wanted(db: Session, what: str) -> None:
 
 def _no_photo(db: Session) -> list[str]:
     """Moments (uid) and occasions ("easter:2026") that are fine without."""
-    row = db.get(Setting, child_key(db, NO_PHOTO_KEY))
+    row = find_setting(db, child_key(db, NO_PHOTO_KEY))
     return list((row.value or {}).get("uids", [])) if row else []
 
 

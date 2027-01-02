@@ -1,25 +1,33 @@
-// Minimal service worker: caches the static app shell for installability
-// and faster repeat loads. API requests always go to the network - this
-// app's data must stay live (offline.js remembers it for when there is no
-// connection).
-const CACHE_NAME = "mychild-shell-v17";
+// Minimal service worker: keeps the static app shell on the device, so that
+// the app opens at once and also without a connection. API requests always go
+// to the network - this app's data must stay live (offline.js remembers it for
+// when there is no connection).
+//
+// The server fills in the version, a fingerprint of everything in /static.
+// Files asked for with "?v=" never change, so they come from the cache
+// without asking; a new version brings its own cache.
+const VERSION = "{{ asset_version }}";
+const CACHE_NAME = `mychild-shell-${VERSION}`;
 const KEPT = "mychild-data"; // what offline.js remembers for when there is no connection
 const SHELL_ASSETS = [
   "/",
-  "/static/style.css",
-  "/static/app.js",
-  "/static/mychild.css",
-  "/static/offline.js",
-  "/static/mychild.js",
-  "/static/health.js",
-  "/static/summary.js",
-  "/static/look.js",
-  "/static/years.js",
-  "/static/book.js",
-  "/static/import.js",
-  "/static/immich.js",
-  "/static/suggest.js",
-  "/static/account.js",
+  ...[
+    "style.css",
+    "mychild.css",
+    "app.js",
+    "offline.js",
+    "mychild.js",
+    "health.js",
+    "summary.js",
+    "look.js",
+    "years.js",
+    "book.js",
+    "import.js",
+    "immich.js",
+    "suggest.js",
+    "shell.js",
+    "account.js",
+  ].map((name) => `/static/${name}?v=${VERSION}`),
   "/static/manifest.webmanifest",
   "/static/icon.svg",
   "/static/icon-192.png",
@@ -169,15 +177,17 @@ self.addEventListener("fetch", (event) => {
 
   event.respondWith(
     caches.match(event.request).then((cached) => {
+      if (cached && url.searchParams.has("v")) return cached;
       const network = fetch(event.request)
         .then((res) => {
-          if (res.ok) {
+          // only this version's files: an old page still open asks for older ones
+          if (res.ok && url.pathname.startsWith("/static/") && [null, VERSION].includes(url.searchParams.get("v"))) {
             const copy = res.clone();
             caches.open(CACHE_NAME).then((cache) => cache.put(event.request, copy));
           }
           return res;
         })
-        .catch(() => cached);
+        .catch(() => cached || Response.error());
       return cached || network;
     })
   );

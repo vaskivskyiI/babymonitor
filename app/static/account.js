@@ -312,7 +312,7 @@ async function loadPeopleSettings() {
     row.className = "person-row";
     row.innerHTML = `
       <input type="text" class="person-name-input" maxlength="64" aria-label="${t("Name")}" value="${esc(p.name)}">
-      ${acc || mine ? "" : `<button type="button" class="icon-btn person-delete-btn" title="${t("Delete")}" aria-label="${t("Delete")}">🗑️</button>`}
+      ${acc || mine ? "" : `<button type="button" class="icon-btn person-delete-btn" title="${t("Delete")}" aria-label="${t("Delete")}">${icon("trash")}</button>`}
       ${
         !isAdmin
           ? ""

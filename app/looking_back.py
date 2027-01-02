@@ -208,7 +208,7 @@ def memories(db: Session, today: date) -> list[Moment]:
 
 def _memory_notice(rows: list[Moment], db: Session, today: date) -> tuple:
     """The best one: with a photo, then a favorite, then the oldest."""
-    files = media_store.attached(db, "moment_id")
+    files = media_store.attached(db, "moment_id", [m.id for m in rows])
     image = {m.id: next((f["thumb_url"] for f in files.get(m.id, []) if f["thumb_url"]), None) for m in rows}
     best = min(rows, key=lambda m: (image[m.id] is None, not m.favorite, m.date, m.id))
     typical = BY_KEY.get(best.catalog_key) or {}
