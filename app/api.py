@@ -442,7 +442,9 @@ def _get_profile_dict(db: Session) -> dict:
     return {
         "name": child.name,
         "birth_date": child.birth_date.isoformat() if child.birth_date else None,
+        "birth_time": child.birth_time,
         "birth_weight_g": child.birth_weight_g,
+        "birth_length_cm": child.birth_length_cm,
         "sex": child.sex,
         "timezone": (setting.value or {}).get("timezone") if setting else None,
     }
@@ -487,7 +489,9 @@ def get_profile(db: Session = Depends(get_db)):
     return ProfileOut(
         name=profile.get("name"),
         birth_date=date.fromisoformat(profile["birth_date"]) if profile.get("birth_date") else None,
+        birth_time=profile.get("birth_time"),
         birth_weight_g=profile.get("birth_weight_g"),
+        birth_length_cm=profile.get("birth_length_cm"),
         sex=profile.get("sex"),
         timezone=profile.get("timezone") or "UTC",
         age_days=age,
@@ -534,7 +538,7 @@ def update_profile(body: ProfileUpdate, db: Session = Depends(get_db)):
     first_birth_date = child.birth_date is None and body.birth_date is not None
     if "sex" in sent and body.sex not in (None, "", "boy", "girl"):
         raise HTTPException(400, "sex must be 'boy', 'girl' or empty")
-    for field in ("name", "birth_date", "birth_weight_g", "sex"):
+    for field in ("name", "birth_date", "birth_time", "birth_weight_g", "birth_length_cm", "sex"):
         if field in sent:
             setattr(child, field, getattr(body, field) or None)
     if "timezone" in sent:

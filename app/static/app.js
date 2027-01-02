@@ -161,6 +161,8 @@ const I18N = {
     "days old": "днів",
     "Name": "Ім'я",
     "Birth date": "Дата народження",
+    "Hour of birth": "Година народження",
+    "Length at birth (cm)": "Зріст при народженні (см)",
     "Birth weight (g)": "Вага при народженні (г)",
     "Timezone": "Часовий пояс",
     "Auto-detected from your device": "Визначено автоматично з вашого пристрою",
@@ -686,7 +688,9 @@ function loadTab(name) {
   if (name === "settings") loadSettings();
 }
 
-function showTab(name) {
+// `address` is a page, or a page and a view in it: "story/photos", "stats/feeding".
+function showTab(address) {
+  let [name, view] = address.split("/");
   if (name === "tracking") name = state.trackingTab;
   if (!document.getElementById(`tab-${name}`)) name = "dashboard";
   const tracking = TRACKING_TABS.includes(name);
@@ -702,10 +706,13 @@ function showTab(name) {
   });
   document.getElementById("tracking-nav").classList.toggle("hidden", !tracking);
   document.getElementById("more-btn").classList.toggle("active", ["milestones", "health", "competition", "settings"].includes(name));
-  history.replaceState(null, "", name === "dashboard" ? location.pathname : `#${name}`);
+  if (NAV_VIEWS[name]?.all.includes(view)) NAV_VIEWS[name].set(view);
   if (!again) window.scrollTo(0, 0);
-  if (name === "stats") showStatsOverview();
-  else loadTab(name);
+  if (name === "stats") choreType(view) ? showStatsDetail(view) : showStatsOverview();
+  else {
+    went(); // nav.js
+    loadTab(name);
+  }
 }
 
 function initTabs() {
@@ -3358,6 +3365,8 @@ function flagGlyph(status) {
 // ----- overview -----
 
 async function showStatsOverview() {
+  state.statsOf = null;
+  went();
   document.getElementById("stats-overview").classList.remove("hidden");
   document.getElementById("week-box").classList.remove("hidden");
   document.getElementById("stats-detail").classList.add("hidden");
@@ -3365,6 +3374,8 @@ async function showStatsOverview() {
 }
 
 function showStatsDetail(key) {
+  state.statsOf = key;
+  went();
   document.getElementById("stats-overview").classList.add("hidden");
   document.getElementById("week-box").classList.add("hidden");
   document.getElementById("stats-detail").classList.remove("hidden");
@@ -4086,7 +4097,9 @@ async function loadProfile() {
       <div class="row">
         <label>${t("Name")} <input type="text" id="profile-name" style="width:120px" value="${esc(p.name || "")}"></label>
         <label>${t("Birth date")} <input type="date" id="profile-birthdate" value="${p.birth_date || ""}"></label>
+        <label>${t("Hour of birth")} <input type="time" id="profile-birthtime" value="${p.birth_time || ""}"></label>
         <label>${t("Birth weight (g)")} <input type="number" min="0" id="profile-birthweight" style="width:100px" value="${p.birth_weight_g ?? ""}"></label>
+        <label>${t("Length at birth (cm)")} <input type="number" min="0" max="100" step="0.1" id="profile-birthlength" style="width:100px" value="${p.birth_length_cm ?? ""}"></label>
         <label title="${t("Picks the exact WHO growth curves; if not set, the healthy range spans both.")}">${t("Sex")}
           <select id="profile-sex" style="width:130px">
             <option value="">${t("Not specified")}</option>
@@ -4121,7 +4134,9 @@ async function loadProfile() {
         body: JSON.stringify({
           name: document.getElementById("profile-name").value || null,
           birth_date: document.getElementById("profile-birthdate").value || null,
+          birth_time: document.getElementById("profile-birthtime").value || null,
           birth_weight_g: bw === "" ? null : Number(bw),
+          birth_length_cm: Number(document.getElementById("profile-birthlength").value) || null,
           sex: document.getElementById("profile-sex").value || null,
         }),
       });

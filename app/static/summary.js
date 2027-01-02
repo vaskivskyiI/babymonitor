@@ -10,6 +10,7 @@ Object.assign(I18N.uk, {
   "everything": "усе",
   "Print or save as PDF": "Друкувати або зберегти PDF",
   "Born": "Дата народження",
+  "Length at birth": "Зріст при народженні",
   "Birth weight": "Вага при народженні",
   "Made on": "Складено",
   "Illnesses and medicines": "Хвороби та ліки",
@@ -66,6 +67,8 @@ async function openSummary() {
 
 function closeSummary() {
   $("print-sheet").classList.add("hidden");
+  $("print-sheet").classList.remove("of-book");
+  $("print-sheet").innerHTML = ""; // hundreds of photos, and the page size for printing
   document.body.classList.remove("modal-open", "sheet-open");
   summary.from?.focus?.();
 }
@@ -80,7 +83,8 @@ function growthChartHtml({ ct, field, days }) {
   const ref = (d, which) => d[`${field.name}_ref_${which}`];
   const birth = state.profile.birth_date;
   let points = days.filter((d) => d[field.name] != null).map((d) => ({ date: d.date, v: d[field.name] / scale }));
-  if (field.name === "weight_g" && state.profile.birth_weight_g && birth && points[0]?.date !== birth) points = [{ date: birth, v: state.profile.birth_weight_g / scale }, ...points];
+  const atBirth = state.profile[{ weight_g: "birth_weight_g", height_cm: "birth_length_cm" }[field.name]];
+  if (atBirth && birth && points[0]?.date !== birth) points = [{ date: birth, v: atBirth / scale }, ...points];
   if (points.length < 2) return "";
   const x0 = parseDay(points[0].date).getTime();
   const last = points[points.length - 1].date;
@@ -210,9 +214,10 @@ function renderSummary() {
   const today = hl.data.today;
   const since = summary.period === "all" ? "" : isoDay(new Date(parseDay(today).getTime() - summary.period * 86400000));
   const facts = [
-    p.birth_date && [t("Born"), `${hDay(p.birth_date)} (${hAge(today)})`],
+    p.birth_date && [t("Born"), `${hDay(p.birth_date)}${p.birth_time ? `, ${p.birth_time}` : ""} (${hAge(today)})`],
     p.sex && [t("Sex"), t(p.sex === "girl" ? "Girl" : "Boy")],
     p.birth_weight_g && [t("Birth weight"), `${p.birth_weight_g} g`],
+    p.birth_length_cm && [t("Length at birth"), `${p.birth_length_cm} ${state.lang === "uk" ? "см" : "cm"}`],
     ...summary.growth,
   ].filter(Boolean);
   const box = $("print-sheet");
@@ -220,7 +225,7 @@ function renderSummary() {
   box.innerHTML = `<div class="sheet-bar">
       <label>${t("Period")} <select id="sheet-period">${PERIODS.map(([v, l]) => `<option value="${v}" ${v === summary.period ? "selected" : ""}>${t(l)}</option>`).join("")}</select></label>
       <button type="button" class="btn" id="sheet-print">${t("Print or save as PDF")}</button>
-      <button type="button" class="btn secondary" id="sheet-close">${t("Close")}</button></div>
+      <button type="button" class="btn secondary sheet-quit">${t("Close")}</button></div>
     <article class="sheet">
       <h1>${esc(p.name || t("Health summary"))}</h1><p class="sheet-sub">${p.name ? `${t("Health summary")} · ` : ""}${t("Made on")} ${esc(hDay(today))}</p>
       <dl>${facts.map(sheetFact).join("")}</dl>
@@ -233,7 +238,7 @@ function renderSummary() {
     $("sheet-period").focus();
   };
   $("sheet-print").onclick = () => window.print();
-  $("sheet-close").onclick = closeSummary;
+  box.querySelector(".sheet-quit").onclick = closeSummary;
 }
 
 document.addEventListener("keydown", (e) => {

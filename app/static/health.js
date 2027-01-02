@@ -314,6 +314,7 @@ function renderHealth() {
   onAll(body, "[data-h-view]", (b) => {
     hl.view = b.dataset.hView;
     setCookie("mc_health", hl.view);
+    went();
     renderHealth();
   });
   onAll(body, "[data-h-teeth]", (b) => {

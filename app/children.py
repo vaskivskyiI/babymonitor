@@ -187,7 +187,9 @@ def choose_types_by_age(db: Session, child: Child) -> None:
 class ChildIn(BaseModel):
     name: str = Field(min_length=1, max_length=64)
     birth_date: Optional[date] = None
+    birth_time: Optional[str] = Field(default=None, pattern=r"^(([01]\d|2[0-3]):[0-5]\d)?$")
     birth_weight_g: Optional[float] = Field(default=None, gt=0, lt=10000)
+    birth_length_cm: Optional[float] = Field(default=None, gt=0, le=100)
     sex: Optional[str] = Field(default=None, pattern="^(boy|girl)?$")
     country: Optional[str] = None
 
@@ -198,7 +200,9 @@ def child_out(c: Child, db: Session) -> dict:
         "id": c.id,
         "name": c.name,
         "birth_date": c.birth_date,
+        "birth_time": c.birth_time,
         "birth_weight_g": c.birth_weight_g,
+        "birth_length_cm": c.birth_length_cm,
         "sex": c.sex,
         "country": c.country,
         "photo_url": f"/api/children/{c.id}/photo?v={photo}" if photo else None,
@@ -296,7 +300,9 @@ def create_child(body: ChildIn, db: Session = Depends(get_db)):
     child = Child(
         name=name,
         birth_date=body.birth_date,
+        birth_time=body.birth_time or None,
         birth_weight_g=body.birth_weight_g,
+        birth_length_cm=body.birth_length_cm,
         sex=body.sex or None,
         country=body.country if body.country in SCHEDULES else None,
         sort_order=0 if last is None else last + 1,

@@ -44,7 +44,9 @@ class Child(Base):
     uid: Mapped[str] = mapped_column(String(32), unique=True, default=lambda: new_uid())
     name: Mapped[str | None] = mapped_column(String(64), nullable=True)
     birth_date: Mapped[date_type | None] = mapped_column(Date, nullable=True)
+    birth_time: Mapped[str | None] = mapped_column(String(5), nullable=True)  # HH:MM where the child was born
     birth_weight_g: Mapped[float | None] = mapped_column(Float, nullable=True)
+    birth_length_cm: Mapped[float | None] = mapped_column(Float, nullable=True)
     sex: Mapped[str | None] = mapped_column(String(8), nullable=True)  # boy | girl
     # whose vaccination calendar applies (app/vaccine_schedules); empty = none
     country: Mapped[str | None] = mapped_column(String(2), nullable=True)

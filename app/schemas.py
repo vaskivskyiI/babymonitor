@@ -161,7 +161,9 @@ class PushPreferences(BaseModel):
 class ProfileOut(BaseModel):
     name: Optional[str] = None
     birth_date: Optional[date] = None
+    birth_time: Optional[str] = None  # HH:MM
     birth_weight_g: Optional[float] = None
+    birth_length_cm: Optional[float] = None
     # "boy" | "girl" | None - picks the WHO growth curves (unset = both)
     sex: Optional[str] = None
     timezone: str = "UTC"
@@ -172,7 +174,9 @@ class ProfileOut(BaseModel):
 class ProfileUpdate(BaseModel):
     name: Optional[str] = None
     birth_date: Optional[date] = None
+    birth_time: Optional[str] = Field(default=None, pattern=r"^(([01]\d|2[0-3]):[0-5]\d)?$")
     birth_weight_g: Optional[float] = None
+    birth_length_cm: Optional[float] = Field(default=None, ge=0, le=100)
     sex: Optional[str] = None
     timezone: Optional[str] = None
 

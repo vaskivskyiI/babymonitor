@@ -51,6 +51,9 @@ so updating in place keeps working - see [Upgrading](#upgrading-from-baby-monito
 - **The entries of a day**: tap the line on Today, or the arrow beside a day on
   *Days*, to correct, delete or add something there. Tap an entry on the line to open
   it, or an empty spot to add something at that time.
+- **Back** in the browser (or the gesture or button of a phone) always goes one
+  step back: it closes what is open on top, then returns to the view and the
+  page before, where you had scrolled to.
 - **Undo** instead of "Are you sure?": after a one-tap entry or deleting one, the
   message at the bottom takes it back.
 - **Light or dark**: follows the device unless you choose otherwise (the moon at
@@ -120,11 +123,14 @@ folder with made-up years: `python scripts/demo_data.py demo` (see the top of
   dated on those days appear by themselves (Christmas and Easter by both church
   calendars). For a party on another day choose the *Yearly occasion* in the
   moment, under *More details*.
-- **Photo book** (📕 on the Story page): a year of life or a calendar year with
-  a cover, the numbers, what was new and a chapter per month, to print or save
-  as PDF. Birthdays, holidays and traditions with photos from two years or more
-  are compared on extra pages at the end (can be switched off). Optionally only favorites. Health notes are left out, and so are
-  moments without a date; videos appear as their preview picture.
+- **Photo book** (📕 on the Story page): a year of life or a calendar year as
+  A4 pages to look through, print or save as PDF: cover, the day of birth, the
+  year in numbers, what was new, and the months with photos in changing
+  layouts, quotes and letters. A tall favorite now and then fills a page. Choose only
+  favorites, another cover photo, and whether the same occasions of earlier
+  years are compared at the end. On a phone it is one column to scroll.
+- **The day of birth**: the line "Born" in the story shows the hour, weight and
+  length (Settings → Baby profile), and adds photos to that day.
 - **Look back** on the Today page: this day one/three/six months or any number
   of years ago. A push at 10:00 brings a photo from this day in earlier years.
 - Deleted moments can be restored for 30 days (Settings → Your data).
@@ -557,7 +563,7 @@ phone remembered.
   or run a quick action from an automation. See
   [Home Assistant custom integration](#home-assistant-custom-integration-hacs)
   below.
-- **Baby profile**: set a birth date (+ name, birth weight, and sex) in
+- **Baby profile**: set a birth date (+ name, hour of birth, weight and length at birth, and sex) in
   Settings. Once set, the dashboard shows the baby's age, and everything on
   the Stats tab is compared against the healthy range for the baby's age on
   each date. Sex only sharpens the WHO growth curves (boy/girl are
@@ -957,7 +963,7 @@ A request is about one child: add `?child_id=` or an `X-Child` header, otherwise
 it is the first one. Times without an offset are in the household's time zone,
 and entries in the future are refused.
 
-- `GET /api/children`, `POST /api/children` `{name, birth_date?, birth_weight_g?, sex?, country?}`, `DELETE /api/children/{id}` (only without records)
+- `GET /api/children`, `POST /api/children` `{name, birth_date?, birth_time?, birth_weight_g?, birth_length_cm?, sex?, country?}`, `DELETE /api/children/{id}` (only without records)
 
 - `GET /api/auth/state`, `POST /api/auth/setup` / `login` / `logout` / `password`, `GET /api/auth/tokens`, `DELETE /api/auth/tokens/{id}`, `POST /api/auth/keys`, `POST /api/auth/calendar`, `GET/POST /api/auth/accounts`, `PUT/DELETE /api/auth/accounts/{id}` - logins; apart from `state`, browser sign-in only, not available to API keys
 - `GET /api/chore-types?include_disabled=` - list chore types (built-in + custom) with field schemas, in display order; also how many entries each has (`records`, `first_at`, `last_at`), whether it fits the age, a suggestion (`hint`) and which buttons are `shown`
@@ -979,7 +985,7 @@ and entries in the future are refused.
 - `PUT /api/chore-types/{key}/next-due` - `{due_at}` overrides the next reminder time for the current cycle only (`null` clears it); reverts once the next event is logged. `GET /api/status` reports `next_due_overridden` and `reminder_enabled` (`next_due` is `null` while a reminder is off)
 - `GET /api/push/config` (VAPID public key), `POST /api/push/subscribe` / `POST /api/push/resubscribe` / `POST /api/push/unsubscribe` / `POST /api/push/state` / `PUT /api/push/preferences` `{endpoint, muted_types?, lang?}` - Web Push device registration and per-device chore choices
 - `POST /api/push/test` `{endpoint, delay_seconds?}` - send a test push now, or after up to 600 s; `POST /api/push/ack` `{sid, nid}` - the service worker's delivery receipt; `GET /api/push/status` - checker health, per-chore schedule (`notify_at`, `state`: scheduled / sent / missed / off, `received`) and the recent delivery log
-- `GET /api/profile` / `PUT /api/profile` (partial updates supported) - baby's name, birth date, birth weight, sex (`"boy"`/`"girl"`/null - selects the WHO growth curves), timezone (auto-synced from the browser; drives age display and day-bucketing)
+- `GET /api/profile` / `PUT /api/profile` (partial updates supported) - baby's name, birth date, hour (`birth_time`, HH:MM), weight and length (`birth_length_cm`) at birth, sex (`"boy"`/`"girl"`/null - selects the WHO growth curves), timezone (auto-synced from the browser; drives age display and day-bucketing)
 - `GET /api/people` / `POST /api/people` / `PUT /api/people/{id}` / `DELETE /api/people/{id}` - manage household members events can be attributed to; deleting one unassigns (not deletes) their past events
 - `POST /api/events` - log an event `{chore_type, timestamp?, data, notes?, person_id?, client_uid?}`; sending the same `client_uid` (32 hex digits, made up by you) again returns the first entry instead of adding another
 - `GET /api/likely-next` - when the next feed and sleep are to be expected by habit; `GET /api/rhythm?months=12` - bedtime (minutes of the day, past 1440 after midnight), waking up, sleep, naps, night wake-ups and feeds by month

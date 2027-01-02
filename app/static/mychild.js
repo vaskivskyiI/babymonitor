@@ -68,6 +68,8 @@ Object.assign(I18N.uk, {
   "From the beginning": "Від початку",
   "Born": "Народження",
   "Before birth": "До народження",
+  "The day you were born": "День твого народження",
+  "Add photos": "Додати фото",
   "Newborn": "Новонароджений період",
   "birthday": "день народження",
   "Show more": "Показати більше",
@@ -426,6 +428,7 @@ function momentCardHtml(m) {
 }
 
 function bindMomentCards(root) {
+  onAll(root, "[data-birth-photo]", openBirthMoment);
   root.querySelectorAll("[data-moment]").forEach((el) => {
     const m = momentById(el.dataset.moment);
     if (!m) return;
@@ -512,6 +515,7 @@ function renderStory() {
   onAll(head, "[data-view]", (b) => {
     mc.view = b.dataset.view;
     setCookie("mc_view", mc.view);
+    went();
     renderStory();
   });
   onAll(head, "[data-kind]", (b) => {
@@ -569,8 +573,13 @@ function highlightText(h) {
 
 // "🍼 Feeding ×212 · 18.4 l" - a month of diary entries in one line
 function trackingLineHtml(tr) {
-  if (!tr) return "";
+  const parts = trackingParts(tr).map(({ ct, text }) => `<span title="${esc(t(ct.label))}">${ct.icon} ${esc(text)}</span>`);
+  return parts.length ? `<div class="chapter-tracking">${parts.join("")}</div>` : "";
+}
+
+function trackingParts(tr) {
   const parts = [];
+  if (!tr) return parts;
   for (const ct of state.knownTypes) {
     const count = tr.counts[ct.key];
     if (!count) continue;
@@ -585,9 +594,9 @@ function trackingLineHtml(tr) {
       const sum = total && tr.sums[`${ct.key}.${total.name}`];
       if (sum) text += total.display === "duration" ? ` · ${Math.round(sum / 60)} ${state.lang === "uk" ? "год" : "h"}` : ` · ${(sum / 1000).toFixed(1)} ${state.lang === "uk" ? "л" : "l"}`;
     }
-    parts.push(`<span title="${esc(t(ct.label))}">${ct.icon} ${esc(text)}</span>`);
+    parts.push({ ct, text });
   }
-  return parts.length ? `<div class="chapter-tracking">${parts.join("")}</div>` : "";
+  return parts;
 }
 
 function chapterTitle(n) {
@@ -597,6 +606,22 @@ function chapterTitle(n) {
 }
 
 const UNDATED = -100000;
+
+// "05:40", "3.35 kg", "51 cm": what is known of it.
+function birthFacts() {
+  const { birth_time: at, birth_weight_g: g, birth_length_cm: cm } = mc.story;
+  const number = (v, digits) => v.toLocaleString(locale(), { maximumFractionDigits: digits });
+  return [at, g && `${number(g / 1000, 2)} ${state.lang === "uk" ? "кг" : "kg"}`, cm && `${number(cm, 1)} ${state.lang === "uk" ? "см" : "cm"}`].filter(Boolean);
+}
+
+// The moment of the birth: the one there is, to add to it, or a new one.
+async function openBirthMoment() {
+  if (!mc.miles || mc.partial) await fetchMoments().catch(failed); // it may be among those still to come
+  const birth = birthIso();
+  const known = mc.moments.find((m) => m.occasion === "birthday" && m.date === birth && m.date_precision === "day");
+  if (known) return openMomentForm(known);
+  openMomentForm(null, { title: t("The day you were born"), occasion: "birthday", date: birth, time: mc.story?.birth_time || state.profile?.birth_time || "", keepDate: true });
+}
 
 function buildChapters() {
   const moments = filteredMoments();
@@ -636,8 +661,7 @@ function buildChapters() {
   moments.forEach((m) => chapterFor(m.date, m.date_precision).items.push({ date: m.date, order: m.time || "", moment: m }));
   highlights.forEach((h) => chapterFor(h.date).items.push({ date: h.date, order: "", highlight: h }));
   if (birth && !filtering) {
-    const w = mc.story.birth_weight_g;
-    chapterFor(birth).items.push({ date: birth, order: "!", born: `${t("Born")}${w ? ` · ${(w / 1000).toFixed(2)} ${state.lang === "uk" ? "кг" : "kg"}` : ""}` });
+    chapterFor(birth).items.push({ date: birth, order: mc.story.birth_time || "!", born: [t("Born"), ...birthFacts()].join(" · ") });
   }
   const dir = mc.oldestFirst ? 1 : -1;
   const list = [...chapters.values()].sort((a, b) => (a.key === UNDATED) - (b.key === UNDATED) || dir * (a.key - b.key)); // undated: always last
@@ -702,7 +726,7 @@ const storyItemHtml = (i) =>
     ? momentCardHtml(i.moment)
     : `<div class="highlight ${i.born ? "born" : ""}"><span class="moment-dot" aria-hidden="true">${i.born ? "👶" : i.highlight.icon}</span><span>${esc(
         i.born || highlightText(i.highlight)
-      )}</span><time>${parseDay(i.date).toLocaleDateString(locale(), { day: "numeric", month: "short" })}</time></div>`;
+      )}${i.born && canEdit() ? ` <button type="button" class="link-btn" data-birth-photo>📷 ${t("Add photos")}</button>` : ""}</span><time>${parseDay(i.date).toLocaleDateString(locale(), { day: "numeric", month: "short" })}</time></div>`;
 
 // ---------- long pages ----------
 // Years of moments are not drawn at once: each part holds its place with its
@@ -988,6 +1012,7 @@ function renderMilestones() {
   onAll(body, "[data-go-settings]", () => showTab("settings"));
   onAll(body, "[data-mview]", (b) => {
     mc.mView = b.dataset.mview;
+    went();
     renderMilestones();
   });
   onAll(body, "[data-cat]", (b) => {
@@ -1152,7 +1177,7 @@ function openMomentForm(moment = null, preset = {}) {
     story: "",
     place: "",
     date: preset.date || (state.tab === "story" && mc.view === "calendar" && mc.day) || todayIso(),
-    time: "",
+    time: preset.time || "",
     date_precision: "day",
     favorite: false,
     person_id: currentPersonId(),
@@ -1164,7 +1189,7 @@ function openMomentForm(moment = null, preset = {}) {
     base: m,
     kind: m.kind,
     dirty: false,
-    dateTouched: !!moment,
+    dateTouched: !!moment || !!preset.keepDate, // else the date of the first photo is taken
     files: draftFiles(m.media),
   };
   const typical = m.catalog_key && typicalByKey()[m.catalog_key];
@@ -1792,6 +1817,5 @@ $("moment-modal-backdrop").addEventListener("click", (e) => {
 window.addEventListener("beforeunload", (e) => {
   if (draft?.dirty) e.preventDefault();
 });
-window.addEventListener("hashchange", () => showTab(location.hash.slice(1) || "dashboard"));
 
 applyStaticTranslations(); // once more, now with the strings above

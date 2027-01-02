@@ -285,6 +285,8 @@ def siblings(db: Session = Depends(get_db)):
             }
         if child.birth_weight_g and not any(x["age"] == 0 for x in growth["weight"]):
             growth["weight"].insert(0, {"age": 0, "value": child.birth_weight_g})
+        if child.birth_length_cm and not any(x["age"] == 0 for x in growth["height"]):
+            growth["height"].insert(0, {"age": 0, "value": child.birth_length_cm})
         reached, photos = {}, []
         for m in db.execute(
             select(Moment)

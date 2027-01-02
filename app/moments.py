@@ -469,7 +469,7 @@ def story(db: Session = Depends(get_db)):
         "moments": db.execute(select(func.count(Moment.id)).where(*shown)).scalar(),
         "files": db.execute(select(func.count(Media.id)).join(Moment, Moment.id == Media.moment_id).where(*shown)).scalar(),
         "birth_date": birth,
-        "birth_weight_g": profile.get("birth_weight_g"),
+        **{k: profile.get(k) for k in ("birth_time", "birth_weight_g", "birth_length_cm")},
         "name": profile.get("name"),
         "today": today,
         "chapters": chapters,

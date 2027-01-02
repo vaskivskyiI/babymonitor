@@ -172,7 +172,7 @@ def _event_key(child_id: int | None, chore_type: str, ts: datetime, data: dict, 
     return child_id, chore_type, as_utc(ts), json.dumps(data, sort_keys=True), notes or ""
 
 
-CHILD_FIELDS = ("name", "birth_date", "birth_weight_g", "sex", "country")
+CHILD_FIELDS = ("name", "birth_date", "birth_time", "birth_weight_g", "birth_length_cm", "sex", "country")
 
 
 def _merge_children(src, db: Session, added: Counter) -> dict[int, int]:

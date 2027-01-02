@@ -236,6 +236,7 @@ function drawYears() {
   });
   onAll(body, "[data-year-add]", (b) => {
     const y = x.years[Number(b.closest("[data-year]").dataset.year)];
+    if (x.key === "birthday" && y.date === birthIso()) return openBirthMoment();
     const date = y.date > todayIso() ? todayIso() : y.date;
     if (x.milestone && x.milestone_year === y.year) openMomentForm(null, { kind: "milestone", catalog_key: x.milestone, date });
     else openMomentForm(null, { kind: "celebration", title: `${inLang(x)} ${y.year}`, occasion: x.key, date });
@@ -257,5 +258,5 @@ function yearColumnHtml(x, y) {
   return `<section class="sib-col" data-year="${i}"><h3>${y.year}</h3>${age ? `<p class="year-age">${esc(age)}</p>` : ""}
     ${photos.length ? `<div class="sib-photos n${photos.length}">${photos.map((p) => tileHtml(p.file, momentTitle(p.moment))).join("")}</div>` : ""}
     ${moments.length ? moments.map((m) => `<button type="button" class="link-btn year-moment" data-open="${m.id}">${momentIcon(m)} ${esc(momentTitle(m) || (m.story || "").slice(0, 60) || t(kindOf(m.kind).label))}</button>`).join("") : `<p class="muted-note">${t("Nothing recorded")}</p>`}
-    ${canEdit() && !(born && x.key === "birthday") ? `<button type="button" class="btn secondary" data-year-add>${t("+ Add")}</button>` : ""}</section>`;
+    ${canEdit() ? `<button type="button" class="btn secondary" data-year-add>${t("+ Add")}</button>` : ""}</section>`;
 }

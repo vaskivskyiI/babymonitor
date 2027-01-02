@@ -102,6 +102,12 @@ def _migrate_add_columns():
                 conn.execute(text("ALTER TABLE media ADD COLUMN health_id INTEGER REFERENCES health_records(id)"))
                 conn.execute(text("CREATE INDEX IF NOT EXISTS ix_media_health_id ON media (health_id)"))
                 conn.commit()
+        if "children" in existing_tables:
+            child_cols = {row[1] for row in conn.execute(text("PRAGMA table_info(children)"))}
+            for name, kind in (("birth_time", "VARCHAR(5)"), ("birth_length_cm", "FLOAT")):
+                if name not in child_cols:
+                    conn.execute(text(f"ALTER TABLE children ADD COLUMN {name} {kind}"))
+                    conn.commit()
         if "custom_chore_types" in existing_tables:
             custom_cols = {row[1] for row in conn.execute(text("PRAGMA table_info(custom_chore_types)"))}
             if "has_start_end" not in custom_cols:
