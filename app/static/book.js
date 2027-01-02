@@ -27,11 +27,20 @@ Object.assign(I18N.uk, {
   "weight": "вага",
   "length": "зріст",
   "Close the book": "Закрити книгу",
+  "of milk": "молока",
+  "diapers": "підгузків",
+  "asleep": "сну",
+  "feeds": "годувань",
+  "of milk pumped": "зцідженого молока",
+  "of water": "води",
+  "baths": "купань",
+  "meals": "прийомів їжі",
+  "{n} whole days": "цілих діб: {n}",
   "{n} pages": "Сторінок: {n}",
   "In the print window choose \"Save as PDF\". Health notes are left out.": "У вікні друку виберіть «Зберегти як PDF». Записи про здоров'я не входять.",
 });
 
-const book = { year: null, favorites: false, cover: 0, compare: true, occasions: [] };
+const book = { year: null, favorites: false, compare: true, occasions: [], totals: new Map() };
 
 // Years of life when the birth date is known, and calendar years.
 function bookYears() {
@@ -59,7 +68,8 @@ function addYears(iso, n) {
 async function openBook() {
   summary.from = document.activeElement;
   try {
-    [book.occasions] = await Promise.all([api("/api/years").catch(() => []), fetchMoments()]); // without a connection: no comparison
+    [book.occasions] = await Promise.all([api("/api/years").catch(() => []), fetchMoments(), loadPicks()]); // without a connection: no comparison
+    book.totals.clear();
   } catch (err) {
     return failed(err);
   }
@@ -67,6 +77,7 @@ async function openBook() {
   if (!years.length) return toast(t("Nothing recorded in this year yet."));
   // the newest year that has something in it
   if (!years.some((y) => y.v === book.year)) book.year = ([...years].reverse().find((y) => y.life != null && bookMoments(y).length) || years[0]).v;
+  await bookTotals();
   renderBook();
   $("print-sheet").classList.add("of-book");
   $("print-sheet").classList.remove("hidden");
@@ -75,11 +86,19 @@ async function openBook() {
   $("book-print").focus({ preventScroll: true });
 }
 
-const bookMoments = (y) =>
+// What was recorded in the year of the book, added up (see totals.js).
+async function bookTotals() {
+  const y = bookYears().find((x) => x.v === book.year);
+  if (!book.totals.has(y.v)) book.totals.set(y.v, await api(`/api/totals?start=${y.from || birthIso()}&end=${y.to}`).catch(() => []));
+}
+
+// `all`: also what was left out by hand
+const bookMoments = (y, all = false) =>
   mc.moments
+    .filter((m) => all || (isPicked(m) && (m.story || !allPhotos(m).length || bookPhotos(m).length)))
     .filter((m) => m.kind !== "health" && m.date_precision !== "unknown" && m.date >= y.from && m.date <= y.to && (!book.favorites || m.favorite))
     .sort((a, b) => ((a.date + (a.time || "")) < (b.date + (b.time || "")) ? -1 : 1));
-const bookPhotos = (m) => m.media.filter((f) => f.thumb_url);
+const bookPhotos = (m) => inBookOrder(allPhotos(m).filter((f) => !picks.hidden.has(f.uid)), picks.photos);
 
 const bookRatio = (f) => Math.min(1.9, Math.max(0.6, f.width && f.height ? f.width / f.height : 1.33));
 
@@ -241,21 +260,44 @@ function bookPages(chapters) {
   return pages;
 }
 
+// The sums that say something at a glance; the other kinds follow as small tiles.
+const BOOK_BIG = [
+  ["feeding", "total_amount_ml", "of milk"],
+  ["diaper", "", "diapers"],
+  ["sleep", "duration_minutes", "asleep"],
+  ["feeding", "", "feeds"],
+  ["feeding", "meals", "meals"],
+  ["pumping", "total_amount_ml", "of milk pumped"],
+  ["bath", "", "baths"],
+  ["water", "amount_ml", "of water"],
+];
+
 function bookFactsRows(y) {
-  const out = [];
+  const all = new Map((book.totals.get(y.v) || []).map((x) => [x.key, x]));
+  const big = BOOK_BIG.map(([key, name, label]) => {
+    const x = all.get(key);
+    const v = name ? x?.sums[name] : x?.count;
+    const field = state.knownTypes.find((ct) => ct.key === key)?.fields.find((f) => f.name === name);
+    return v && { key, text: name ? fmtTotal(field, v) : fmtCount(v), label: t(label), more: name === "duration_minutes" && v > 2880 ? fill("{n} whole days", { n: fmtCount(v / 1440) }) : "" };
+  }).filter(Boolean).slice(0, 6);
+  const shown = new Set(big.map((x) => x.key));
+  const rows = [];
+  if (big.length) rows.push({ html: `<div class="bk-row bk-big">${big.map((x) => `<div><b>${esc(x.text)}</b><span>${esc(x.label)}</span>${x.more ? `<small>${esc(x.more)}</small>` : ""}</div>`).join("")}</div>`, size: Math.ceil(big.length / 2) * 0.25 + 0.06, text: true });
+  const small = [];
   if (y.life != null) { // the totals exist per month of age only
     const sum = { counts: {}, sums: {}, last: {} };
     for (const c of mc.story.chapters.slice(y.life * 12, y.life * 12 + 12)) {
       for (const part of ["counts", "sums"]) for (const [k, v] of Object.entries(c.tracking?.[part] || {})) sum[part][k] = (sum[part][k] || 0) + v;
       Object.assign(sum.last, c.tracking?.last || {});
     }
-    const parts = trackingParts(sum).map(({ ct, text }) => {
-      const [big, more] = text.split(" · ");
-      return `<div><span>${esc(ct.icon)}</span><b>${esc(big)}</b><small>${esc(t(ct.label))}${more ? `<br>${esc(more)}` : ""}</small></div>`;
-    });
-    if (parts.length) out.push({ title: t("The year in numbers"), rows: [{ html: `<div class="bk-row bk-numbers">${parts.join("")}</div>`, size: Math.ceil(parts.length / 4) * 0.34, text: true }] });
-  }
-  return out;
+    for (const { ct, text } of trackingParts(sum)) {
+      if (shown.has(ct.key)) continue;
+      const [main, more] = text.split(" · ");
+      small.push(`<div><span>${esc(ct.icon)}</span><b>${esc(main)}</b><small>${esc(t(ct.label))}${more ? `<br>${esc(more)}` : ""}</small></div>`);
+    }
+  } else for (const ct of state.knownTypes) if (all.has(ct.key) && !shown.has(ct.key)) small.push(`<div><span>${esc(ct.icon)}</span><b>×${fmtCount(all.get(ct.key).count)}</b><small>${esc(t(ct.label))}</small></div>`);
+  if (small.length) rows.push({ html: `<div class="bk-row bk-numbers">${small.join("")}</div>`, size: Math.ceil(small.length / 4) * 0.34, text: true });
+  return rows.length ? [{ title: t("The year in numbers"), rows }] : [];
 }
 
 function bookNewRows(milestones) {
@@ -302,7 +344,7 @@ function bookCompared(y) {
       const years = x.years
         .filter((z) => z.date <= y.to)
         .map((z) => {
-          const moments = z.moments.map(momentById).filter((m) => m && (x.idea || !series.has(m.occasion)) && (!book.favorites || m.favorite) && bookPhotos(m).length);
+          const moments = z.moments.map(momentById).filter((m) => m && isPicked(m) && (x.idea || !series.has(m.occasion)) && (!book.favorites || m.favorite) && bookPhotos(m).length);
           const best = x.idea ? moments[0] : [...moments].sort((a, b) => b.favorite - a.favorite)[0];
           return best && { ...z, photo: bookPhotos(best).find((f) => f.kind === "image") || bookPhotos(best)[0] };
         })
@@ -330,15 +372,9 @@ function bookPageHtml(p, n) {
   return `<section class="bk-page ${kind} ${p.photos || p.whole || p.birth ? "" : "bk-words-only"}"><div class="bk-in">${inner}</div><footer><span>${esc(p.running)}</span><span>${n}</span></footer></section>`;
 }
 
-function renderBook() {
-  const years = bookYears();
-  const y = years.find((x) => x.v === book.year);
-  const moments = bookMoments(y);
+// By month of age, or by month of a calendar year.
+function bookChapters(y, moments) {
   const birth = birthIso();
-  const name = mc.story.name || "";
-  // cover candidates: favorites first
-  const covers = [...moments].sort((a, b) => b.favorite - a.favorite).flatMap((m) => bookPhotos(m).filter((f) => f.kind === "image"));
-  const cover = covers.length ? covers[book.cover % covers.length] : null;
   const chapters = new Map();
   for (const m of moments) {
     let key, title;
@@ -351,6 +387,21 @@ function renderBook() {
     chapters.get(key).items.push(m);
   }
   const ordered = [...chapters].sort((a, b) => (a[0] === "z") - (b[0] === "z")).map(([, c]) => c);
+  for (const c of ordered) c.items = inBookOrder(c.items, picks.moments);
+  return ordered;
+}
+
+function renderBook() {
+  const years = bookYears();
+  const y = years.find((x) => x.v === book.year);
+  const moments = bookMoments(y);
+  const birth = birthIso();
+  const name = mc.story.name || "";
+  // cover candidates: favorites first
+  const covers = [...moments].sort((a, b) => b.favorite - a.favorite).flatMap((m) => bookPhotos(m).filter((f) => f.kind === "image"));
+  const at = Math.max(0, covers.findIndex((f) => f.uid === picks.covers[y.v]));
+  const cover = covers[at] || null;
+  const ordered = bookChapters(y, moments);
   const compared = bookCompared(y);
   const milestones = moments.filter((m) => m.kind === "milestone");
   const range = `${hDay(y.from || birth)} – ${hDay(y.to < todayIso() ? y.to : todayIso())}`;
@@ -367,6 +418,7 @@ function renderBook() {
       <label class="switch-label"><input type="checkbox" id="book-fav" ${book.favorites ? "checked" : ""}> ♥ ${t("Only favorites")}</label>
       ${compared.length ? `<label class="switch-label"><input type="checkbox" id="book-compare" ${book.compare ? "checked" : ""}> ${t("Year by year pages")}</label>` : ""}
       ${covers.length > 1 ? `<button type="button" class="btn secondary" id="book-cover">${t("Other cover photo")}</button>` : ""}
+      ${canEdit() && bookMoments(y, true).length ? `<button type="button" class="btn secondary" id="book-choose">${t("Choose photos")}</button>` : ""}
       <button type="button" class="btn" id="book-print">${t("Print or save as PDF")}</button>
       <button type="button" class="icon-btn sheet-quit" aria-label="${t("Close the book")}" title="${t("Close the book")}">${icon("close")}</button>
       <small>${fill("{n} pages", { n: pages.length + 1 })} · ${t('In the print window choose "Save as PDF". Health notes are left out.')}</small></div>
@@ -376,15 +428,21 @@ function renderBook() {
       ${pages.map((p, i) => bookPageHtml(p, i + 2)).join("")}
       ${moments.length ? "" : `<p class="bk-empty">${t("Nothing recorded in this year yet.")}</p>`}
     </article>`;
-  const again = (id, change) => (e) => {
+  const again = (id, change) => async (e) => {
     change(e);
+    await bookTotals();
+    if (!$("print-sheet").classList.contains("of-book")) return; // closed meanwhile
     renderBook();
     $(id)?.focus({ preventScroll: true });
   };
-  $("book-year").onchange = again("book-year", (e) => ((book.year = e.target.value), (book.cover = 0)));
-  $("book-fav").onchange = again("book-fav", (e) => ((book.favorites = e.target.checked), (book.cover = 0)));
+  $("book-year").onchange = again("book-year", (e) => (book.year = e.target.value));
+  $("book-fav").onchange = again("book-fav", (e) => (book.favorites = e.target.checked));
   if ($("book-compare")) $("book-compare").onchange = again("book-compare", (e) => (book.compare = e.target.checked));
-  if ($("book-cover")) $("book-cover").onclick = again("book-cover", () => book.cover++);
+  if ($("book-cover")) $("book-cover").onclick = again("book-cover", () => {
+    picks.covers[y.v] = covers[(at + 1) % covers.length].uid;
+    if (canEdit()) savePicks();
+  });
+  if ($("book-choose")) $("book-choose").onclick = openPicker;
   box.querySelector(".sheet-quit").onclick = closeSummary;
   $("book-print").onclick = printBook;
 }

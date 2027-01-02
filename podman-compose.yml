@@ -11,5 +11,8 @@ services:
       - "8000:8000"
     volumes:
       - ./data:/data
+      # Nightly backups on another disk (also uncomment BACKUP_DIR below)
+      #- /mnt/otherdisk/mychild:/backups
     environment:
       - DB_PATH=/data/babymonitor.db
+      #- BACKUP_DIR=/backups

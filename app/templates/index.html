@@ -101,6 +101,7 @@ document.documentElement.dataset.theme = (() => {
   </nav>
 
   <section id="tab-dashboard" class="tab-panel active">
+    <div id="backup-warning"></div>
     <div id="baby-info-bar" class="hero"></div>
     <div class="home">
       <div id="ribbon" class="ribbon"></div>
@@ -322,6 +323,7 @@ document.documentElement.dataset.theme = (() => {
 <div id="lightbox" class="lightbox hidden" role="dialog" aria-modal="true" aria-label="Photo"></div>
 
 <div id="print-sheet" class="print-sheet hidden" role="dialog" aria-modal="true"></div>
+<div id="book-pick" class="print-sheet hidden" role="dialog" aria-modal="true"></div>
 
 <div id="action-toast" class="toast action-toast hidden" role="status"></div>
 <div id="toast" class="toast hidden"></div>
@@ -347,6 +349,9 @@ document.documentElement.dataset.theme = (() => {
 <script src="/static/nav.js?v={{ asset_version }}"></script>
 <script src="/static/totals.js?v={{ asset_version }}"></script>
 <script src="/static/restore.js?v={{ asset_version }}"></script>
+<script src="/static/nightly.js?v={{ asset_version }}"></script>
+<script src="/static/bookpick.js?v={{ asset_version }}"></script>
+<script src="/static/swipe.js?v={{ asset_version }}"></script>
 <script src="/static/account.js?v={{ asset_version }}"></script>
 </body>
 </html>

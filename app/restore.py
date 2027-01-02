@@ -197,15 +197,15 @@ def clean_up() -> None:
                 shutil.rmtree(_folder(state), ignore_errors=True)
 
 
-def _prepare(path: str, workdir: str) -> dict:
-    """Unpack and check an upload. Nothing in use is touched."""
+def _prepare(path: str, workdir: str, pools: tuple[str, ...] = (MEDIA_DIR,), made: str | None = None) -> dict:
+    """Unpack and check a backup. Nothing in use is touched. `pools`: where
+    files that are not in it may still be found."""
     state, folder = _begin()
     files = os.path.join(folder, "files")
     zf = None
     try:
         zf, db_file = open_upload(path, workdir)
         db = os.path.join(folder, DB_NAME)
-        made = None
         if zf:
             members = [m for m in zf.infolist() if MEDIA_NAME_RE.match(m.filename)]
             if sum(m.file_size for m in members) + SPARE_BYTES > shutil.disk_usage(MEDIA_DIR).free:
@@ -232,9 +232,11 @@ def _prepare(path: str, workdir: str) -> dict:
             # a plain database, or a zip that lost a file: what is still here helps
             known, _ = _uids(conn)
             have = set(os.listdir(files))
-            for name in _media_names(MEDIA_DIR):
-                if name not in have and name.split(".")[0] in known:
-                    _link(os.path.join(MEDIA_DIR, name), os.path.join(files, name))
+            for pool in pools:
+                for name in _media_names(pool):
+                    if name not in have and name.split(".")[0] in known:
+                        _link(os.path.join(pool, name), os.path.join(files, name))
+                        have.add(name)
             vapid = "settings" in _tables(conn) and conn.execute("SELECT 1 FROM settings WHERE key LIKE 'vapid%'").fetchone()
             contents = _contents(conn, files)
         finally:
@@ -365,7 +367,7 @@ def _apply(state: str) -> dict:
 
 def _one_at_a_time(work, *args):
     if not _busy.acquire(blocking=False):
-        raise HTTPException(409, "Another restore is still running")
+        raise HTTPException(409, "A backup or restore is running. Try again in a moment.")
     try:
         return work(*args)
     finally:

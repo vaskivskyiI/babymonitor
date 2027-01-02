@@ -8,11 +8,11 @@ import re
 from collections import defaultdict
 from datetime import date, datetime, timedelta, timezone
 from datetime import date as date_type  # the models below have a field called `date`
-from typing import Optional
+from typing import Annotated, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, StringConstraints
 from sqlalchemy import func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -337,6 +337,34 @@ def hide_milestone(key: str, body: HiddenIn, db: Session = Depends(get_db)):
         raise HTTPException(404, "Unknown milestone")
     keys = [k for k in _hidden(db) if k != key] + ([key] if body.hidden else [])
     _set_setting(db, child_key(db, HIDDEN_KEY), {"keys": keys})
+    db.commit()
+    return {"ok": True}
+
+
+# ---------- the photo book ----------
+
+Uid = Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{32}$")]
+BookKey = Annotated[str, StringConstraints(pattern=r"^(life-)?\d{1,4}$")]
+
+
+class BookIn(BaseModel):
+    """What was decided by hand; everything else is in by date."""
+
+    hidden: list[Uid] = Field(default=[], max_length=50000)  # photos and whole moments left out
+    moments: list[Uid] = Field(default=[], max_length=50000)  # in this order, where it was changed
+    photos: list[Uid] = Field(default=[], max_length=50000)  # the same within a moment
+    covers: dict[BookKey, Uid] = {}  # year of the book -> photo
+
+
+@router.get("/book")
+def book(db: Session = Depends(get_db)):
+    s = find_setting(db, child_key(db, "book"))
+    return BookIn(**(s.value if s else {}))
+
+
+@router.put("/book")
+def change_book(body: BookIn, db: Session = Depends(get_db)):
+    _set_setting(db, child_key(db, "book"), body.model_dump())
     db.commit()
     return {"ok": True}
 

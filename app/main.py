@@ -27,6 +27,7 @@ from app.health import router as health_router
 from app.merge_kinds import router as merge_kinds_router
 from app.products_api import router as products_router
 from app.looking_back import router as looking_back_router
+from app import nightly
 from app.restore import clean_up
 from app.restore import router as restore_router
 from app.totals import router as totals_router
@@ -60,6 +61,7 @@ app.include_router(traditions_router)
 app.include_router(backup_router)
 app.include_router(restore_router)
 app.include_router(totals_router)
+app.include_router(nightly.router)
 app.mount("/static", StaticFiles(directory="app/static"), name="static")
 templates = Jinja2Templates(directory="app/templates")
 
@@ -155,6 +157,7 @@ async def on_startup():
     # keep a reference so the loop isn't garbage-collected
     app.state.reminder_task = asyncio.create_task(reminder_loop())
     app.state.purge_task = asyncio.create_task(_purge_loop())
+    app.state.nightly_task = asyncio.create_task(nightly.loop())
 
 
 @app.get("/", response_class=HTMLResponse)

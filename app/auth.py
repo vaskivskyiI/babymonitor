@@ -61,7 +61,8 @@ SAFE_METHODS = {"GET", "HEAD", "OPTIONS"}
 # the only things a viewer may change: their own sign-in and notifications
 VIEWER_WRITES = ("/api/auth/", "/api/push/")
 # (method or None for any, path)
-ADMIN_ONLY = {(None, "/api/backup"), (None, "/api/import"), (None, "/api/restore")}
+ADMIN_ONLY = {(None, "/api/backup"), (None, "/api/import"), (None, "/api/restore"), (None, "/api/nightly")}
+ADMIN_PREFIXES = ("/api/restore/", "/api/nightly/")
 
 
 @dataclass(frozen=True)
@@ -205,7 +206,7 @@ class AuthMiddleware:
         elif identity is None:
             problem = (401, "Please sign in")
         elif (
-            (None, path.rstrip("/")) in ADMIN_ONLY or path.startswith("/api/restore/")
+            (None, path.rstrip("/")) in ADMIN_ONLY or path.startswith(ADMIN_PREFIXES)
         ) and identity.role != "admin":
             problem = (403, "Only an admin can do this")
         elif writes and identity.role == "viewer" and not path.startswith(VIEWER_WRITES):

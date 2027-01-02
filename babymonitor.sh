@@ -41,6 +41,11 @@ if [[ "$1" == "update" ]] && [[ -d "$REPO_PATH/.git" ]]; then
   git -C "$REPO_PATH" pull
 fi
 
+if [[ -n "$BACKUP_DIR" ]] && [[ ! -d "$BACKUP_DIR" ]]; then
+  echo "❌ BACKUP_DIR $BACKUP_DIR does not exist. Is its disk connected? Create the folder on it, or remove the setting."
+  exit 1
+fi
+
 # Create persistent directory
 mkdir -p "$DATA_DIR"
 
@@ -76,6 +81,7 @@ podman run -d \
   ${VAPID_SUBJECT:+-e VAPID_SUBJECT="$VAPID_SUBJECT"} \
   ${MAX_UPLOAD_MB:+-e MAX_UPLOAD_MB="$MAX_UPLOAD_MB"} \
   -v "$DATA_DIR:/data:Z" \
+  ${BACKUP_DIR:+-e BACKUP_DIR=/backups -v "$BACKUP_DIR:/backups:Z"} \
   -v /etc/localtime:/etc/localtime:ro \
   "$IMAGE"
 
@@ -84,6 +90,7 @@ echo "✅ MyChild is running at: http://localhost:$APP_PORT"
 echo ""
 echo "💾 Persistent folder"
 echo "   Data: $DATA_DIR"
+echo "   Nightly backups: ${BACKUP_DIR:-$DATA_DIR/backups}"
 echo ""
 echo "🔧 Useful commands"
 echo "   podman logs -f babymonitor"

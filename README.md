@@ -25,7 +25,11 @@ so updating in place keeps working - see [Upgrading](#upgrading-from-baby-monito
   backups.
 - **Tap a card** on Today to open the statistics of its kind; the pencil beside
   the time corrects the last entry. The statistics begin with **All together**:
-  all diapers, pees, poops, liters of milk and hours asleep since the start.
+  all diapers, pees, poops, liters of milk and hours asleep since the start, or
+  for this month, last month, the last 30 days, this year or any year of life,
+  each compared with the same length of time before it.
+- **On a phone, pull a card to the left** to edit or delete its last entry
+  (deleting can be undone).
 - **Arrange this page** (below the cards on Today): drag the cards into your
   order and switch off the ones you don't need. Everybody does this for
   themselves, per device and per child; reminders still come.
@@ -132,6 +136,8 @@ folder with made-up years: `python scripts/demo_data.py demo` (see the top of
   layouts, quotes and letters. A tall favorite now and then fills a page. Choose only
   favorites, another cover photo, and whether the same occasions of earlier
   years are compared at the end. On a phone it is one column to scroll.
+  **Choose photos** leaves out single photos or whole moments and changes their
+  order within a month; the choice is saved for everybody.
 - **The day of birth**: the line "Born" in the story shows the hour, weight and
   length (Settings → Baby profile), and adds photos to that day.
 - **Look back** on the Today page: this day one/three/six months or any number
@@ -303,6 +309,16 @@ Settings → **Your data**:
   videos. *Include logins, devices and keys* adds the accounts, API keys, push
   registrations and Immich connections, to move a whole server; keep such a
   file private. Without it they are left out.
+- **Every night** the server makes a backup by itself (at 3:00, the last 7 are
+  kept; both can be changed, and *Back up now* makes one at once). Each is a
+  copy of the whole database, logins included, checked before it counts; photos
+  and videos are stored only once for all of them. If one fails, admins see it
+  on the Today page and get a push. *Kept backups → Restore…* goes back to one.
+  They are in `data/backups`, on the same disk: that helps after a mistake, not
+  when the disk breaks. To put them on another disk, set `BACKUP_DIR` in
+  `babymonitor.env` (a folder on that disk), or with compose uncomment the two
+  lines in `podman-compose.yml`. If that disk is missing, the backup fails and
+  says so instead of filling the first one.
 - **Restore from a backup** puts everything back exactly as it is in the file (a
   zip, or a plain `babymonitor.db` from any version). The file is first unpacked
   and every checksum compared, and you see what is in it beside what is here;
@@ -1036,7 +1052,11 @@ Interactive OpenAPI docs are available at `/docs` (after signing in).
 | POST | `/api/restore` | Unpack and check a backup (raw body, `X-Filename` header); answers with its `id` and contents |
 | POST / DELETE | `/api/restore/{id}` | Replace everything by it / discard it |
 | GET | `/api/restore` | The states kept from before earlier restores |
-| GET | `/api/totals` | Everything recorded so far, added up per kind |
+| GET | `/api/totals` | Everything recorded so far, added up per kind; `?start=2026-01-01&end=2026-01-31` for a time |
+| GET / PUT | `/api/nightly` | The nightly backups: settings, state and kept copies |
+| POST | `/api/nightly/run` | Make one now |
+| POST | `/api/nightly/{name}/prepare` | Check a kept copy; answers like `POST /api/restore` |
+| GET / PUT | `/api/book` | What was left out of the photo book, and its order |
 
 ### Immich
 

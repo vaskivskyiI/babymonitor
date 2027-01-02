@@ -12,6 +12,7 @@ Object.assign(I18N.uk, {
   "In the backup": "У копії",
   "Here now": "Зараз тут",
   "Made": "Створено",
+  "A backup or restore is running. Try again in a moment.": "Саме створюється чи відновлюється копія. Спробуйте за мить.",
   "Diary entries": "Записи щоденника",
   "Last entry on": "Останній запис",
   "Photos and videos": "Фото й відео",
@@ -38,6 +39,7 @@ const backupHtml = () => `
   <div class="row"><a class="btn secondary" id="backup-link" href="/api/backup" download>${t("Download everything")}</a></div>
   <label class="data-logins"><input type="checkbox" id="backup-logins"> <span>${t("Include logins, devices and keys")}<small>${t("For moving the whole server. Keep that file private: it opens the accounts.")}</small></span></label>
   <div class="push-note">${t("One zip with the database and every photo and video. Keep a copy somewhere other than this server.")}</div>
+  <div id="nightly-box"></div>
   <h4 class="data-head">${t("Restore")}</h4>
   <div class="row"><button type="button" class="btn secondary" id="restore-btn">${t("Restore from a backup…")}</button><input type="file" id="restore-input" accept=".zip,.db,.bak" hidden></div>
   <div class="push-note">${t("Puts everything back exactly as it is in the backup. First you see what is in the file, and you can go back afterwards.")}</div>
@@ -70,7 +72,7 @@ async function chooseBackup(file) {
   const button = $("restore-btn");
   button.disabled = true;
   box.innerHTML = `<div class="restore-going"><span>${t("Uploading…")}</span><progress max="1" value="0"></progress></div>`;
-  let found, here;
+  let found;
   try {
     found = await uploadBackup(file, (share) => {
       const bar = box.querySelector("progress");
@@ -79,7 +81,7 @@ async function chooseBackup(file) {
       bar.removeAttribute("value"); // how long the check takes is not known
       box.querySelector("span").textContent = t("Checking every file…");
     });
-    here = await api("/api/data-summary");
+    await askRestore(found);
   } catch (err) {
     box.innerHTML = "";
     return failed(err);
@@ -87,6 +89,12 @@ async function chooseBackup(file) {
     button.disabled = false;
     $("restore-input").value = "";
   }
+}
+
+// What is in it beside what is here, and whether to go on.
+async function askRestore(found) {
+  const box = $("restore-box");
+  const here = await api("/api/data-summary");
   const c = found.contents;
   const rows = [
     ["Child", c.children.join(", ") || "–", state.children.map((x) => x.name).filter(Boolean).join(", ") || "–"],
@@ -157,6 +165,7 @@ function bindBackup() {
   $("restore-btn").onclick = () => $("restore-input").click();
   $("restore-input").onchange = (e) => e.target.files[0] && chooseBackup(e.target.files[0]);
   loadEarlierStates();
+  loadNightly();
 }
 
 if (sessionStorage.getItem(RESTORED_KEY)) {

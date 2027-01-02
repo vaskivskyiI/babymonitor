@@ -673,3 +673,62 @@ a.btn { display: inline-flex; align-items: center; justify-content: center; }
 .restore-warn { color: var(--danger); }
 #restore-earlier .row { flex: 0 0 auto; flex-wrap: nowrap; align-items: center; margin: 0; }
 @media (max-width: 560px) { #restore-earlier .deleted-row { flex-wrap: wrap; } }
+
+/* ---------- nightly backups ---------- */
+.nightly-set { align-items: center; gap: 0.5rem 0.9rem; flex-wrap: wrap; }
+.nightly-set.hidden { display: none; }
+.nightly-set label { display: flex; align-items: center; gap: 0.5rem; margin: 0; }
+.nightly-set select { width: auto; }
+#nightly-box .push-note { overflow-wrap: anywhere; }
+#nightly-copies .deleted-row small { display: block; color: var(--muted); }
+.backup-warning { display: flex; align-items: center; justify-content: space-between; gap: 0.8rem; width: 100%; margin-bottom: 0.8rem; padding: 0.7rem 0.9rem; border: 1px solid color-mix(in srgb, var(--danger) 45%, transparent); border-radius: var(--radius); background: color-mix(in srgb, var(--danger) 8%, var(--surface)); color: var(--text); font: inherit; text-align: left; cursor: pointer; }
+.backup-warning small { display: block; color: var(--muted); overflow-wrap: anywhere; }
+.backup-warning > span:last-child { flex: none; font-weight: 600; }
+
+/* ---------- totals of a period ---------- */
+.totals-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.4rem 1rem; margin: 1.1rem 0 0.6rem; }
+.totals-head .totals-title { margin: 0; }
+.totals-head select { width: auto; max-width: 100%; }
+.total-row em { font-style: normal; font-weight: 700; color: var(--text); }
+
+/* ---------- a card pulled to the left ---------- */
+#cards [data-card] { position: relative; overflow: hidden; touch-action: pan-y; }
+.card-swipe { position: absolute; z-index: 1; inset: 0 0 0 auto; display: flex; transform: translateX(100%); transition: transform 0.18s ease-out; }
+.card-swipe button { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 0.3rem; width: 84px; padding: 0 0.3rem; border: 0; background: var(--primary); color: var(--on-primary); font: inherit; font-size: 0.82rem; font-weight: 600; cursor: pointer; }
+.card-swipe .danger { background: var(--danger); color: var(--surface); }
+
+/* ---------- the photo book: sums in large figures ---------- */
+.bk-big { flex: none; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: calc(var(--u) * 2.4) calc(var(--u) * 4); padding: calc(var(--u) * 1) 0 calc(var(--u) * 2.5); }
+.bk-big div { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 calc(var(--u) * 1.2); min-height: calc(var(--u) * 9); padding-bottom: calc(var(--u) * 1.2); border-bottom: calc(var(--u) * 0.15) solid color-mix(in srgb, var(--gold) 45%, transparent); line-height: 1.15; }
+.bk-big b { font-family: var(--book); font-size: calc(var(--u) * 5.6); font-weight: 600; letter-spacing: -0.01em; white-space: nowrap; }
+.bk-big span { font-family: var(--book); font-size: calc(var(--u) * 2.5); font-style: italic; }
+.bk-big small { flex-basis: 100%; color: var(--soft); font-size: calc(var(--u) * 1.4); }
+
+/* ---------- the photo book: choosing ---------- */
+.pick-bar { justify-content: flex-start; }
+.pick-bar #pick-count { color: var(--muted); }
+.pick-bar .sheet-quit { box-shadow: none; }
+.pick-body { max-width: 1100px; margin: 0 auto; padding: 0.8rem 1rem 3rem; }
+.pick-body h3 { margin: 1.4rem 0 0.6rem; font-family: var(--book); font-size: 1.3rem; }
+.pick-moment { margin-bottom: 0.7rem; padding: 0.7rem; border-radius: var(--radius); background: var(--surface); box-shadow: var(--shadow-sm); content-visibility: auto; contain-intrinsic-size: auto 260px; }
+.pick-moment header { display: flex; align-items: center; gap: 0.3rem; }
+.pick-moment header label { flex: 1 1 auto; min-width: 0; display: flex; align-items: center; gap: 0.7rem; cursor: pointer; }
+.pick-moment header input { flex: none; width: 22px; height: 22px; margin: 0; }
+.pick-moment header span { min-width: 0; overflow-wrap: anywhere; }
+.pick-moment small { display: block; color: var(--muted); }
+.pick-moment :is([data-move-moment], [data-move-photo]) { min-width: 44px; min-height: 40px; border: 0; border-radius: 10px; background: none; color: inherit; font: inherit; font-size: 1.1rem; cursor: pointer; }
+.pick-moment button:disabled { opacity: 0.25; cursor: default; }
+.pick-photos { display: grid; grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)); gap: 0.6rem; margin-top: 0.6rem; }
+.pick-photo > div { display: flex; justify-content: space-between; }
+.pick-tap { position: relative; display: block; width: 100%; padding: 0; border: 0; border-radius: 12px; overflow: hidden; background: var(--border); cursor: pointer; }
+.pick-tap img { display: block; width: 100%; aspect-ratio: 1; object-fit: cover; }
+.pick-tap i { position: absolute; right: 6px; top: 6px; display: grid; place-items: center; width: 26px; height: 26px; border: 2px solid #fff; border-radius: 50%; background: var(--primary); color: #fff; font-style: normal; font-weight: 700; font-size: 0.85rem; box-shadow: 0 1px 4px rgb(0 0 0 / 0.35); }
+.pick-photo.out .pick-tap i { background: rgb(0 0 0 / 0.25); }
+.pick-photo.out img, .pick-moment.out .pick-photos { opacity: 0.35; filter: grayscale(0.8); }
+@media (max-width: 700px) {
+  .pick-bar { flex-wrap: wrap; gap: 0.5rem 0.7rem; padding-right: 1rem; }
+  .pick-bar #pick-count { flex: 1 1 auto; }
+  .pick-bar .sheet-quit { order: 0; position: static; background: var(--primary); }
+  .pick-bar #pick-reset { order: 1; flex: 1 1 100%; }
+}
+@media screen and (max-width: 700px) { .bk-big b { font-size: calc(var(--u) * 4.6); } }

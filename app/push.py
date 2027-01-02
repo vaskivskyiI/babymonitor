@@ -65,7 +65,7 @@ from app.children import _photo_uid, all_children, as_child, current_child
 from app.db import SessionLocal, get_db
 from app import habits, looking_back
 from app.health import due_reminders
-from app.models import PushSubscription, Setting, as_utc
+from app.models import Account, AuthToken, PushSubscription, Setting, as_utc
 from app.schemas import PushAck, PushEndpoint, PushPreferences, PushResubscribe, PushSubscribe, PushTest
 
 log = logging.getLogger("babymonitor.push")
@@ -472,6 +472,21 @@ def _deliver(db: Session, reminder: Reminder, now: datetime) -> None:
         _set_setting(db, marker_key, {"due_at": due, "sent": sent})
         db.commit()
         _record(kind if outcome == "ok" else "error", reminder.mute, sub.id, detail or f"due {due}")
+
+
+def tell_admins(tag: str, text: Callable[[str], tuple[str, str]], url: str) -> None:
+    """Something about the server itself, once, to the devices of admins."""
+    with SessionLocal() as db:
+        subs = db.execute(
+            select(PushSubscription)
+            .join(AuthToken, AuthToken.id == PushSubscription.token_id)
+            .join(Account, Account.id == AuthToken.account_id)
+            .where(Account.role == "admin")
+        ).scalars().all()
+        for sub in subs:
+            title, body = text(sub.lang)
+            outcome, detail = _send(sub, {"title": title, "body": body, "tag": tag, "url": url})
+            _record("sent" if outcome == "ok" else "error", tag, sub.id, detail)
 
 
 async def reminder_loop() -> None:

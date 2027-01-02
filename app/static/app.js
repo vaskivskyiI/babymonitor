@@ -969,6 +969,7 @@ async function loadDashboard() {
 }
 
 function renderDashboard(statuses, profile) {
+  checkBackups();
   state.profile = profile;
   state.statuses = statuses;
   renderBabyInfoBar(profile, statuses);
