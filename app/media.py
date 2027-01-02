@@ -226,7 +226,7 @@ async def upload(request: Request, db: Session = Depends(get_db)):
         return await run_in_threadpool(finish)
     except IntegrityError:  # arrived twice at the same moment; the files are the same
         db.rollback()
-        return media_out(_get(uid, db))
+        return media_out(get_media(uid, db))
     except BaseException:
         delete_files(m)
         raise
@@ -265,7 +265,7 @@ def _find(uid: str, db: Session) -> Media | None:
     return db.execute(select(Media).where(Media.uid == uid)).scalars().first()
 
 
-def _get(uid: str, db: Session) -> Media:
+def get_media(uid: str, db: Session) -> Media:
     m = _find(uid, db) if UID_RE.match(uid) else None
     if m is None:
         raise HTTPException(404, "File not found")
@@ -276,7 +276,7 @@ def _get(uid: str, db: Session) -> Media:
 async def upload_poster(uid: str, request: Request, db: Session = Depends(get_db)):
     """A still for a video, grabbed by the browser that uploads it (the server
     has no video decoder)."""
-    m = _get(uid, db)
+    m = get_media(uid, db)
     if m.kind != "video":
         raise HTTPException(400, "Only videos take a poster")
     tmp = os.path.join(MEDIA_DIR, f"{uid}.{new_uid()}.part")
@@ -302,7 +302,7 @@ async def upload_poster(uid: str, request: Request, db: Session = Depends(get_db
 def discard(uid: str, db: Session = Depends(get_db)):
     """Drop an upload that was never saved with a moment or health record.
     Anything attached is removed by editing that entry instead."""
-    m = _get(uid, db)
+    m = get_media(uid, db)
     if m.moment_id is not None or m.health_id is not None:
         raise HTTPException(409, "This file belongs to a saved entry")
     db.delete(m)
@@ -351,7 +351,7 @@ def _file_slice(path: str, start: int, end: int):
 def original(uid: str, request: Request, download: bool = False, db: Session = Depends(get_db)) -> Response:
     """The untouched original. Supports byte ranges: Safari refuses to play a
     video without them, and everyone needs them for seeking."""
-    m = _get(uid, db)
+    m = get_media(uid, db)
     if m.immich_id:
         from app import immich  # it builds on this module
 
@@ -377,12 +377,12 @@ def original(uid: str, request: Request, download: bool = False, db: Session = D
 @router.get("/{uid}/info")
 def info(uid: str, db: Session = Depends(get_db)) -> dict:
     """Has this upload arrived?"""
-    return media_out(_get(uid, db))
+    return media_out(get_media(uid, db))
 
 
 @router.get("/{uid}/thumb")
 def thumb(uid: str, db: Session = Depends(get_db)):
-    path = thumb_path(_get(uid, db).uid)
+    path = thumb_path(get_media(uid, db).uid)
     if not os.path.exists(path):
         raise HTTPException(404, "No preview")
     return FileResponse(path, media_type="image/jpeg", headers=HEADERS)
@@ -390,7 +390,7 @@ def thumb(uid: str, db: Session = Depends(get_db)):
 
 @router.get("/{uid}/view")
 def view(uid: str, db: Session = Depends(get_db)):
-    path = view_path(_get(uid, db).uid)
+    path = view_path(get_media(uid, db).uid)
     if not os.path.exists(path):
         raise HTTPException(404, "No preview")
     return FileResponse(path, media_type="image/jpeg", headers=HEADERS)

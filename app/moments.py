@@ -167,6 +167,8 @@ def list_moments(
     since: date | None = None,
     until: date | None = None,
     deleted: bool = Query(False, description="the recently deleted ones instead"),
+    limit: int | None = Query(None, ge=1, description="only the newest ones"),
+    oldest: bool = Query(False, description="with a limit: the oldest ones instead"),
     db: Session = Depends(get_db),
 ):
     stmt = select(*Moment.__table__.c).where(
@@ -179,7 +181,10 @@ def list_moments(
         stmt = stmt.where(Moment.date >= since)
     if until:
         stmt = stmt.where(Moment.date <= until)
-    rows = db.execute(stmt.order_by(Moment.date.desc(), Moment.time.desc(), Moment.id.desc())).all()
+    order = (Moment.date, Moment.time, Moment.id)
+    rows = db.execute(stmt.order_by(*(x if oldest and limit else x.desc() for x in order)).limit(limit)).all()
+    if oldest and limit:
+        rows.reverse()
     # straight to JSON: there can be thousands, and nothing in them needs converting
     return JSONResponse(_outs(db, rows))
 
@@ -458,7 +463,11 @@ def story(db: Session = Depends(get_db)):
                 }
             )
     profile = _get_profile_dict(db)
+    shown = (Moment.child_id == current_child(db).id, Moment.deleted_at.is_(None))
     return {
+        # the page shows the first moments before it has all of them
+        "moments": db.execute(select(func.count(Moment.id)).where(*shown)).scalar(),
+        "files": db.execute(select(func.count(Media.id)).join(Moment, Moment.id == Media.moment_id).where(*shown)).scalar(),
         "birth_date": birth,
         "birth_weight_g": profile.get("birth_weight_g"),
         "name": profile.get("name"),

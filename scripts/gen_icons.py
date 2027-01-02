@@ -3,8 +3,9 @@ import os
 
 from PIL import Image, ImageDraw
 
-BG = (15, 107, 111, 255)  # #0f6b6f
-FG = (255, 255, 255, 255)
+BG = (43, 60, 91, 255)  # #2b3c5b
+FG = (251, 248, 241, 255)  # #fbf8f1
+GOLD = (210, 185, 138, 255)  # #d2b98a
 
 
 def _draw_child(draw: ImageDraw.ImageDraw, ox: float, oy: float, s: float) -> None:
@@ -16,7 +17,7 @@ def _draw_child(draw: ImageDraw.ImageDraw, ox: float, oy: float, s: float) -> No
     for x in (48, 144):  # ears
         draw.ellipse(box(x - 13, 91, x + 13, 117), fill=FG)
     draw.ellipse(box(46, 54, 146, 154), fill=FG)
-    draw.arc(box(84, 28, 112, 62), 90, 380, fill=FG, width=round(8 * s))  # curl
+    draw.arc(box(84, 28, 112, 62), 90, 380, fill=GOLD, width=round(8 * s))  # curl
     for x in (78, 114):  # eyes
         draw.ellipse(box(x - 6, 92, x + 6, 104), fill=BG)
     draw.arc(box(76, 92, 116, 132), 25, 155, fill=BG, width=round(7 * s))  # smile

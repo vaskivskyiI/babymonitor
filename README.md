@@ -20,6 +20,18 @@ so updating in place keeps working - see [Upgrading](#upgrading-from-baby-monito
 - **The day on one line** at the top of Today: sleep as bands, everything else as
   marks, with the day's totals. The arrows go to earlier days; tap the line to
   open that day in the history.
+- **Your child's photo** at the top: tap the circle on Today, choose a photo from
+  the device or from a moment, and move it until the face fits. It is part of
+  backups.
+- **Arrange this page** (below the cards on Today): drag the cards into your
+  order and switch off the ones you don't need. Everybody does this for
+  themselves, per device and per child; reminders still come.
+- **Vaccinations** on Today are one line that opens with a tap. It stands out
+  when an appointment is at most 3 days away or was missed, or when the time
+  for a dose of the calendar is about to end.
+- **Days** (under Tracking, or *Compare days* on Today): 1, 2 or 4 weeks as
+  strips one under the other, with the kinds you choose. Tap two days to compare
+  their totals; if one of them is today, both are counted until this hour.
 - **Undo** instead of "Are you sure?": after a one-tap entry or deleting one, the
   message at the bottom takes it back.
 - **Light or dark**: follows the device unless you choose otherwise (the moon at
@@ -31,7 +43,8 @@ so updating in place keeps working - see [Upgrading](#upgrading-from-baby-monito
 
 It stays quick however much is recorded: pages open with what the device already
 knows and are refreshed from the server, long lists are drawn and fetched only as
-far as you scroll, and answers are compressed. To see for yourself, fill an empty
+far as you scroll, and answers are compressed. On a new device the story shows its
+first moments while the rest is still loading. To see for yourself, fill an empty
 folder with made-up years: `python scripts/demo_data.py demo` (see the top of
 [the script](scripts/demo_data.py)).
 
@@ -1088,6 +1101,8 @@ DB_PATH=./data/babymonitor.db uvicorn app.main:app --reload
 Tests:
 
 ```bash
-pip install pytest httpx
-python -m pytest tests
+pip install pytest pytest-xdist httpx
+python -m pytest -n auto tests
 ```
+
+GitHub runs them after every push ([tests.yml](.github/workflows/tests.yml)).

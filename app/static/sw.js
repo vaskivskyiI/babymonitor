@@ -25,6 +25,8 @@ const SHELL_ASSETS = [
     "import.js",
     "immich.js",
     "suggest.js",
+    "days.js",
+    "today.js",
     "shell.js",
     "account.js",
   ].map((name) => `/static/${name}?v=${VERSION}`),

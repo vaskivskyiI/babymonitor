@@ -50,6 +50,9 @@ Object.assign(I18N.uk, {
   "Counts as this dose in the vaccination calendar": "Це доза з календаря щеплень",
   "Add to calendar": "Додати в календар",
   "Vaccinations to plan": "Щеплення, які варто запланувати",
+  "to plan: {n}": "запланувати: {n}",
+  "Vaccinations": "Щеплення",
+  "to plan: {n}": "запланувати: {n}",
   "Remind me when the next dose may be given": "Нагадати, коли можна дати наступну дозу",
   "Enter the hours between doses to get reminders": "Для нагадувань вкажіть години між дозами",
   "reminders on": "нагадування ввімкнено",
@@ -1127,17 +1130,37 @@ function renderHomeHealth() {
       })
       .join("") +
     soonVisits.map(visitCardHtml).join("") +
-    (due.length ? `<div class="ms-list">${due.map(plannedRowHtml).join("")}</div>` : "") +
-    (soon.length
-      ? `<div class="h-plan"><h3 class="h-title">${t("Vaccinations to plan")}</h3>${soon.length > 3 ? go("vaccine", "See all") : ""}</div><div class="ms-list">${soon.slice(0, 3).map(doseRowHtml).join("")}</div>`
-      : "") +
-    (ill.length || meds.length || due.length || soon.length || soonVisits.length ? `<div class="h-more">${go(ill.length ? "illness" : meds.length ? "medicine" : soonVisits.length ? "appointment" : "vaccine", "Health")}</div>` : "");
-  bindHealth(box);
-  bindDoses(box);
-  onAll(box, "[data-h-go]", (b) => {
-    hl.view = b.dataset.hGo;
-    showTab("health");
-  });
+    (ill.length || meds.length || soonVisits.length ? `<div class="h-more">${go(ill.length ? "illness" : meds.length ? "medicine" : "appointment", "Health")}</div>` : "");
+  const plan = $("home-plan");
+  plan.innerHTML = vaccinePlanHtml(due, soon, go("vaccine", "See all"));
+  for (const el of [box, plan]) {
+    bindHealth(el);
+    bindDoses(el);
+    onAll(el, "[data-h-go]", (b) => {
+      hl.view = b.dataset.hGo;
+      showTab("health");
+    });
+  }
+}
+
+// Vaccinations are known weeks ahead, so they are one line that opens with a
+// tap. It stands out only when an appointment is close (or was missed), or
+// when the time for a dose of the calendar is running out.
+const SOON_DAYS = 3;
+const ENDING_DAYS = 7;
+
+function vaccinePlanHtml(due, soon, all) {
+  if (!due.length && !soon.length) return "";
+  const days = (iso) => daysBetween(hl.data.today, iso);
+  const next = due[0];
+  const urgent = (next && days(next.date) <= SOON_DAYS) || soon.some((d) => d.to && days(d.to) <= ENDING_DAYS);
+  const when = next ? (days(next.date) < 0 ? `${t("overdue since")} ${hDay(next.date)}` : days(next.date) === 0 ? t("due today") : hDay(next.date)) : "";
+  const text = next ? [when, next.name, due.length > 1 ? `+${due.length - 1}` : "", soon.length ? fill("to plan: {n}", { n: soon.length }) : ""].filter(Boolean).join(" · ") : fill("to plan: {n}", { n: soon.length });
+  return `<details class="plan-line ${urgent ? "urgent" : ""}" data-h-open="home-plan" ${hl.open.has("home-plan") ? "open" : ""}>
+    <summary><span aria-hidden="true">${next && days(next.date) < 0 ? "⏰" : "💉"}</span><b>${t("Vaccinations")}</b><span class="plan-text">${esc(text)}</span>${icon("down")}</summary>
+    ${due.length ? `<div class="ms-list">${due.map(plannedRowHtml).join("")}</div>` : ""}
+    ${soon.length ? `<h3 class="h-title">${t("Vaccinations to plan")}</h3><div class="ms-list">${soon.map(doseRowHtml).join("")}</div>` : ""}
+    <div class="h-more">${all}</div></details>`;
 }
 
 // ---------- wiring ----------

@@ -63,7 +63,7 @@ def main() -> None:
     now = datetime.now(timezone.utc).replace(microsecond=0)
     birth = (now - timedelta(days=opts.days)).date()
 
-    people = [Person(name="Alex", color="#2f6f62", sort_order=0), Person(name="Sam", color="#d9663f", sort_order=1)]
+    people = [Person(name="Alex", color="#4f5f9e", sort_order=0), Person(name="Sam", color="#b8863b", sort_order=1)]
     db.add_all(people)
     child = db.query(Child).first()
     child.name, child.birth_date, child.birth_weight_g, child.sex, child.country = "Mia", birth, 3350, "girl", "SI"

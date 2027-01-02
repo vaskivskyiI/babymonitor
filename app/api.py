@@ -979,6 +979,31 @@ def list_events(
     return [_event_out(_get_chore_type(e.chore_type, db), e, db) for e in events]
 
 
+@router.get("/day-events")
+def day_events(since: datetime, until: datetime, db: Session = Depends(get_db)):
+    """Just enough of every entry to draw days as strips and add them up."""
+    if until - since > timedelta(days=45):
+        raise HTTPException(400, "At most 45 days at once")
+    kept = {
+        ct.key: {"ended_at", *(f.name for f in ct.fields if f.numeric_stat and f.stat_agg == "sum")}
+        for ct in _effective_chore_types(db, enabled_only=False)
+    }
+    rows = db.execute(
+        select(Event.id, Event.chore_type, Event.timestamp, Event.data)
+        .where(child_events(db), Event.timestamp >= since, Event.timestamp <= until)
+        .order_by(Event.timestamp, Event.id)
+    )
+    return [
+        {
+            "id": i,
+            "chore_type": key,
+            "timestamp": as_utc(ts).isoformat(),
+            "data": {k: v for k, v in (data or {}).items() if k in kept.get(key, ()) and v is not None},
+        }
+        for i, key, ts, data in rows
+    ]
+
+
 @router.get("/events/{event_id}", response_model=EventOut)
 def get_event(event_id: int, db: Session = Depends(get_db)):
     event = db.get(Event, event_id)

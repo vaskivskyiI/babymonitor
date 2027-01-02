@@ -12,6 +12,7 @@ logins, the definition of custom types, the timezone, the competition - and
 events of types that aren't about one child (pumping), which have no child_id
 and show up for all of them.
 """
+import os
 from contextlib import contextmanager
 from contextvars import ContextVar
 from datetime import date
@@ -19,14 +20,17 @@ from typing import Optional
 from urllib.parse import parse_qs
 
 from fastapi import APIRouter, Depends, HTTPException
+from fastapi.responses import FileResponse
+from PIL import Image
 from pydantic import BaseModel, Field
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
+from app import media as media_store
 from app.chore_types.base import REGISTRY
 from app.db import get_db
 from app.vaccine_schedules import SCHEDULES
-from app.models import Child, Event, HealthRecord, Moment, Setting, Tradition, utcnow
+from app.models import Child, Event, HealthRecord, Moment, Setting, Tradition, new_uid, utcnow
 
 router = APIRouter(prefix="/api/children")
 
@@ -148,7 +152,8 @@ class ChildIn(BaseModel):
     country: Optional[str] = None
 
 
-def child_out(c: Child) -> dict:
+def child_out(c: Child, db: Session) -> dict:
+    photo = _photo_uid(db, c.id)
     return {
         "id": c.id,
         "name": c.name,
@@ -156,12 +161,90 @@ def child_out(c: Child) -> dict:
         "birth_weight_g": c.birth_weight_g,
         "sex": c.sex,
         "country": c.country,
+        "photo_url": f"/api/children/{c.id}/photo?v={photo}" if photo else None,
     }
+
+
+# ---------- the child's own picture ----------
+# A small square cut from a photo. It is stored like a preview in the media
+# folder (so backups contain it) and its name in the settings.
+
+PHOTO_SIZE = 480
+
+
+def _photo_key(child_id: int) -> str:
+    return f"child:{child_id}:photo"
+
+
+def _photo_uid(db: Session, child_id: int) -> str | None:
+    row = find_setting(db, _photo_key(child_id))
+    return (row.value or {}).get("uid") if row else None
+
+
+def _drop_photo(uid: str | None) -> None:
+    if uid and os.path.exists(media_store.thumb_path(uid)):
+        os.remove(media_store.thumb_path(uid))
+
+
+class PhotoIn(BaseModel):
+    """Which part of an uploaded photo: a square, given by its top left corner
+    (shares of width and height) and its side (share of the shorter side)."""
+
+    media: str
+    left: float = Field(default=0, ge=0, le=1)
+    top: float = Field(default=0, ge=0, le=1)
+    size: float = Field(default=1, ge=0.05, le=1)
+
+
+@router.get("/{child_id}/photo")
+def child_photo(child_id: int, db: Session = Depends(get_db)):
+    uid = _photo_uid(db, get_child(db, child_id).id)
+    path = media_store.thumb_path(uid) if uid else ""
+    if not uid or not os.path.exists(path):
+        raise HTTPException(404, "No photo")
+    return FileResponse(path, media_type="image/jpeg", headers=media_store.HEADERS)
+
+
+@router.put("/{child_id}/photo")
+def set_child_photo(child_id: int, body: PhotoIn, db: Session = Depends(get_db)):
+    child = get_child(db, child_id)
+    source = media_store.get_media(body.media, db)
+    path = media_store.view_path(source.uid) if source.has_view else media_store.thumb_path(source.uid)
+    if not (source.has_view or source.has_thumb) or not os.path.exists(path):
+        raise HTTPException(415, "This file has no preview to make a picture of")
+    uid = new_uid()
+    with Image.open(path) as img:
+        side = max(1, round(min(img.size) * body.size))
+        x = min(round(img.width * body.left), img.width - side)
+        y = min(round(img.height * body.top), img.height - side)
+        img.convert("RGB").resize((PHOTO_SIZE, PHOTO_SIZE), Image.LANCZOS, box=(x, y, x + side, y + side)).save(
+            media_store.thumb_path(uid), "JPEG", quality=88, optimize=True
+        )
+    old = _photo_uid(db, child_id)
+    row = find_setting(db, _photo_key(child_id))
+    if row is None:
+        row = Setting(key=_photo_key(child_id))
+        db.add(row)
+    row.value = {"uid": uid}
+    db.commit()
+    _drop_photo(old)
+    return {"photo_url": f"/api/children/{child.id}/photo?v={uid}"}
+
+
+@router.delete("/{child_id}/photo")
+def remove_child_photo(child_id: int, db: Session = Depends(get_db)):
+    get_child(db, child_id)
+    old = _photo_uid(db, child_id)
+    if old:
+        db.delete(find_setting(db, _photo_key(child_id)))
+        db.commit()
+        _drop_photo(old)
+    return {"photo_url": None}
 
 
 @router.get("")
 def list_children(db: Session = Depends(get_db)):
-    return [child_out(c) for c in all_children(db)]
+    return [child_out(c, db) for c in all_children(db)]
 
 
 @router.post("")
@@ -183,7 +266,7 @@ def create_child(body: ChildIn, db: Session = Depends(get_db)):
     if body.birth_date and (utcnow().date() - body.birth_date).days > OLDER_AFTER_DAYS:
         set_disabled_types(db, child.id, NOT_FOR_OLDER & set(REGISTRY))  # can be switched on in Settings
     db.commit()
-    return child_out(child)
+    return child_out(child, db)
 
 
 @router.delete("/{child_id}")
@@ -196,6 +279,7 @@ def delete_child(child_id: int, db: Session = Depends(get_db)):
     for model in (Event, Moment, HealthRecord):
         if db.execute(select(model.id).where(model.child_id == child_id).limit(1)).first():
             raise HTTPException(409, "This child already has records, so it can't be removed")
+    photo = _photo_uid(db, child_id)
     for s in db.execute(select(Setting).where(Setting.key.startswith(f"child:{child_id}:", autoescape=True))).scalars().all():
         db.delete(s)
     for x in db.execute(select(Tradition).where(Tradition.child_id == child_id)).scalars().all():
@@ -203,4 +287,5 @@ def delete_child(child_id: int, db: Session = Depends(get_db)):
     db.flush()
     db.delete(child)
     db.commit()
+    _drop_photo(photo)
     return {"ok": True}

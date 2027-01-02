@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>MyChild</title>
 <meta name="description" content="Everyday tracking, milestones, photos and memories of your child.">
-<meta name="theme-color" content="#edf2f0">
+<meta name="theme-color" content="#f5f4f1">
 <script>
 // before the first paint, so that a dark room never gets a white flash
 document.documentElement.dataset.theme = (() => {
@@ -42,6 +42,10 @@ document.documentElement.dataset.theme = (() => {
   <symbol id="i-search" viewBox="0 0 24 24"><circle cx="10.8" cy="10.8" r="5.8"/><path d="m15.2 15.2 4.8 4.8"/></symbol>
   <symbol id="i-left" viewBox="0 0 24 24"><path d="m14.5 5.5-6.5 6.5 6.5 6.5"/></symbol>
   <symbol id="i-right" viewBox="0 0 24 24"><path d="m9.5 5.5 6.5 6.5-6.5 6.5"/></symbol>
+  <symbol id="i-up" viewBox="0 0 24 24"><path d="m5.5 14.5 6.5-6.5 6.5 6.5"/></symbol>
+  <symbol id="i-down" viewBox="0 0 24 24"><path d="m5.5 9.5 6.5 6.5 6.5-6.5"/></symbol>
+  <symbol id="i-grip" viewBox="0 0 24 24"><path d="M5 9h14M5 15h14"/></symbol>
+  <symbol id="i-camera" viewBox="0 0 24 24"><path d="M4 8h3.5L9 5.5h6L16.5 8H20a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1z"/><circle cx="12" cy="13" r="3.4"/></symbol>
   <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path d="M12 7.5V12l3 2"/></symbol>
   <symbol id="i-bell" viewBox="0 0 24 24"><path d="M6 16.5V11a6 6 0 0 1 12 0v5.5l1.3 1.5H4.7zM10 20.3h4"/></symbol>
   <symbol id="i-moon" viewBox="0 0 24 24"><path d="M19.5 14.5A8 8 0 0 1 9.5 4.5a8 8 0 1 0 10 10z"/></symbol>
@@ -77,6 +81,7 @@ document.documentElement.dataset.theme = (() => {
 <main id="app">
   <nav id="tracking-nav" class="segmented hidden" aria-label="Tracking">
     <button data-tab="history" data-i18n="History">History</button>
+    <button data-tab="days" data-i18n="Days">Days</button>
     <button data-tab="stats" data-i18n="Stats">Stats</button>
   </nav>
 
@@ -86,6 +91,7 @@ document.documentElement.dataset.theme = (() => {
       <div id="ribbon" class="ribbon"></div>
       <div id="home-health"></div>
       <div id="cards" class="cards"></div>
+      <div id="home-plan"></div>
       <div id="home-extras"></div>
     </div>
   </section>
@@ -112,6 +118,10 @@ document.documentElement.dataset.theme = (() => {
       <button type="button" id="history-clear" class="link-btn hidden" data-i18n="Show everything">Show everything</button>
     </div>
     <div id="history-list" class="history-list"></div>
+  </section>
+
+  <section id="tab-days" class="tab-panel">
+    <div id="days-body"></div>
   </section>
 
   <section id="tab-stats" class="tab-panel">
@@ -306,6 +316,8 @@ document.documentElement.dataset.theme = (() => {
 <script src="/static/import.js?v={{ asset_version }}"></script>
 <script src="/static/immich.js?v={{ asset_version }}"></script>
 <script src="/static/suggest.js?v={{ asset_version }}"></script>
+<script src="/static/days.js?v={{ asset_version }}"></script>
+<script src="/static/today.js?v={{ asset_version }}"></script>
 <script src="/static/shell.js?v={{ asset_version }}"></script>
 <script src="/static/account.js?v={{ asset_version }}"></script>
 </body>

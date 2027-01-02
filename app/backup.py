@@ -308,6 +308,10 @@ def _merge(src: sqlite3.Connection, zf: zipfile.ZipFile | None, db: Session, new
             continue
         if mine is not None and not fresh:
             continue
+        if name == "photo":  # the child's picture, a file of its own
+            uid = str(value.get("uid"))
+            if zf is None or not UID_RE.match(uid) or not _extract(zf, f"media/{uid}.thumb.jpg", thumb_path(uid), new_files):
+                continue
         if name.startswith("next_due_override:") and isinstance(value, dict):
             value = {**value, "event_id": event_ids.get(value.get("event_id"))}
         _set_setting(db, key, value)

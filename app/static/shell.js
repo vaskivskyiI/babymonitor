@@ -15,6 +15,7 @@ Object.assign(I18N.uk, {
   "Show everything": "Показати все",
   "What would you like to add?": "Що додати?",
   "The day": "День",
+  "Compare days": "Порівняти дні",
   "Day before": "Попередній день",
   "Day after": "Наступний день",
   "Open this day in the history": "Відкрити цей день в історії",
@@ -67,7 +68,7 @@ applyTheme();
 let sheetOpener = null;
 
 function openSheet(title, html) {
-  sheetOpener = document.activeElement;
+  if ($("sheet-backdrop").classList.contains("hidden")) sheetOpener = document.activeElement; // not when one sheet follows another
   $("sheet-title").textContent = t(title);
   $("sheet-body").innerHTML = html;
   $("sheet-backdrop").classList.remove("hidden");
@@ -149,6 +150,7 @@ const dayAfter = (d) => new Date(d.getFullYear(), d.getMonth(), d.getDate() + 1)
 
 // Never fails: the page works without it.
 async function loadRibbon() {
+  if (todayLayout().hidden.has("ribbon")) return;
   const day = ribbonDay();
   const request = ++ribbon.request;
   const since = new Date(+day - 16 * 3600000); // a sleep that began the evening before
@@ -162,52 +164,29 @@ async function loadRibbon() {
 }
 
 function renderRibbon() {
-  const box = $("ribbon");
   const day = ribbonDay();
   if (!ribbon.events || ribbon.shownFor !== +day) return;
-  const end = dayAfter(day);
-  const now = ribbon.back ? +end : Date.now();
-  const at = (ms) => `${((Math.min(Math.max(ms, +day), +end) - day) / (end - day)) * 100}%`;
-  const width = (a, b) => `${((Math.min(b, +end) - Math.max(a, +day)) / (end - day)) * 100}%`;
-  const totals = new Map();
-  let bands = "";
-  let ticks = "";
-  for (const ev of ribbon.events) {
-    const ct = choreType(ev.chore_type);
-    const start = +new Date(ev.timestamp);
-    if (ct?.has_start_end) {
-      const stop = ev.data.ended_at ? +new Date(ev.data.ended_at) : Math.min(now, Date.now());
-      const from = Math.max(start, +day);
-      const to = Math.min(stop, +end);
-      if (to <= from || (!ev.data.ended_at && Date.now() - start > 86400000)) continue; // never ended: says nothing about this day
-      totals.set(ev.chore_type, (totals.get(ev.chore_type) || 0) + (to - from) / 60000);
-      bands += `<span ${catAttr(ev.chore_type, `rb-sleep ${ev.data.ended_at ? "" : "open"}`, `left:${at(from)};width:${width(from, to)}`)} title="${esc(
-        `${fmtClockTime(ev.timestamp)}–${ev.data.ended_at ? fmtClockTime(ev.data.ended_at) : ""} · ${plainSummary(ev, ct.icon)}`
-      )}"></span>`;
-    } else if (start >= +day) {
-      totals.set(ev.chore_type, (totals.get(ev.chore_type) || 0) + 1);
-      ticks += `<span ${catAttr(ev.chore_type, "rb-tick", `left:${at(start)}`)} title="${esc(`${fmtClockTime(ev.timestamp)} · ${plainSummary(ev, ct?.icon)}`)}"></span>`;
-    }
-  }
+  const { html, totals, now } = dayMarks(ribbon.events, day, ribbon.back ? dayAfter(day) : Date.now());
   const title = ribbon.back === 0 ? t("Today") : ribbon.back === 1 ? t("Yesterday") : day.toLocaleDateString(locale(), { weekday: "long", day: "numeric", month: "long" });
   const legend = state.knownTypes
     .filter((ct) => totals.has(ct.key))
-    .map((ct) => `<span ${catAttr(ct.key)}><i></i>${esc(t(ct.label))} <b>${ct.has_start_end ? fmtDurationMinutes(totals.get(ct.key)) : totals.get(ct.key)}</b></span>`);
-  const hours = [0, 6, 12, 18, 24].map((h) => `<span class="rb-hour ${h === 24 ? "end" : ""}" style="left:${(h / 24) * 100}%">${String(h).padStart(2, "0")}</span>`);
+    .map((ct) => `<span ${catAttr(ct.key)}><i></i>${esc(t(ct.label))} <b>${ct.has_start_end ? fmtDurationMinutes(totals.get(ct.key).minutes) : totals.get(ct.key).n}</b></span>`);
   setHtml(
-    box,
+    $("ribbon"),
     `<div class="rb-head"><h2>${esc(title)}</h2>
+      <button type="button" class="link-btn" data-all-days>${t("Compare days")}</button>
       <button type="button" class="icon-btn" data-day-step="1" aria-label="${t("Day before")}" title="${t("Day before")}">${icon("left")}</button>
       <button type="button" class="icon-btn" data-day-step="-1" ${ribbon.back ? "" : "disabled"} aria-label="${t("Day after")}" title="${t("Day after")}">${icon("right")}</button></div>
-    <div class="rb-track" data-day-open title="${t("Open this day in the history")}">${hours.join("")}<div class="rb-sky">${bands}${ticks}${
-      ribbon.back ? "" : `<span class="rb-ahead" style="width:${100 - parseFloat(at(now))}%"></span>`
-    }</div>${ribbon.back ? "" : `<span class="rb-now" style="left:${at(now)}"></span>`}</div>
+    <div class="rb-track" data-day-open title="${t("Open this day in the history")}">${HOURS_HTML}<div class="rb-sky">${html}${
+      ribbon.back ? "" : `<span class="rb-ahead" style="left:${now}"></span>`
+    }</div>${ribbon.back ? "" : `<span class="rb-now" style="left:${now}"></span>`}</div>
     <div class="rb-legend">${legend.join("") || `<span class="muted">${t("Nothing recorded on this day.")}</span>`}</div>`
   );
 }
 
 $("ribbon").addEventListener("click", async (e) => {
   const step = e.target.closest("[data-day-step]");
+  if (e.target.closest("[data-all-days]")) return showTab("days");
   if (step) {
     ribbon.back = Math.max(0, ribbon.back + Number(step.dataset.dayStep));
     await loadRibbon();

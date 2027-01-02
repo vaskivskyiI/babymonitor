@@ -1,10 +1,10 @@
 /* MyChild: story, milestones, photos. Tokens are in style.css. */
 :root {
-  --warm: #c8572e;
+  --warm: #9a5d4c;
   --warm-soft: color-mix(in srgb, var(--warm) 13%, var(--surface));
   --book: "Iowan Old Style", "Palatino Linotype", Palatino, Georgia, serif;
 }
-[data-theme="dark"] { --warm: #ef9a72; }
+[data-theme="dark"] { --warm: #d9a08c; }
 
 body.modal-open { overflow: hidden; }
 a.btn { display: inline-flex; align-items: center; text-decoration: none; }
@@ -150,7 +150,7 @@ body:has(.modal-backdrop:not(.hidden)) .action-toast { display: none; }
 .ms-note { margin-top: 1.4rem; }
 .ms-note a { color: inherit; }
 .look-back { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 0.6rem; }
-.look-back .ms-row { background: var(--warm-soft); border: 0; border-radius: var(--radius); }
+.look-back .ms-row { background: var(--surface); box-shadow: var(--shadow-sm); border: 0; border-radius: var(--radius); }
 .look-back strong { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
 
 #ms-content > .chip-row { margin: 0.6rem 0; }

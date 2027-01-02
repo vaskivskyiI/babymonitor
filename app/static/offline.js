@@ -323,7 +323,7 @@ function shownMoment(x) {
 
 // Moments that wait are shown among the others, also while they are being sent.
 async function withMoments(path, value) {
-  if (path !== "/api/moments" && path !== "/api/milestones") return value;
+  if (!/^\/api\/(moments(\?limit=.*)?|milestones)$/.test(path)) return value;
   const mine = mineHere().filter((x) => x.kind === "moment");
   if (!mine.length) return value;
   if (path === "/api/milestones") {

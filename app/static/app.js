@@ -638,15 +638,16 @@ function fromLocalInputValue(str) {
 
 // ---------- tabs ----------
 
-// History and Stats live together under "Tracking" in the main navigation,
+// History, Days and Stats live together under "Tracking" in the main navigation,
 // with their own switcher.
-const TRACKING_TABS = ["history", "stats"];
+const TRACKING_TABS = ["history", "days", "stats"];
 
 function loadTab(name) {
   if (name === "story") loadStory();
   if (name === "milestones") loadMilestones();
   if (name === "health") loadHealth();
   if (name === "history") loadHistory();
+  if (name === "days") loadDays();
   if (name === "stats") {
     if (document.getElementById("stats-detail").classList.contains("hidden")) loadStatsOverview();
     else loadStats();
@@ -759,7 +760,7 @@ function renderBabyInfoBar(profile, statuses) {
   const day = new Date().toLocaleDateString(locale(), { weekday: "long", day: "numeric", month: "long" });
   setHtml(
     document.getElementById("baby-info-bar"),
-    `<div><h1>${esc(profile?.name || t("Today"))}</h1><p>${esc([exactAge(profile), day].filter(Boolean).join(" · "))}</p></div>${chips ? `<div class="info-chips">${chips}</div>` : ""}`
+    `<div class="hero-who">${heroPhotoHtml(profile?.name)}<div><h1>${esc(profile?.name || t("Today"))}</h1><p>${esc([exactAge(profile), day].filter(Boolean).join(" · "))}</p></div></div>${chips ? `<div class="info-chips">${chips}</div>` : ""}`
   );
 }
 
@@ -929,7 +930,7 @@ function renderDashboard(statuses, profile) {
   state.profile = profile;
   state.statuses = statuses;
   renderBabyInfoBar(profile, statuses);
-  setHtml(document.getElementById("cards"), statuses.map(cardHtml).join(""));
+  setHtml(document.getElementById("cards"), myCardsHtml(statuses));
   renderRibbon();
 }
 
@@ -2512,7 +2513,7 @@ const COMP_PERIODS = [
 const COMP_LEADER_PERIODS = ["today", "7", "30"];
 const COMP_POINTS = [3, 2, 1]; // for 1st, 2nd, 3rd
 const MEDALS = ["🥇", "🥈", "🥉"];
-const PERSON_COLORS = ["#5560c4", "#f5a524", "#12b886", "#e5484d", "#0ea5e9", "#ec4899", "#84cc16", "#f97316"];
+const PERSON_COLORS = ["#4f5f9e", "#b8863b", "#3c7a5c", "#a5463f", "#3f86b0", "#8c3f60", "#6f8340", "#b0653a"];
 const UNASSIGNED_COLOR = "#9aa0aa";
 
 function esc(s) {
@@ -3924,6 +3925,7 @@ async function loadChildren() {
     history.replaceState(null, "", url);
   }
   renderChildSwitch();
+  showChildPhoto();
 }
 
 // A fresh page for the other child: nothing on it can belong to the first.
@@ -4822,11 +4824,13 @@ async function startApp() {
 
 async function paintRemembered() {
   if (!state.child) return;
-  const [types, statuses, profile, people] = await Promise.all(["/api/chore-types?include_disabled=true", "/api/status", "/api/profile", "/api/people"].map((p) => recall(p)));
+  const [types, statuses, profile, people, children] = await Promise.all(["/api/chore-types?include_disabled=true", "/api/status", "/api/profile", "/api/people", "/api/children"].map((p) => recall(p)));
   if (!types || !statuses || !profile || state.statuses) return;
   state.knownTypes = types.value;
   state.choreTypes = state.knownTypes.filter((c) => c.enabled);
   state.people = people?.value || [];
+  state.child = children?.value.find((c) => c.id === state.child.id) || state.child;
+  showChildPhoto();
   renderDashboard(statuses.value, profile.value);
 }
 

@@ -133,6 +133,7 @@ Object.assign(I18N.uk, {
   // data
   "diary entries": "записів щоденника",
   "moments": "моментів",
+  "loading the others…": "завантажуємо решту…",
   "files": "файлів",
   "free on the server": "вільно на сервері",
   "since": "з",
@@ -287,13 +288,17 @@ function fetchMoments() {
   return request;
 }
 
-async function fetchMomentsNow() {
-  const turn = (mc.turn = (mc.turn || 0) + 1);
-  const yearly = api("/api/traditions").catch((err) => {
+const fetchTraditions = () =>
+  api("/api/traditions").catch((err) => {
     if (!err.offline) throw err;
     return NO_TRADITIONS; // never seen by this phone yet
   });
-  const answers = await Promise.all([api("/api/moments"), api("/api/story"), api("/api/milestones"), yearly, canEdit() && loadImmich()]);
+
+async function fetchMomentsNow() {
+  const turn = (mc.turn = (mc.turn || 0) + 1);
+  const just = mc.around; // asked for a second ago, with the first part
+  mc.around = null;
+  const answers = await Promise.all([api("/api/moments"), ...(just || [api("/api/story"), api("/api/milestones"), fetchTraditions()]), canEdit() && loadImmich()]);
   // asked again meanwhile, after a change: this answer may lack it
   return turn === mc.turn ? takeMoments(answers) : mc.loading;
 }
@@ -301,8 +306,26 @@ async function fetchMomentsNow() {
 function takeMoments([moments, story, miles, traditions, immichAnswer]) {
   const text = JSON.stringify([moments, story, miles, traditions, !!immichAnswer?.connected]);
   if (text === mc.known) return false;
-  Object.assign(mc, { moments, story, miles, traditions, known: text });
+  Object.assign(mc, { moments, story, miles, traditions, known: text, partial: false });
   return true;
+}
+
+// On a device that has never seen them, the moments on top come first and can
+// be looked at while the rest - possibly years of them - is on its way.
+const FIRST_PART = 40;
+
+function fetchFirstPart() {
+  mc.first ||= (async () => {
+    const [part, ...around] = await Promise.all([api(`/api/moments?limit=${FIRST_PART}${mc.oldestFirst ? "&oldest=true" : ""}`, { keep: false }), api("/api/story"), api("/api/milestones"), fetchTraditions()]);
+    if (mc.story) return; // all of them were quicker
+    const [story, miles, traditions] = around;
+    const have = new Set(part.map((m) => m.id));
+    // the milestones are complete already, whatever their date
+    const more = [...miles.typical.map((x) => x.moment), ...miles.custom].filter((m) => m && !have.has(m.id));
+    const order = (m) => m.date + (m.time || "");
+    Object.assign(mc, { moments: [...part, ...more].sort((a, b) => order(b).localeCompare(order(a))), story, miles, traditions, around, partial: true });
+  })().catch(() => {}); // then everything is asked for as usual, and says what is wrong
+  return mc.first;
 }
 
 // Draws what is known at once - from this visit, or remembered by this phone
@@ -312,6 +335,7 @@ async function showMoments(draw) {
   if (!mc.story) {
     const kept = await Promise.all(["/api/moments", "/api/story", "/api/milestones", "/api/traditions"].map((p) => recall(p))).catch(() => []);
     if (!mc.story && kept.length && kept.every(Boolean)) takeMoments(kept.map((x) => x.value));
+    if (!mc.story && !mc.loading) await fetchFirstPart();
   }
   if (mc.story) {
     draw();
@@ -436,8 +460,9 @@ const loadStory = () => showMoments(() => state.tab === "story" && renderStory()
 function renderStory() {
   const name = mc.story.name;
   const birth = birthIso();
-  const photos = mc.moments.reduce((n, m) => n + m.media.length, 0);
-  const sub = [birth ? ageText(birth, todayIso()) : "", nMoments(mc.moments.length), photos ? nFiles(photos) : ""].filter(Boolean).join(" · ");
+  const photos = mc.partial ? mc.story.files : mc.moments.reduce((n, m) => n + m.media.length, 0);
+  const sub = [birth ? ageText(birth, todayIso()) : "", nMoments(mc.partial ? mc.story.moments : mc.moments.length), photos ? nFiles(photos) : "", mc.partial && mc.story.moments > mc.moments.length ? t("loading the others…") : ""].filter(Boolean).join(" · ");
+  const typing = document.activeElement?.id === "story-search" && document.activeElement.selectionStart;
   $("story-head").innerHTML = `
     <div class="story-hero">
       <div><h2>${esc(name ? t("{name}'s story").replace("{name}", name) : t("Our story"))}</h2><p>${esc(sub)}</p></div>
@@ -453,7 +478,7 @@ function renderStory() {
     ]
       .map(([v, l]) => `<button type="button" data-view="${v}" class="${mc.view === v ? "active" : ""}" aria-pressed="${mc.view === v}">${t(l)}</button>`)
       .join("")}</div>
-    ${suggestHintHtml(mc.moments)}
+    ${mc.partial ? "" : suggestHintHtml(mc.moments)}
     ${
       ["calendar", "years", "siblings"].includes(mc.view)
         ? ""
@@ -499,6 +524,10 @@ function renderStory() {
     mc.query = e.target.value;
     search();
   });
+  if (typing !== false && typing != null && $("story-search")) {
+    $("story-search").focus({ preventScroll: true }); // the rest arrived while writing
+    $("story-search").setSelectionRange(typing, typing);
+  }
   $("story-order")?.addEventListener("click", () => {
     mc.oldestFirst = !mc.oldestFirst;
     setCookie("mc_order", mc.oldestFirst ? "old" : "new");

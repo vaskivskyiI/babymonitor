@@ -709,7 +709,7 @@ def link(
         db.commit()
     except IntegrityError:  # sent twice at the same moment
         db.rollback()
-        return media_store.media_out(media_store._get(body.uid, db))
+        return media_store.media_out(media_store.get_media(body.uid, db))
     except BaseException as err:
         media_store.delete_files(m)
         if isinstance(err, (OSError, ValueError)):
