@@ -7,7 +7,10 @@ def test_everything_needs_a_login(make_app):
     c.post("/api/auth/setup", json={"name": "A", "username": "anna", "password": PASSWORD})
     stranger = other(c)
     public = {"/", "/sw.js", "/healthz", "/api/auth/state", "/api/auth/login", "/api/auth/setup"}
-    own_check = {"/calendar/{token}.ics"}  # calendar apps can't sign in: the address holds a secret
+    # calendar apps and grandparents can't sign in: the address holds a secret
+    own_check = {"/calendar/{token}.ics", "/shared/{token}/book", "/shared/{token}/media/{uid}",
+                 "/shared/{token}/media/{uid}/thumb", "/shared/{token}/media/{uid}/view"}
+    public.add("/shared/{token}")  # an empty page; what it shows comes from /book
     checked = 0
     for method, path in all_routes(c.app):
         if path in public:
@@ -21,6 +24,8 @@ def test_everything_needs_a_login(make_app):
     assert stranger.get("/static/../api/events").status_code == 401
     assert stranger.get("/calendar/../api/events").status_code == 401
     assert stranger.get("/calendar/%2e%2e/api/events").status_code in (401, 404)
+    assert stranger.get("/shared/%2e%2e/api/events").status_code in (401, 404)
+    assert stranger.get("/shared/../api/events").status_code == 401
     assert stranger.get("/").status_code == 200
     assert stranger.get("/static/app.js").status_code == 200
 

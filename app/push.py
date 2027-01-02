@@ -10,8 +10,10 @@ Two halves:
     type's reminder comes due - the same due time the dashboard shows,
     incl. a reminder switched off or a one-off override - optionally a few
     minutes early (the chore's "push lead time"). It also sends a memory of this
-    day in earlier years, first holidays and traditions a week ahead, and the weekly summary (app/looking_back.py) and, where asked
-for, when the next feed or sleep is to be expected (app/habits.py).
+    day in earlier years, first holidays and traditions a week ahead, the
+    summaries of a week, a month and, on the birthday, a year of life
+    (app/looking_back.py) and, where asked for, when the next feed or sleep is
+    to be expected (app/habits.py).
 
 Delivery is meant to survive a sleeping phone:
   * messages go out with `Urgency: high` (Android wakes the device for them

@@ -27,6 +27,8 @@ from app.health import router as health_router
 from app.merge_kinds import router as merge_kinds_router
 from app.products_api import router as products_router
 from app.looking_back import router as looking_back_router
+from app.ebook import router as ebook_router
+from app.share import router as share_router
 from app import nightly
 from app.restore import clean_up
 from app.restore import router as restore_router
@@ -57,6 +59,8 @@ app.include_router(meal_plan_router)
 app.include_router(merge_kinds_router)
 app.include_router(products_router)
 app.include_router(looking_back_router)
+app.include_router(ebook_router)
+app.include_router(share_router)
 app.include_router(traditions_router)
 app.include_router(backup_router)
 app.include_router(restore_router)

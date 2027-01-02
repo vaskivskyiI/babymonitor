@@ -36,6 +36,7 @@ document.documentElement.dataset.theme = (() => {
 <link rel="apple-touch-icon" data-file="/static/icon-192.png" href="/static/icon-192.png">
 <link rel="stylesheet" href="/static/style.css?v={{ asset_version }}">
 <link rel="stylesheet" href="/static/mychild.css?v={{ asset_version }}">
+<link rel="stylesheet" href="/static/ebook.css?v={{ asset_version }}">
 <link rel="manifest" data-file="/static/manifest.webmanifest" href="/static/manifest.webmanifest">
 <script>useThemedFiles();</script>
 </head>
@@ -65,6 +66,7 @@ document.documentElement.dataset.theme = (() => {
   <symbol id="i-bell" viewBox="0 0 24 24"><path d="M6 16.5V11a6 6 0 0 1 12 0v5.5l1.3 1.5H4.7zM10 20.3h4"/></symbol>
   <symbol id="i-moon" viewBox="0 0 24 24"><path d="M19.5 14.5A8 8 0 0 1 9.5 4.5a8 8 0 1 0 10 10z"/></symbol>
   <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3.8"/><path d="M12 3v2M12 19v2M3 12h2M19 12h2M5.6 5.6 7 7M17 17l1.4 1.4M5.6 18.4 7 17M17 7l1.4-1.4"/></symbol>
+  <symbol id="i-share" viewBox="0 0 24 24"><circle cx="17.5" cy="5.8" r="2.4"/><circle cx="6.5" cy="12" r="2.4"/><circle cx="17.5" cy="18.2" r="2.4"/><path d="m8.7 10.8 6.6-3.8M8.7 13.2l6.6 3.8"/></symbol>
   <symbol id="i-print" viewBox="0 0 24 24"><path d="M7.5 9V4h9v5M7.5 16.5H5A1 1 0 0 1 4 15.5V10a1 1 0 0 1 1-1h14a1 1 0 0 1 1 1v5.5a1 1 0 0 1-1 1h-2.5M7.5 14h9v6h-9z"/></symbol>
 </svg>
 <header class="side">
@@ -296,6 +298,15 @@ document.documentElement.dataset.theme = (() => {
     <div id="import-body"></div>
   </div>
 </div>
+<div id="share-modal-backdrop" class="modal-backdrop hidden">
+  <div class="modal" role="dialog" aria-modal="true" aria-labelledby="share-modal-title">
+    <div class="modal-header">
+      <h2 id="share-modal-title"></h2>
+      <button id="share-modal-close" class="icon-btn" type="button" data-i18n-label="Close" aria-label="Close"><svg class="ico" aria-hidden="true"><use href="#i-close"/></svg></button>
+    </div>
+    <div id="share-body"></div>
+  </div>
+</div>
 <div id="suggest-modal-backdrop" class="modal-backdrop hidden">
   <div class="modal imm-modal" role="dialog" aria-modal="true" aria-labelledby="suggest-modal-title">
     <div class="modal-header">
@@ -322,12 +333,15 @@ document.documentElement.dataset.theme = (() => {
 
 <div id="lightbox" class="lightbox hidden" role="dialog" aria-modal="true" aria-label="Photo"></div>
 
+<div id="ebook" class="ebook hidden" role="dialog" aria-modal="true"></div>
+<div id="ebook-view" class="ebook ebook-view hidden" role="dialog" aria-modal="true"></div>
 <div id="print-sheet" class="print-sheet hidden" role="dialog" aria-modal="true"></div>
 <div id="book-pick" class="print-sheet hidden" role="dialog" aria-modal="true"></div>
 
 <div id="action-toast" class="toast action-toast hidden" role="status"></div>
 <div id="toast" class="toast hidden"></div>
 
+<script src="/static/basics.js?v={{ asset_version }}"></script>
 <script src="/static/app.js?v={{ asset_version }}"></script>
 <script src="/static/offline.js?v={{ asset_version }}"></script>
 <script src="/static/mychild.js?v={{ asset_version }}"></script>
@@ -335,6 +349,8 @@ document.documentElement.dataset.theme = (() => {
 <script src="/static/summary.js?v={{ asset_version }}"></script>
 <script src="/static/look.js?v={{ asset_version }}"></script>
 <script src="/static/years.js?v={{ asset_version }}"></script>
+<script src="/static/collage.js?v={{ asset_version }}"></script>
+<script src="/static/ebook.js?v={{ asset_version }}"></script>
 <script src="/static/book.js?v={{ asset_version }}"></script>
 <script src="/static/import.js?v={{ asset_version }}"></script>
 <script src="/static/immich.js?v={{ asset_version }}"></script>
@@ -350,6 +366,7 @@ document.documentElement.dataset.theme = (() => {
 <script src="/static/totals.js?v={{ asset_version }}"></script>
 <script src="/static/restore.js?v={{ asset_version }}"></script>
 <script src="/static/nightly.js?v={{ asset_version }}"></script>
+<script src="/static/share.js?v={{ asset_version }}"></script>
 <script src="/static/month.js?v={{ asset_version }}"></script>
 <script src="/static/bookpick.js?v={{ asset_version }}"></script>
 <script src="/static/swipe.js?v={{ asset_version }}"></script>

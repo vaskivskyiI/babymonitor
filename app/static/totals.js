@@ -72,7 +72,7 @@ function totalPeriods() {
     const end = addDays(addYears(birth, n + 1), -1);
     const last = addYears(birth, n - 1);
     out.push({
-      v: `life-${n}`, l: n ? fill("The {n}. year", { n: n + 1 }) : t("The first year"), from, to: earlier(end, today),
+      v: `life-${n}`, l: yearName(n), from, to: earlier(end, today),
       before: n ? [last, end <= today ? addDays(from, -1) : earlier(addDays(last, gone(from)), addDays(from, -1))] : null,
     });
   }
@@ -163,7 +163,7 @@ function monthYears() {
   for (let y = Number(today.slice(0, 4)); y >= Math.min(...firsts); y--) calendar.push({ v: String(y), l: String(y), by: "month", now: y === Number(today.slice(0, 4)) ? Number(today.slice(5, 7)) - 1 : 12 });
   const life = [];
   const age = birthIso() && birthIso() <= today ? ageParts(birthIso(), today).months : -1;
-  for (let n = Math.floor(age / 12); age >= 0 && n >= 0; n--) life.push({ v: `life-${n}`, l: n ? fill("The {n}. year", { n: n + 1 }) : t("The first year"), by: "age", life: n, now: Math.min(12, age - n * 12) });
+  for (let n = Math.floor(age / 12); age >= 0 && n >= 0; n--) life.push({ v: `life-${n}`, l: yearName(n), by: "age", life: n, now: Math.min(12, age - n * 12) });
   return [...calendar, ...life];
 }
 

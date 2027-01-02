@@ -266,7 +266,6 @@ const hById = (id) => hl.data.records.find((r) => String(r.id) === String(id)); 
 const hChildren = (parent, kind) => hRecords(kind).filter((r) => r.parent_uid === parent.uid);
 const hDay = (iso) => dateText({ date: iso, date_precision: "day" });
 const hAge = (iso) => ageText(hl.data.birth_date, iso);
-const fill = (text, values) => t(text).replace(/\{(\w+)\}/g, (_, k) => values[k]);
 const daysBetween = (a, b) => Math.round((parseDay(b) - parseDay(a)) / 86400000);
 const hTime = (iso) => `${isoDay(new Date(iso)) === todayIso() ? "" : `${new Date(iso).toLocaleDateString(locale(), { day: "numeric", month: "short" })} `}${fmtClockTime(iso)}`;
 const celsius = (r) => `${r.data.celsius.toLocaleString(locale(), { minimumFractionDigits: 1 })}°`;
@@ -399,7 +398,6 @@ const vaccineTitle = (r) => `${r.name}${r.data.dose_no ? ` · ${t("dose")} ${r.d
 // ----- the country's calendar -----
 
 const schedule = () => hl.data.schedule;
-const inLang = (x) => x[state.lang] || x.en;
 const doseTitle = (d) => `${inLang(d.name)}${d.dose_no ? ` · ${t("dose")} ${d.dose_no}` : ""}`;
 const openDoses = () => (schedule()?.doses || []).filter((d) => !d.record_id && !d.skipped);
 const isTime = (d) => !!d.from && d.from <= hl.data.today;

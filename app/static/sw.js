@@ -15,6 +15,8 @@ const SHELL_ASSETS = [
   ...[
     "style.css",
     "mychild.css",
+    "ebook.css",
+    "basics.js",
     "app.js",
     "offline.js",
     "mychild.js",
@@ -22,6 +24,8 @@ const SHELL_ASSETS = [
     "summary.js",
     "look.js",
     "years.js",
+    "collage.js",
+    "ebook.js",
     "book.js",
     "import.js",
     "immich.js",
@@ -37,6 +41,7 @@ const SHELL_ASSETS = [
     "totals.js",
     "restore.js",
     "nightly.js",
+    "share.js",
     "month.js",
     "bookpick.js",
     "swipe.js",
@@ -181,7 +186,7 @@ self.addEventListener("notificationclick", (event) => {
 self.addEventListener("fetch", (event) => {
   const url = new URL(event.request.url);
   if (event.request.method !== "GET") return; // never intercept writes
-  if (url.pathname.startsWith("/api/")) return; // always fetch live data
+  if (/^\/(api|shared)\//.test(url.pathname)) return; // always fetch live data
 
   // The page itself: newest version first, the cached copy only when offline.
   // (Cache-first kept showing the old app once more after every upgrade.)

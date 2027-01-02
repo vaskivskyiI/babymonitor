@@ -1,16 +1,18 @@
 """
-Looking back: the weekly and the monthly summary, the memories of this day in earlier years,
-and siblings next to each other at the same age.
+Looking back: the summaries of a week, a month and a year of life, the memories of this day
+in earlier years, and siblings next to each other at the same age.
 """
 from datetime import date, datetime, time, timedelta
+from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Query
+from pydantic import BaseModel, Field, StringConstraints
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app import media as media_store
-from app.api import GROWTH_FIELDS, _age_on, _effective_chore_types, _get_profile_dict, _profile_timezone, _type_use, stats
-from app.children import all_children, as_child, child_events, current_child
+from app.api import GROWTH_FIELDS, _age_on, _set_setting, _effective_chore_types, _get_profile_dict, _profile_timezone, _type_use, stats
+from app.children import all_children, as_child, child_events, child_key, current_child, find_setting
 from app.db import get_db
 from app.foods import all_foods
 from app.milestones import BY_KEY
@@ -23,6 +25,7 @@ router = APIRouter(prefix="/api")
 
 WEEK_AT = time(9)  # Mondays
 MONTH_AT = time(9, 30)  # the first of the month
+BIRTHDAY_AT = time(9, 15)
 MEMORY_AT = time(10)
 AHEAD_AT = time(11)
 
@@ -196,9 +199,13 @@ def week_text(s: dict, lang: str) -> tuple[str, str]:
     return ("📊 Минулий тиждень" if uk else "📊 Last week"), " · ".join(parts)
 
 
-# ---------- the month ----------
+# ---------- a month, and a year of life ----------
 
 BEST_PHOTOS = 9
+BEST_OF_YEAR = 12
+MOST_CHOSEN = 30
+# a calendar month, or the n-th year of life (from 0)
+PERIOD = r"^(\d{4}-(0[1-9]|1[0-2])|life-\d{1,3})$"
 MONTHS_EN = "January February March April May June July August September October November December".split()
 MONTHS_UK = "січень лютий березень квітень травень червень липень серпень вересень жовтень листопад грудень".split()
 
@@ -211,38 +218,91 @@ def _month_after(first: date) -> date:
     return (first + timedelta(days=31)).replace(day=1)
 
 
-def _best_photos(rows: list[Moment], db: Session) -> list[dict]:
-    """One of each moment, the favorites and milestones first; only then second
-    ones. In the order in which they were taken."""
+def _anniversary(birth: date, n: int) -> date:
+    last = 28 if birth.month == 2 and birth.day == 29 and not _leap(birth.year + n) else birth.day
+    return birth.replace(year=birth.year + n, day=last)
+
+
+def _leap(year: int) -> bool:
+    return year % 4 == 0 and (year % 100 != 0 or year % 400 == 0)
+
+
+def _chosen(db: Session, key: str) -> dict:
+    """What was written and picked by hand for a month or year."""
+    row = find_setting(db, child_key(db, "periods"))
+    return (row.value if row else {}).get(key) or {}
+
+
+def _best_photos(rows: list[Moment], db: Session, chosen: list[str] = (), of_year: date | None = None) -> list[dict]:
+    """Those chosen by hand, in that order. Otherwise one of each moment, the favorites
+    and milestones first; only then second ones. In the order in which they were taken.
+    `of_year` (the day it begins): from each of its months, as far as there are any."""
     files = media_store.attached(db, "moment_id", [m.id for m in rows])
+    if chosen:
+        by_uid = {f["uid"]: (m.id, f) for m in rows for f in files.get(m.id, []) if f["thumb_url"] and f["kind"] == "image"}
+        if mine := [by_uid[uid] for uid in chosen if uid in by_uid]:
+            return [{"moment_id": m, "rank": n, "file": f} for n, (m, f) in enumerate(mine)]
     ranked = sorted(rows, key=lambda m: (not m.favorite, m.kind != "milestone", not m.title, m.date, m.id))
     photos = {m.id: [f for f in files.get(m.id, []) if f["thumb_url"] and f["kind"] == "image"] for m in rows}
     found = [(i, n, m) for n, m in enumerate(ranked) for i in range(len(photos[m.id]))]
-    best = sorted(sorted(found, key=lambda x: x[:2])[:BEST_PHOTOS], key=lambda x: (x[2].date, x[2].time or "", x[2].id, x[0]))
+    found.sort(key=lambda x: x[:2])
+    if of_year:
+        turn: dict[int, int] = {}
+
+        def round_of(m: Moment) -> int:
+            month = (m.date - of_year).days * 12 // 366
+            turn[month] = turn.get(month, 0) + 1
+            return turn[month]
+
+        found = [x for _, _, x in sorted((round_of(x[2]), n, x) for n, x in enumerate(found))]
+    best = sorted(found[: BEST_OF_YEAR if of_year else BEST_PHOTOS], key=lambda x: (x[2].date, x[2].time or "", x[2].id, x[0]))
     return [{"moment_id": m.id, "rank": (i, n), "file": photos[m.id][i]} for i, n, m in best]
 
 
-def _month_moments(db: Session, first: date) -> list[Moment]:
+def _moments_between(db: Session, first: date, after: date) -> list[Moment]:
     return list(
         db.execute(
             select(Moment)
             .where(
                 Moment.child_id == current_child(db).id, Moment.deleted_at.is_(None), Moment.kind != "health",
-                Moment.date_precision.in_(("day", "month")), Moment.date >= first, Moment.date < _month_after(first),
+                Moment.date_precision.in_(("day", "month")), Moment.date >= first, Moment.date < after,
             )
             .order_by(Moment.date, Moment.time, Moment.id)
         ).scalars()
     )
 
 
-def month_summary(db: Session, first: date) -> dict:
-    """A calendar month; one that isn't over is compared with as many days of
-    the one before."""
+def _growth_since_birth(db: Session, growth: list[dict]) -> list[dict]:
+    child = current_child(db)
+    at_birth = {"weight": child.birth_weight_g, "height": child.birth_length_cm}
+    for g in growth:
+        if g["change"] is None and at_birth.get(g["key"]):
+            g.update(change=round(g["value"] - at_birth[g["key"]], 1), since=child.birth_date.isoformat())
+    return growth
+
+
+def period_summary(db: Session, key: str) -> dict:
+    """A calendar month or a year of life; one that isn't over is compared with
+    as many days of the one before."""
     today = _today(db)
-    after, before = _month_after(first), _month_before(first)
+    birth = current_child(db).birth_date
+    year = int(key[5:]) if key.startswith("life-") else None
+    if year is not None:
+        if birth is None or year > 150:
+            raise HTTPException(400, "Unknown date")
+        first, after = _anniversary(birth, year), _anniversary(birth, year + 1)
+        before = _anniversary(birth, year - 1) if year else None
+    else:
+        if key < "1900":
+            raise HTTPException(400, "Unknown date")
+        first = date.fromisoformat(f"{key}-01")
+        after, before = _month_after(first), _month_before(first)
+    if first > today:
+        raise HTTPException(400, "The date is in the future")
     last = after - timedelta(days=1)
-    before_to = min(before + (today - first), first - timedelta(days=1)) if last >= today else first - timedelta(days=1)
-    rows = _month_moments(db, first)
+    before_to = min(before + (today - first), first - timedelta(days=1)) if before and last >= today else first - timedelta(days=1)
+    rows = _moments_between(db, first, after)
+    chosen = _chosen(db, key)
     milestones = []
     for m in rows:
         if m.kind == "milestone":
@@ -253,23 +313,43 @@ def month_summary(db: Session, first: date) -> dict:
             )
     foods = [f["name"] for f in all_foods(db) if f["first"] and first.isoformat() <= str(f["first"]) <= last.isoformat()]
     return {
-        "month": f"{first:%Y-%m}", "from": first.isoformat(), "to": last.isoformat(), "complete": last < today,
-        "before": [before.isoformat(), before_to.isoformat()],
-        "totals": totals(start=first, end=last, db=db), "totals_before": totals(start=before, end=before_to, db=db),
-        "growth": _week_growth(db, first, last),
+        "month": key, "year": year, "from": first.isoformat(), "to": last.isoformat(), "complete": last < today,
+        "before": [before.isoformat(), before_to.isoformat()] if before else None,
+        "totals": totals(start=first, end=last, db=db), "totals_before": totals(start=before, end=before_to, db=db) if before else [],
+        "words": chosen.get("words") or "", "chosen": chosen.get("photos") or [],
+        "growth": _growth_since_birth(db, _week_growth(db, first, last)) if year == 0 else _week_growth(db, first, last),
         "moments": len(rows), "milestones": milestones, "foods": foods,
-        "photos": [{"moment_id": p["moment_id"], "file": p["file"]} for p in _best_photos(rows, db)],
+        "photos": [{"moment_id": p["moment_id"], "file": p["file"]} for p in _best_photos(rows, db, chosen.get("photos") or [], first if year is not None else None)],
     }
 
 
 @router.get("/month")
-def month(month: str | None = Query(default=None, pattern=r"^\d{4}-(0[1-9]|1[0-2])$"), db: Session = Depends(get_db)):
-    """Default: the last full month."""
-    today = _today(db)
-    first = date.fromisoformat(f"{month}-01") if month and month >= "1900" else None
-    if month and (first is None or first > today):
-        raise HTTPException(400, "The date is in the future" if first else "Unknown date")
-    return month_summary(db, first or _month_before(today.replace(day=1)))
+def month(month: str | None = Query(default=None, pattern=PERIOD), db: Session = Depends(get_db)):
+    """A month ("2026-12") or a year of life ("life-2", the third one).
+    Default: the last full month."""
+    return period_summary(db, month or f"{_month_before(_today(db).replace(day=1)):%Y-%m}")
+
+
+class PeriodIn(BaseModel):
+    words: str | None = Field(default=None, max_length=5000)
+    photos: list[Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{32}$")]] | None = Field(default=None, max_length=MOST_CHOSEN)
+
+
+@router.put("/month")
+def write_month(body: PeriodIn, month: str = Query(pattern=PERIOD), db: Session = Depends(get_db)):
+    """A few words about it, and the photos that shall stand for it. What is
+    left out stays as it is; empty means: nothing written, photos by themselves."""
+    key = child_key(db, "periods")
+    row = find_setting(db, key)
+    periods = dict(row.value) if row else {}
+    mine = {**(periods.get(month) or {}), **body.model_dump(exclude_none=True)}
+    mine = {k: v.strip() if k == "words" else list(dict.fromkeys(v)) for k, v in mine.items()}
+    periods[month] = {k: v for k, v in mine.items() if v}
+    if not periods[month]:
+        del periods[month]
+    _set_setting(db, key, periods)
+    db.commit()
+    return {"ok": True}
 
 
 def _plural(n: int, one: str, few: str, many: str) -> str:
@@ -279,10 +359,12 @@ def _plural(n: int, one: str, few: str, many: str) -> str:
 
 
 def month_text(s: dict, lang: str) -> tuple[str, str]:
-    """For the notification: what was new, the largest sums, the photos."""
+    """For the notification: what was written about it, what was new, the largest sums, the photos."""
     uk = lang == "uk"
     first = date.fromisoformat(s["from"])
-    parts = [f"⭐ {m['uk' if uk else 'en']}" for m in s["milestones"][:3]]
+    words = " ".join(s["words"].split())
+    parts = [words if len(words) <= 120 else words[:119] + "…"] if words else []
+    parts += [f"⭐ {m['uk' if uk else 'en']}" for m in s["milestones"][:3]]
     if len(s["milestones"]) > 3:
         parts[-1] += f" +{len(s['milestones']) - 3}"
     if s["foods"]:
@@ -304,6 +386,13 @@ def month_text(s: dict, lang: str) -> tuple[str, str]:
         parts.append(f"📖 {n} {_plural(n, 'момент', 'моменти', 'моментів') if uk else 'moment' + ('s' if n != 1 else '')}")
     if not parts:
         parts = [f"{x['count']}×" for x in s["totals"][:1]]
+    if (n := s["year"]) is not None:
+        years = n + 1
+        if uk:
+            title = f"🎂 {years} {_plural(years, 'рік', 'роки', 'років')}! Ось яким був цей рік"
+        else:
+            title = f"🎂 {years} year{'s' if years != 1 else ''} old! This is how the year was"
+        return title, " · ".join(parts)
     name = (MONTHS_UK if uk else MONTHS_EN)[first.month - 1]
     return (f"📅 Ваш {name}" if uk else f"📅 Your {name}"), " · ".join(parts)
 
@@ -380,21 +469,33 @@ def notices(db: Session, child, now: datetime) -> list[dict]:
                     return week_text(week_summary(db, monday), lang)
 
             out.append({"kind": "weekly_summary", "at": at, "late": late, "text": week_notice, "page": "#stats"})
-    at = open_since(MONTH_AT, late) if today.day == 1 else None
-    if at:
+    birth = child.birth_date
+    periods = []
+    if today.day == 1:
         first = _month_before(today)
-        moments = _month_moments(db, first)
-        if moments or logged_since(first):
+        periods.append(("monthly_summary", MONTH_AT, f"{first:%Y-%m}", first, today))
+    if birth and today > birth and today == _anniversary(birth, today.year - birth.year):
+        n = today.year - birth.year - 1
+        periods.append(("yearly_summary", BIRTHDAY_AT, f"life-{n}", _anniversary(birth, n), today))
+    for kind, hour, key, first, after in periods:
+        at = open_since(hour, late)
+        if at is None:
+            continue
+        moments = _moments_between(db, first, after)
+        if not moments and not logged_since(first):
+            continue
 
-            def month_notice(lang: str) -> tuple[str, str]:
-                with as_child(child.id):
-                    return month_text(month_summary(db, first), lang)
+        def period_notice(lang: str, key=key) -> tuple[str, str]:
+            with as_child(child.id):
+                return month_text(period_summary(db, key), lang)
 
-            best = min(_best_photos(moments, db), key=lambda p: p["rank"], default=None)
-            out.append(
-                {"kind": "monthly_summary", "at": at, "late": late, "text": month_notice,
-                 "image": best and best["file"]["thumb_url"], "page": f"#story/month/{first:%Y-%m}"}
-            )
+        with as_child(child.id):
+            chosen = _chosen(db, key).get("photos") or []
+        best = min(_best_photos(moments, db, chosen, first if kind == "yearly_summary" else None), key=lambda p: p["rank"], default=None)
+        out.append(
+            {"kind": kind, "at": at, "late": late, "text": period_notice,
+             "image": best and best["file"]["thumb_url"], "page": f"#story/month/{key}"}
+        )
     return out
 
 

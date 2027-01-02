@@ -469,12 +469,6 @@ function detectDefaultLang() {
   return nav.startsWith("uk") ? "uk" : "en";
 }
 
-function t(str) {
-  if (str == null) return str;
-  const dict = I18N[state.lang];
-  return (dict && dict[str]) ?? str;
-}
-
 // For strings *composed* elsewhere (server-side summaries) rather than
 // looked up whole - swaps every known phrase it contains.
 function tSummary(str) {
@@ -2583,10 +2577,6 @@ const MEDALS = ["🥇", "🥈", "🥉"];
 const PERSON_COLORS = ["#4f5f9e", "#b8863b", "#3c7a5c", "#a5463f", "#3f86b0", "#8c3f60", "#6f8340", "#b0653a"];
 const UNASSIGNED_COLOR = "#9aa0aa";
 
-function esc(s) {
-  return String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
-}
-
 function compPeriodLabel(v) {
   return chipLabel(COMP_PERIODS.find((p) => p.v === v));
 }
@@ -4582,7 +4572,7 @@ function tp(key, en) {
 
 function pushLogLine(e) {
   const ct = e.key && choreType(e.key);
-  const what = ct ? `${esc(ct.icon)} ` : e.key && e.key.startsWith("health") ? "🩺 " : { memories: "💭 ", weekly_summary: "📊 ", monthly_summary: "📅 ", special_days: "🎄 ", "on:likely_sleep": "😴 ", "on:likely_feeding": "🍼 ", likely_sleep: "😴 ", likely_feeding: "🍼 " }[e.key] || "";
+  const what = ct ? `${esc(ct.icon)} ` : e.key && e.key.startsWith("health") ? "🩺 " : { memories: "💭 ", weekly_summary: "📊 ", monthly_summary: "📅 ", yearly_summary: "🎂 ", special_days: "🎄 ", "on:likely_sleep": "😴 ", "on:likely_feeding": "🍼 ", likely_sleep: "😴 ", likely_feeding: "🍼 " }[e.key] || "";
   const kind = tp(`push log: ${e.kind}`, PUSH_LOG_EN[e.kind] || e.kind);
   const detail = e.detail && !/^due /.test(e.detail) ? ` (${esc(e.detail)})` : "";
   return `<div class="push-log-row ${e.kind === "error" || e.kind === "gone" ? "bad" : e.kind === "received" ? "good" : ""}">
@@ -4598,6 +4588,7 @@ const HEALTH_PUSH = [
   ["special_days", "🎄 First holidays and your traditions, a week ahead"],
   ["weekly_summary", "📊 The week in numbers, Mondays at 9:00"],
   ["monthly_summary", "📅 The month: what was new, totals and the best photos, on the 1st at 9:30"],
+  ["yearly_summary", "🎂 The year: the same on the birthday, at 9:15"],
 ];
 
 // off until asked for; kept in the same list as "on:<name>"

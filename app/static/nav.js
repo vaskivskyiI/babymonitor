@@ -20,7 +20,7 @@ const NAV_VIEWS = {
     get: () => (mc.view === "month" ? `month/${monthly.month}` : mc.view),
     set: (v, month) => {
       mc.view = v;
-      if (/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) monthly.month = month;
+      if (/^(\d{4}-(0[1-9]|1[0-2])|life-\d{1,3})$/.test(month)) monthly.month = month;
     },
   },
   milestones: { all: ["list", "chart"], get: () => mc.mView, set: (v) => (mc.mView = v) },
@@ -54,7 +54,7 @@ const keepScroll = () => history.replaceState({ ...history.state, depth: nav.dep
 
 // ---------- windows ----------
 
-const navWindows = [...document.querySelectorAll(".modal-backdrop, .lightbox, .print-sheet")];
+const navWindows = [...document.querySelectorAll(".modal-backdrop, .lightbox, .print-sheet, .ebook")];
 const isOpen = (el) => !el.classList.contains("hidden");
 
 const windowWatch = new MutationObserver(() => {

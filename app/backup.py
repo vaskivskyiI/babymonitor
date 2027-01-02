@@ -55,7 +55,7 @@ MAX_IMPORT_BYTES = 500 * 1024**3
 CHUNK = 1024 * 1024
 MEDIA_NAME_RE = re.compile(r"^media/([0-9a-f]{32})\.(?:(thumb|view)\.jpg|([a-z0-9]{2,4}))$")
 # belongs to the server it was made on, not to the child's data
-SKIP_SETTINGS = ("vapid", "push_ack:", "push_notified:", "immich_", "nightly_")
+SKIP_SETTINGS = ("vapid", "push_ack:", "push_notified:", "immich_", "nightly_", "share_")
 
 
 class _Sink:

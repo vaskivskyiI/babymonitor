@@ -131,20 +131,32 @@ folder with made-up years: `python scripts/demo_data.py demo` (see the top of
   dated on those days appear by themselves (Christmas and Easter by both church
   calendars). For a party on another day choose the *Yearly occasion* in the
   moment, under *More details*.
-- **Photo book** (📕 on the Story page): a year of life or a calendar year as
-  A4 pages to look through, print or save as PDF: cover, the day of birth, the
+- **Electronic book** (📖 on the Story page): the whole story to scroll through
+  on any screen, one volume per year of life: a cover, chapters by age, photos,
+  quotes, letters and your own words. Videos play silently while they are in
+  view; tap one for sound, or start the slideshow. Health notes are left out.
+- **Share with a link** (in the electronic book and on the Month page): see
+  [Private links](#private-links).
+- **Photo book** (📕 on the Story page), for paper: a year of life or a calendar year as
+  pages to look through, print or save as PDF: cover, the day of birth, the
   year in numbers, what was new, and the months with photos in changing
   layouts, quotes and letters. A tall favorite now and then fills a page. Choose only
   favorites, another cover photo, and whether the same occasions of earlier
   years are compared at the end. On a phone it is one column to scroll.
+  No photo is cropped: the layouts follow the shapes of the photos. Videos are
+  left out. **Look** chooses the color of the paper, the font, and A4 or square
+  (21 × 21 cm) pages.
   **Arrange the book** leaves out single photos or whole moments and changes
   their order within a month by dragging (on a phone hold a photo first; ⠿ moves
   a moment). Tap *Caption…* below a photo to write under it in the book or to
   give it a page of its own, and write a dedication for the first page. It is
   saved for everybody.
 - **Month** (on the Story page): the best photos, what was new, the foods tasted
-  for the first time and the totals beside the month before. On the 1st at 9:30
-  a push brings it, unless it is switched off in Settings.
+  for the first time and the totals beside the month before. Write a few words
+  about it and choose the photos yourself; the words appear in the electronic
+  book too. On the 1st at 9:30 a push brings it, unless it is switched off in
+  Settings. *Year of life* shows the same for a whole year, and a push brings it
+  on the birthday at 9:15.
 - **The day of birth**: the line "Born" in the story shows the hour, weight and
   length (Settings → Baby profile), and adds photos to that day.
 - **Look back** on the Today page: this day one/three/six months or any number
@@ -303,6 +315,21 @@ The rest of the family is added in Settings → People → *Add login*:
   `podman exec -it babymonitor python -m app.auth <username>`.
 - Passwords are stored as scrypt hashes, sessions and keys as SHA-256 hashes.
   Repeated wrong passwords are slowed down.
+
+### Private links
+
+For grandparents who don't want a login: *Share* in the electronic book makes a
+link to a month, a year or the whole story (then also what is added later).
+Whoever has the link can look at and download the photos and videos shown there,
+and nothing else: no health notes, no tracking, no changes. What you left out of
+the photo book is left out here as well, unless you untick it.
+
+- Links end after a month, a year or never, and can be switched off at any time.
+  The list shows when each was last opened.
+- Treat a link like a key: it also works for anyone it is forwarded to.
+- It only works where the app can be reached. For a link that opens outside your
+  home, make it while the app is open at its public HTTPS address.
+- Members and admins can make links, viewers can't. They are not in backups.
 
 On plain `http://` passwords and photos travel unencrypted. That is acceptable
 inside a home network; to reach the app from outside use HTTPS (a reverse proxy
@@ -1062,10 +1089,16 @@ Interactive OpenAPI docs are available at `/docs` (after signing in).
 | GET | `/api/totals` | Everything recorded so far, added up per kind; `?start=2026-01-01&end=2026-01-31` for a time |
 | GET | `/api/totals/months?key=feeding` | One kind per calendar month; `&by=age` per month of age |
 | GET | `/api/month?month=2026-12` | A month to look back on; default: the last full one |
+| PUT | `/api/month?month=2026-12` | Own `words` and `photos` (file ids) for it; `month=life-0` in both for the first year of life |
+| GET | `/api/ebook?part=life-0` | The electronic book: a year of life, a year (`2026`) or a month (`2026-12`) |
 | GET / PUT | `/api/nightly` | The nightly backups: settings, state and kept copies |
 | POST | `/api/nightly/run` | Make one now |
 | POST | `/api/nightly/{name}/prepare` | Check a kept copy; answers like `POST /api/restore` |
-| GET / PUT | `/api/book` | What was left out of the photo book, its order, captions, full pages and dedications |
+| GET / PUT | `/api/book` | What was left out of the photo book, its order, captions, full pages, dedications and look |
+
+For people who are signed in, not for API keys: `GET` / `POST /api/shares`
+(`part`, `name`, `days`, `like_book`) and `DELETE /api/shares/{id}` for the
+private links, which open at `/shared/{token}`.
 
 ### Immich
 

@@ -718,13 +718,13 @@ def link(
     return media_store.media_out(m)
 
 
-def _libraries(m: Media, who: Identity, db: Session) -> list[Immich]:
+def _libraries(m: Media, who: Identity | None, db: Session) -> list[Immich]:
     """Whose keys may open a linked file: of the person who added it, and when
     that is gone (or the data came from a backup) anyone's it works with."""
     url = _value(db, URL_KEY)
     rows = db.execute(select(Setting).where(Setting.key.startswith(KEY_PREFIX, autoescape=True))).scalars()
     keys = {int(r.key.removeprefix(KEY_PREFIX)): r.value["value"] for r in rows}
-    first = [i for i in (m.immich_account, who.account_id) if i in keys]
+    first = [i for i in (m.immich_account, who.account_id if who else None) if i in keys]
     return [_connect(db, keys[i]) for i in dict.fromkeys([*first, *keys])] if url else []
 
 

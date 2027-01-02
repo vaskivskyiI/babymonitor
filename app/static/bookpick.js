@@ -24,12 +24,12 @@ Object.assign(I18N.uk, {
   "Without photos": "Без фото",
 });
 
-const picks = { hidden: new Set(), moments: [], photos: [], covers: {}, whole: [], captions: {}, dedications: {}, timer: 0, chapters: [],
+const picks = { hidden: new Set(), moments: [], photos: [], covers: {}, whole: [], captions: {}, dedications: {}, look: {}, timer: 0, chapters: [],
   editing: null, // the photo whose caption is open
   arrows: null, // the moment that shows ↑ ↓
   dragging: false, dropped: false };
 
-const allPhotos = (m) => m.media.filter((f) => f.thumb_url);
+const allPhotos = (m) => m.media.filter((f) => f.thumb_url && f.kind === "image");
 
 async function loadPicks() {
   if (picks.timer) return; // a change is still on its way there
@@ -42,7 +42,7 @@ function savePicks() {
   picks.timer = setTimeout(async () => {
     picks.timer = 0;
     try {
-      await api("/api/book", { method: "PUT", body: JSON.stringify({ hidden: [...picks.hidden], moments: picks.moments, photos: picks.photos, covers: picks.covers, whole: picks.whole, captions: picks.captions, dedications: picks.dedications }) });
+      await api("/api/book", { method: "PUT", body: JSON.stringify({ hidden: [...picks.hidden], moments: picks.moments, photos: picks.photos, covers: picks.covers, whole: picks.whole, captions: picks.captions, dedications: picks.dedications, look: picks.look }) });
     } catch (err) {
       failed(err);
     }

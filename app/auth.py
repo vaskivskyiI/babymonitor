@@ -56,7 +56,7 @@ USERNAME_RE = re.compile(r"^[^\s/\\]{2,40}$")
 MIN_PASSWORD = 8
 
 PUBLIC_PATHS = {"/", "/sw.js", "/healthz", "/api/auth/state", "/api/auth/login", "/api/auth/setup"}
-PUBLIC_PREFIXES = ("/static/", "/calendar/")  # the latter checks the token in its address
+PUBLIC_PREFIXES = ("/static/", "/calendar/", "/shared/")  # the last two check the token in their address
 SAFE_METHODS = {"GET", "HEAD", "OPTIONS"}
 # the only things a viewer may change: their own sign-in and notifications
 VIEWER_WRITES = ("/api/auth/", "/api/push/")

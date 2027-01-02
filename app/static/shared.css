@@ -1,0 +1,6 @@
+/* The page behind a private link, before the book is there. */
+html, body { margin: 0; height: 100%; background: #232a36; }
+.ebook, .ebook * { box-sizing: border-box; }
+#shared-wait { display: grid; place-content: center; justify-items: center; gap: 1rem; min-height: 100%; padding: 1.5rem; color: #fff; font: 1.25rem / 1.5 "Palatino Linotype", Palatino, Georgia, serif; text-align: center; }
+#shared-wait[hidden] { display: none; }
+#shared-again { min-height: 48px; padding: 0 1.4rem; border: 0; border-radius: 99px; background: #fffdf8; color: #2b2825; font: inherit; font-size: 1rem; cursor: pointer; }

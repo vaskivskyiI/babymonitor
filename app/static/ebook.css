@@ -1,0 +1,135 @@
+/* The electronic book (ebook.js), in the app and behind a private link. */
+.ebook { --serif: "Iowan Old Style", "Palatino Linotype", Palatino, Georgia, serif; --ui: ui-rounded, "SF Pro Rounded", "Segoe UI Variable Text", "Segoe UI", system-ui, Roboto, "Helvetica Neue", Arial, sans-serif;
+  --page: #fbf8f2; --ink: #2b2825; --soft: #756d63; --gold: #a27a45; --card: #fffdf9; --mix: 26%;
+  position: fixed; inset: 0; z-index: 90; overflow: hidden auto; background: var(--page); color: var(--ink); font: 1.06rem / 1.65 var(--ui); overflow-wrap: anywhere; -webkit-tap-highlight-color: transparent; }
+[data-theme="dark"] .ebook { --page: #12151b; --ink: #ece7dd; --soft: #a49d92; --gold: #d3ae76; --card: #1c212a; --mix: 9%; color-scheme: dark; }
+.ebook.hidden, .ebook .hidden { display: none; }
+.ebook :is(h1, h2, h3, p, dl, dd, blockquote) { margin: 0; }
+.ebook :is(h1, h2, h3) { font-family: var(--serif); font-weight: 600; text-wrap: balance; }
+.ebook :focus-visible { outline: 2px solid var(--gold); outline-offset: 3px; }
+
+.eb-bar { position: fixed; z-index: 3; left: 0; right: 0; top: 0; display: flex; align-items: center; gap: 0.5rem; padding: calc(0.45rem + env(safe-area-inset-top)) 0.8rem 0.45rem 1.1rem; color: #fff; transition: background 0.3s, color 0.3s; }
+.eb-inside .eb-bar { background: color-mix(in srgb, var(--page) 86%, transparent); color: var(--ink); backdrop-filter: blur(14px); }
+.eb-bar b { flex: 1 1 0; min-width: 0; overflow: hidden; font-family: var(--serif); font-weight: 600; text-overflow: ellipsis; white-space: nowrap; opacity: 0; transition: opacity 0.3s; }
+.eb-inside .eb-bar b { opacity: 1; }
+.eb-bar select { max-width: 11rem; min-height: 42px; padding: 0 0.6rem; border: 1px solid color-mix(in srgb, currentColor 30%, transparent); border-radius: 99px; background: transparent; color: inherit; font: inherit; font-size: 0.92rem; cursor: pointer; }
+.eb-bar option { background: var(--card); color: var(--ink); }
+.eb-bar i { position: absolute; left: 0; right: 0; bottom: 0; height: 2px; background: var(--gold); transform: scaleX(0); transform-origin: 0 0; }
+.eb-icon { flex: none; display: inline-grid; place-items: center; min-width: 44px; min-height: 44px; padding: 0; border: 0; border-radius: 50%; background: none; color: inherit; font: 1.1rem / 1 var(--ui); text-decoration: none; cursor: pointer; }
+.eb-icon:hover { background: color-mix(in srgb, currentColor 12%, transparent); }
+
+/* the cover: the photo as it is, over a haze of its own colours */
+.eb-cover { position: relative; isolation: isolate; display: flex; align-items: center; justify-content: center; gap: clamp(2rem, 6vw, 5.5rem); min-height: 100vh; min-height: 100dvh; padding: 5rem clamp(1.2rem, 5vw, 4rem) 3rem; overflow: hidden; background: #232a36; color: #fff; }
+.eb-haze { position: absolute; z-index: -1; inset: -60px; background-position: center; background-size: cover; filter: blur(38px) brightness(0.42) saturate(1.15); }
+.eb-cover > img { flex: 0 1 auto; display: block; width: min(52vw, 680px, calc(74vh * var(--r))); min-width: 0; height: auto; object-fit: contain; border: clamp(6px, 0.9vw, 12px) solid #fffdf8; border-radius: 3px; box-shadow: 0 30px 70px rgb(0 0 0 / 0.5); transform: rotate(-1.2deg); }
+.eb-cover > div:last-child { flex: 0 1 auto; min-width: 0; max-width: 34rem; }
+.eb-cover p { color: #ecd2a2; letter-spacing: 0.18em; text-transform: uppercase; font-size: 0.95rem; }
+.eb-cover h1 { margin: 0.1em 0 0.35em; font-size: clamp(3.2rem, 9vw, 7rem); line-height: 1; letter-spacing: -0.03em; }
+.eb-start { display: flex; flex-wrap: wrap; gap: 0.7rem; }
+.eb-go { min-height: 48px; padding: 0 1.5rem; border: 1px solid transparent; border-radius: 99px; background: #fffdf8; color: #2b2825; font: 600 1rem / 1 var(--ui); cursor: pointer; }
+.eb-go.ghost { border-color: rgb(255 255 255 / 0.55); background: none; color: inherit; }
+.eb-cover nav { display: flex; flex-wrap: wrap; gap: 0.2rem 1.3rem; margin-top: 2.2rem; }
+.eb-cover nav button { min-height: 44px; padding: 0; border: 0; border-bottom: 1px solid transparent; background: none; color: rgb(255 255 255 / 0.75); font: 1rem / 1.3 var(--serif); cursor: pointer; }
+.eb-cover nav button:hover { color: #fff; }
+.eb-cover nav [aria-current] { border-color: #ecd2a2; color: #fff; }
+
+.eb-dedication { max-width: 44rem; margin: 0 auto; padding: clamp(5rem, 18vh, 11rem) 1.5rem; text-align: center; }
+.eb-dedication p { font: italic clamp(1.3rem, 2.6vw, 1.8rem) / 1.6 var(--serif); white-space: pre-line; text-wrap: pretty; }
+.eb-born { padding: clamp(4rem, 12vh, 8rem) 1.5rem; background: color-mix(in srgb, #e9d8bf var(--mix), var(--page)); text-align: center; }
+.eb-born small, .eb-note small { color: var(--gold); font-weight: 600; font-size: 0.85rem; letter-spacing: 0.14em; text-transform: uppercase; }
+.eb-born h2 { margin-top: 0.4rem; font-size: clamp(2rem, 6vw, 3.8rem); line-height: 1.1; }
+.eb-hour { margin-top: 0.3rem !important; font: italic 1.6rem / 1.4 var(--serif); }
+.eb-born dl { display: flex; justify-content: center; margin-top: 2rem; }
+.eb-born dl div { padding: 0 2rem; }
+.eb-born dl div + div { border-left: 1px solid color-mix(in srgb, var(--gold) 50%, transparent); }
+.eb-born dd { font: 1.7rem / 1.3 var(--serif); }
+.eb-born dt { color: var(--soft); font-size: 0.9rem; }
+
+.eb-chapter { padding: clamp(3rem, 9vh, 6.5rem) 16px clamp(3rem, 9vh, 6.5rem); background: linear-gradient(color-mix(in srgb, var(--tint, #e9d8bf) var(--mix), var(--page)), var(--page) 60rem); scroll-margin-top: 0; }
+.eb-chapter > header { margin: 0 auto clamp(2.5rem, 8vh, 5rem); text-align: center; }
+.eb-chapter > header h2 { font-size: clamp(2.4rem, 7vw, 4.6rem); line-height: 1.05; letter-spacing: -0.02em; }
+.eb-chapter > header p { margin-top: 0.6rem; color: var(--soft); }
+.eb-item { display: flow-root; max-width: 1080px; margin: 0 auto clamp(3rem, 10vh, 6rem); }
+.eb-item:last-child { margin-bottom: 0; }
+
+.eb-gallery { position: relative; max-width: 100%; margin: 0 auto; }
+.eb-gallery + .eb-gallery { margin-top: 12px; }
+.eb-media { position: absolute; display: block; padding: 0; overflow: hidden; border: 0; border-radius: 6px; background: color-mix(in srgb, var(--ink) 9%, var(--page)); color: #fff; font: inherit; cursor: zoom-in; }
+.eb-media :is(img, video) { position: absolute; inset: 0; display: block; width: 100%; height: 100%; object-fit: contain; }
+.eb-media video { opacity: 0; transition: opacity 0.4s; background: #000; }
+.eb-media.plays video { opacity: 1; }
+.eb-play { position: absolute; left: 50%; top: 50%; display: grid; place-items: center; width: 64px; height: 64px; padding-left: 4px; border-radius: 50%; background: rgb(20 18 16 / 0.5); backdrop-filter: blur(6px); font-size: 1.4rem; font-style: normal; transform: translate(-50%, -50%); transition: opacity 0.3s; }
+.eb-media.plays .eb-play { left: auto; right: 10px; top: auto; bottom: 10px; width: 36px; height: 36px; padding: 0; font-size: 0; transform: none; }
+.eb-media.plays .eb-play::after { content: "🔇"; font-size: 1rem; }
+.eb-media.no-still { background: #2a2d34; }
+.eb-media em { position: absolute; left: 0; right: 0; bottom: 0; padding: 2rem 1rem 0.7rem; background: linear-gradient(transparent, rgb(20 15 10 / 0.65)); font: italic 1rem / 1.35 var(--serif); text-align: left; }
+.eb-media.is-video em { padding-right: 3.6rem; }
+
+.eb-words { max-width: 40rem; margin: 1.3rem auto 0; text-align: center; }
+.eb-words h3, .eb-note h3 { font-size: clamp(1.35rem, 2.6vw, 1.8rem); line-height: 1.25; }
+.eb-story { margin-top: 0.6rem !important; white-space: pre-line; text-wrap: pretty; }
+.eb-words .eb-story:not(h3 + .eb-story) { margin-top: 0 !important; }
+.eb-meta { margin-top: 0.5rem !important; color: var(--soft); font-size: 0.9rem; }
+.eb-star { display: inline-grid; place-items: center; width: 3rem; height: 3rem; margin-bottom: 0.5rem; border: 1px solid color-mix(in srgb, var(--gold) 60%, transparent); border-radius: 50%; background: var(--card); color: var(--gold); font-size: 1.35rem; line-height: 1; }
+.eb-doc { display: inline-block; margin-top: 0.6rem; color: var(--gold); }
+.eb-pair { display: flex; align-items: flex-start; justify-content: center; gap: 40px; }
+.eb-pair article { min-width: 0; }
+.eb-pair .eb-words { padding: 0 0.5rem; }
+.eb-beside { display: flex; align-items: center; justify-content: center; gap: clamp(2rem, 5vw, 4.5rem); }
+.eb-beside.turned { flex-direction: row-reverse; }
+.eb-beside .eb-gallery { flex: none; margin: 0; }
+.eb-beside .eb-words { flex: 0 1 auto; margin: 0; text-align: left; }
+.eb-only .eb-words { margin-top: 0; }
+.eb-quote { text-align: center; }
+.eb-quote blockquote { position: relative; max-width: 50rem; margin: 0 auto; padding-top: 3.4rem; font: italic clamp(1.6rem, 4.4vw, 2.7rem) / 1.35 var(--serif); white-space: pre-line; text-wrap: balance; }
+.eb-quote blockquote::before { content: "“"; position: absolute; left: 0; right: 0; top: 0; height: 3rem; color: var(--gold); font: 6rem / 1 var(--serif); }
+.eb-quote h3 { margin-top: 0.8rem; font-size: 1.1rem; }
+.eb-letter { max-width: 46rem; margin: 0 auto; padding: clamp(1.8rem, 6vw, 4rem); border-radius: 4px; background: var(--card); box-shadow: 0 18px 50px rgb(60 45 30 / 0.14); }
+.eb-gallery + .eb-letter { margin-top: 1.5rem; }
+.eb-letter .eb-words { max-width: none; margin: 0; font-family: var(--serif); font-size: 1.14rem; text-align: left; }
+.eb-letter .eb-meta { font-family: var(--ui); }
+.eb-note { max-width: 46rem; padding: 2rem clamp(1.4rem, 5vw, 3rem); border-left: 3px solid var(--gold); background: color-mix(in srgb, var(--card) 75%, transparent); }
+.eb-note .eb-story { font: 1.16rem / 1.7 var(--serif); }
+
+.eb-numbers { display: flex; flex-wrap: wrap; justify-content: center; gap: 2.2rem clamp(2rem, 6vw, 5rem); padding: clamp(3.5rem, 11vh, 7rem) 1.5rem; background: color-mix(in srgb, #c9d6e4 var(--mix), var(--page)); text-align: center; }
+.eb-numbers b { display: block; font: 600 clamp(2.2rem, 5vw, 3.4rem) / 1.1 var(--serif); letter-spacing: -0.02em; }
+.eb-numbers span { color: var(--soft); }
+.eb-end { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 1rem; padding: clamp(4rem, 14vh, 8rem) 1.5rem calc(5rem + env(safe-area-inset-bottom)); }
+.eb-end p { flex: 1 1 100%; font: italic 1.5rem / 1.4 var(--serif); text-align: center; }
+.eb-end p:empty { display: none; }
+.eb-end .eb-go { background: var(--ink); color: var(--page); }
+.eb-end .eb-go.ghost { border-color: color-mix(in srgb, var(--ink) 35%, transparent); background: none; color: var(--ink); }
+
+.eb-moves .eb-rise { opacity: 0; transform: translateY(26px); transition: opacity 0.8s ease, transform 0.8s cubic-bezier(0.2, 0.7, 0.2, 1); }
+.eb-moves .eb-rise.in { opacity: 1; transform: none; }
+
+/* one photo or video over the whole screen */
+.ebook.ebook-view { z-index: 91; display: flex; flex-direction: column; overflow: hidden; background: #0b0b0d; color: #fff; }
+.ebook.ebook-view.hidden { display: none; }
+.ev-stage { flex: 1 1 auto; min-height: 0; display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr); place-items: center; }
+.ev-stage :is(img, video) { max-width: 100%; max-height: 100%; object-fit: contain; animation: ev-in 0.35s ease; }
+.ev-stage p { max-width: 24rem; padding: 1rem; text-align: center; }
+@keyframes ev-in { from { opacity: 0.2; } }
+.ebook-view .eb-icon { background: rgb(40 40 46 / 0.72); }
+.ebook-view .eb-icon:disabled { visibility: hidden; }
+.ebook-view > .eb-icon { position: absolute; }
+.ebook-view > .sheet-quit { right: 0.7rem; top: calc(0.7rem + env(safe-area-inset-top)); }
+.ev-prev, .ev-next { top: calc(50% - 46px); width: 48px; height: 48px; font-size: 1.6rem; }
+.ev-prev { left: 0.7rem; }
+.ev-next { right: 0.7rem; }
+.ev-foot { display: flex; align-items: center; gap: 0.5rem; padding: 0.6rem 0.9rem calc(0.6rem + env(safe-area-inset-bottom)) 1.1rem; }
+.ev-foot > div { flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; line-height: 1.35; }
+.ev-foot strong { font-family: var(--serif); font-size: 1.1rem; }
+.ev-foot span { opacity: 0.75; font-size: 0.85rem; }
+
+@media (max-width: 760px) {
+  .eb-cover { flex-direction: column; gap: 2rem; padding: 4.5rem 1.3rem 2rem; text-align: center; }
+  .eb-cover > img { width: min(82vw, calc(46vh * var(--r))); }
+  .eb-cover h1 { font-size: clamp(3rem, 17vw, 5rem); }
+  .eb-start, .eb-cover nav { justify-content: center; }
+  .eb-cover nav { margin-top: 1.2rem; }
+  .eb-item { margin-bottom: 3.6rem; }
+  .eb-words { padding: 0 0.4rem; }
+  .eb-bar select { max-width: 9rem; }
+}
+@media (max-height: 560px) and (min-width: 561px) { .eb-cover h1 { font-size: 3rem; } }

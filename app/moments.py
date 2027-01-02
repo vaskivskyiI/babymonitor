@@ -8,7 +8,7 @@ import re
 from collections import defaultdict
 from datetime import date, datetime, timedelta, timezone
 from datetime import date as date_type  # the models below have a field called `date`
-from typing import Annotated, Optional
+from typing import Annotated, Literal, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import JSONResponse
@@ -357,6 +357,7 @@ class BookIn(BaseModel):
     whole: list[Uid] = Field(default=[], max_length=50000)  # photos with a page of their own
     captions: dict[Uid, Annotated[str, StringConstraints(max_length=300)]] = {}
     dedications: dict[BookKey, Annotated[str, StringConstraints(max_length=1500)]] = {}
+    look: dict[Literal["paper", "font", "format"], Annotated[str, StringConstraints(pattern=r"^[a-z0-9]{1,12}$")]] = {}
 
 
 @router.get("/book")
