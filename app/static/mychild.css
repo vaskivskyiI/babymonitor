@@ -19,7 +19,7 @@ a.btn { display: inline-flex; align-items: center; text-decoration: none; }
 
 .toast { bottom: calc(1rem + var(--bar)); z-index: 130; width: max-content; max-width: min(480px, calc(100vw - 2rem)); }
 /* an offer from before must not cover the question being asked now */
-body:has(.modal-backdrop:not(.hidden)) .action-toast { display: none; }
+body:has(.modal-backdrop:not(.hidden, .of-day)) .action-toast { display: none; }
 .action-toast { display: flex; align-items: center; gap: 0.9rem; }
 .action-toast button { background: none; border: 0; color: inherit; font: inherit; font-weight: 700; text-decoration: underline; min-height: 32px; cursor: pointer; }
 

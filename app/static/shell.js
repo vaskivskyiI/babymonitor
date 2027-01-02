@@ -5,6 +5,11 @@ Object.assign(I18N.uk, {
   "More": "Ще",
   "Light or dark": "Світла чи темна тема",
   "Appearance": "Вигляд",
+  "Colours": "Кольори",
+  "Navy": "Синя",
+  "Forest": "Лісова",
+  "Plum": "Сливова",
+  "Graphite": "Графітова",
   "Auto": "Авто",
   "Light": "Світла",
   "Dark": "Темна",
@@ -32,6 +37,11 @@ Object.assign(I18N.uk, {
 // Each device has its own choice; without one it follows the system. What is
 // stored here is applied before the first paint by the script in index.html.
 
+// name, main colour and accent, for the samples in Settings; the themes
+// themselves are in style.css
+const COLOR_THEMES = { navy: ["Navy", "#2b3c5b", "#b8965a"], forest: ["Forest", "#2a4a3a", "#b08d57"], plum: ["Plum", "#573049", "#b98a6e"], graphite: ["Graphite", "#34363b", "#9a8f7f"] };
+const colorChoice = () => (COLOR_THEMES[localStorage.getItem("mc_colors")] ? localStorage.getItem("mc_colors") : "navy");
+
 const systemDark = matchMedia("(prefers-color-scheme: dark)");
 
 function themeChoice() {
@@ -42,9 +52,13 @@ function themeChoice() {
 function applyTheme() {
   const choice = themeChoice();
   document.documentElement.dataset.theme = choice === "auto" ? (systemDark.matches ? "dark" : "light") : choice;
+  const colors = (document.documentElement.dataset.colors = colorChoice());
   document.querySelector('meta[name="theme-color"]').content = getComputedStyle(document.documentElement).getPropertyValue("--bg").trim();
   $("theme-choice").innerHTML = [["auto", "Auto"], ["light", "Light"], ["dark", "Dark"]]
     .map(([v, l]) => `<button type="button" data-theme-choice="${v}" class="${v === choice ? "active" : ""}" aria-pressed="${v === choice}">${t(l)}</button>`)
+    .join("");
+  $("color-choice").innerHTML = Object.entries(COLOR_THEMES)
+    .map(([v, [l, one, two]]) => `<button type="button" data-colors-choice="${v}" aria-pressed="${v === colors}"><i style="--one:${one};--two:${two}"></i>${t(l)}</button>`)
     .join("");
 }
 
@@ -60,6 +74,14 @@ $("theme-choice").addEventListener("click", (e) => {
   const b = e.target.closest("[data-theme-choice]");
   if (b) chooseTheme(b.dataset.themeChoice);
 });
+$("color-choice").addEventListener("click", (e) => {
+  const choice = e.target.closest("button")?.dataset.colorsChoice;
+  if (!choice) return;
+  if (choice === "navy") localStorage.removeItem("mc_colors");
+  else localStorage.setItem("mc_colors", choice);
+  applyTheme();
+  $("color-choice").querySelector(`[data-colors-choice="${choice}"]`).focus();
+});
 $("lang-switcher").addEventListener("change", applyTheme); // its words
 applyTheme();
 
@@ -71,7 +93,7 @@ function openSheet(title, html) {
   if ($("sheet-backdrop").classList.contains("hidden")) sheetOpener = document.activeElement; // not when one sheet follows another
   $("sheet-title").textContent = t(title);
   $("sheet-body").innerHTML = html;
-  $("sheet-backdrop").classList.remove("hidden");
+  $("sheet-backdrop").classList.remove("hidden", "of-day");
   $("sheet-backdrop").querySelector(".modal").scrollTop = 0;
   $("sheet-close").focus({ preventScroll: true, focusVisible: false });
 }
@@ -177,7 +199,7 @@ function renderRibbon() {
       <button type="button" class="link-btn" data-all-days>${t("Compare days")}</button>
       <button type="button" class="icon-btn" data-day-step="1" aria-label="${t("Day before")}" title="${t("Day before")}">${icon("left")}</button>
       <button type="button" class="icon-btn" data-day-step="-1" ${ribbon.back ? "" : "disabled"} aria-label="${t("Day after")}" title="${t("Day after")}">${icon("right")}</button></div>
-    <div class="rb-track" data-day-open title="${t("Open this day in the history")}">${HOURS_HTML}<div class="rb-sky">${html}${
+    <div class="rb-track" data-day-open role="button" tabindex="0" title="${t("Open this day's entries")}" aria-label="${t("Open this day's entries")}">${HOURS_HTML}<div class="rb-sky">${html}${
       ribbon.back ? "" : `<span class="rb-ahead" style="left:${now}"></span>`
     }</div>${ribbon.back ? "" : `<span class="rb-now" style="left:${now}"></span>`}</div>
     <div class="rb-legend">${legend.join("") || `<span class="muted">${t("Nothing recorded on this day.")}</span>`}</div>`
@@ -192,11 +214,13 @@ $("ribbon").addEventListener("click", async (e) => {
     await loadRibbon();
     renderRibbon();
   } else if (e.target.closest("[data-day-open]")) {
-    hist.date = ribbon.back ? isoDay(ribbonDay()) : "";
-    $("history-date").value = hist.date;
-    hist.events = [];
-    showTab("history");
+    openDay(isoDay(ribbonDay()));
   }
+});
+$("ribbon").addEventListener("keydown", (e) => {
+  if (!e.target.matches("[data-day-open]") || !["Enter", " "].includes(e.key)) return;
+  e.preventDefault();
+  openDay(isoDay(ribbonDay()));
 });
 
 // ---------- keyboard ----------
@@ -205,7 +229,7 @@ $("ribbon").addEventListener("click", async (e) => {
 const SHORTCUT_PAGES = ["dashboard", "tracking", "story", "milestones", "health", "competition", "settings"];
 
 document.addEventListener("keydown", (e) => {
-  if (e.key === "Escape") return closeSheet();
+  if (e.key === "Escape") return e.defaultPrevented ? undefined : closeSheet(); // a form over it goes first
   const typing = e.target.closest?.("input, textarea, select, [contenteditable]");
   const covered = document.querySelector(".modal-backdrop:not(.hidden), .lightbox:not(.hidden), .print-sheet:not(.hidden)");
   if (typing || covered || e.ctrlKey || e.metaKey || e.altKey || e.repeat || document.body.classList.contains("signed-out")) return;

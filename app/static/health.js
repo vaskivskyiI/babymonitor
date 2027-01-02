@@ -100,6 +100,10 @@ Object.assign(I18N.uk, {
   "in 24 h": "за 24 год",
   "every {n} h": "кожні {n} год",
   "Give now": "Дати зараз",
+  "Give": "Дати",
+  "not before {time}": "не раніше {time}",
+  "last {time}": "востаннє {time}",
+  "Tomorrow": "Завтра",
   "Finish": "Завершити",
   "Doses given": "Дані дози",
   "For": "Від чого",
@@ -1111,28 +1115,9 @@ function renderHomeHealth() {
   // ones may simply not be recorded here, so they don't nag on this page.
   const soon = openDoses().filter((d) => d.from && daysBetween(hl.data.today, d.from) <= PLAN_AHEAD_DAYS && daysBetween(d.from, hl.data.today) <= 60);
   const soonVisits = [...unreportedVisits().filter((r) => daysBetween(r.date, hl.data.today) <= 7), ...openVisits().filter((r) => daysBetween(hl.data.today, r.date) <= PLAN_AHEAD_DAYS)];
-  const go = (view, label) => `<button type="button" class="link-btn" data-h-go="${view}">${t(label)}</button>`;
-  box.innerHTML =
-    ill
-      .map((r) => {
-        const temp = hChildren(r, "temperature")[0];
-        return `<div class="h-card now"><div class="h-head"><div><h3>🤒 ${esc(r.name)}</h3><div class="muted-note">${fill("day {n}", { n: daysBetween(r.date, hl.data.today) + 1 })}${
-          temp ? ` · <b>${celsius(temp)}</b> ${esc(hTime(temp.at))}` : ""
-        }</div></div>${canEdit() ? `<button type="button" class="btn secondary" data-h-add="temperature" data-parent="${r.uid}">${t("+ Temperature")}</button>` : go("illness", "See all")}</div></div>`;
-      })
-      .join("") +
-    meds
-      .map((m) => {
-        const s = doseState(m);
-        return `<div class="h-card now"><div class="h-head"><div><h3>💊 ${esc(m.name)}${m.data.dose ? ` <small>${esc(m.data.dose)}</small>` : ""}</h3>${doseLinesHtml(m, s)}</div>${
-          canEdit() ? `<button type="button" class="btn ${s.next ? "secondary" : ""}" data-h-give="${m.id}">${t("Give now")}</button>` : ""
-        }</div></div>`;
-      })
-      .join("") +
-    soonVisits.map(visitCardHtml).join("") +
-    (ill.length || meds.length || soonVisits.length ? `<div class="h-more">${go(ill.length ? "illness" : meds.length ? "medicine" : "appointment", "Health")}</div>` : "");
+  box.innerHTML = ill.map(illnessLineHtml).join("") + meds.map(medicineLineHtml).join("") + soonVisits.map(visitLineHtml).join("");
   const plan = $("home-plan");
-  plan.innerHTML = vaccinePlanHtml(due, soon, go("vaccine", "See all"));
+  plan.innerHTML = vaccinePlanHtml(due, soon);
   for (const el of [box, plan]) {
     bindHealth(el);
     bindDoses(el);
@@ -1143,24 +1128,81 @@ function renderHomeHealth() {
   }
 }
 
+// One line that opens with a tap; what is needed every few hours stays on it
+// as a button.
+const healthLineHtml = ({ key, emoji, name, text, tone = "", urgent, action = "", view, body }) =>
+  `<details class="plan-line ${urgent ? "urgent" : ""}" data-h-open="${key}" ${hl.open.has(key) ? "open" : ""}>
+    <summary><span aria-hidden="true">${emoji}</span><span class="plan-words"><b>${esc(name)}</b><span class="plan-text ${tone}">${esc(text)}</span></span>${action}${icon("down")}</summary>
+    ${body}<div class="h-more"><button type="button" class="link-btn" data-h-go="${view}">${t("See all")}</button></div></details>`;
+
+function illnessLineHtml(r) {
+  const temp = hChildren(r, "temperature")[0];
+  return healthLineHtml({
+    key: `home-${r.uid}`,
+    emoji: "🤒",
+    name: r.name,
+    text: [temp && `${celsius(temp)} ${hTime(temp.at)}`, fill("day {n}", { n: daysBetween(r.date, hl.data.today) + 1 })].filter(Boolean).join(" · "),
+    action: canEdit() ? `<button type="button" class="btn secondary" data-h-add="temperature" data-parent="${r.uid}" title="${t("+ Temperature")}" aria-label="${t("+ Temperature")}: ${esc(r.name)}">+ 🌡️</button>` : "",
+    view: "illness",
+    body: illnessCardHtml(r),
+  });
+}
+
+// The time of the last dose, or from when the next one may be given, is
+// always on the line: nobody should have to open it to avoid giving it twice.
+function medicineLineHtml(m) {
+  const s = doseState(m);
+  const text = s.next ? fill("not before {time}", { time: hTime(s.next) }) : s.last ? fill("last {time}", { time: hTime(s.last.at) }) : t("Not given yet");
+  const unsure = typeof off !== "undefined" && off.down ? "📴 " : "";
+  return healthLineHtml({
+    key: `home-${m.uid}`,
+    emoji: "💊",
+    name: m.name,
+    text: unsure + text,
+    tone: s.next || unsure ? "plan-wait" : s.limited ? "plan-ok" : "",
+    action: canEdit() ? `<button type="button" class="btn ${s.next ? "secondary" : ""}" data-h-give="${m.id}" title="${t("Give now")}" aria-label="${t("Give now")}: ${esc(m.name)}">${t("Give")}</button>` : "",
+    view: "medicine",
+    body: medicineCardHtml(m),
+  });
+}
+
+function visitLineHtml(r) {
+  const days = daysBetween(hl.data.today, r.date);
+  const time = r.data.time ? ` ${t("at")} ${r.data.time}` : "";
+  return healthLineHtml({
+    key: `home-${r.uid}`,
+    emoji: "🩺",
+    name: r.name,
+    text: days < 0 ? t("How did it go?") : days === 0 ? t("Today") + time : days === 1 ? t("Tomorrow") + time : visitWhen(r),
+    urgent: days === 0 || days === 1,
+    view: "appointment",
+    body: visitCardHtml(r),
+  });
+}
+
 // Vaccinations are known weeks ahead, so they are one line that opens with a
 // tap. It stands out only when an appointment is close (or was missed), or
 // when the time for a dose of the calendar is running out.
 const SOON_DAYS = 3;
 const ENDING_DAYS = 7;
 
-function vaccinePlanHtml(due, soon, all) {
+function vaccinePlanHtml(due, soon) {
   if (!due.length && !soon.length) return "";
   const days = (iso) => daysBetween(hl.data.today, iso);
   const next = due[0];
   const urgent = (next && days(next.date) <= SOON_DAYS) || soon.some((d) => d.to && days(d.to) <= ENDING_DAYS);
   const when = next ? (days(next.date) < 0 ? `${t("overdue since")} ${hDay(next.date)}` : days(next.date) === 0 ? t("due today") : hDay(next.date)) : "";
   const text = next ? [when, next.name, due.length > 1 ? `+${due.length - 1}` : "", soon.length ? fill("to plan: {n}", { n: soon.length }) : ""].filter(Boolean).join(" · ") : fill("to plan: {n}", { n: soon.length });
-  return `<details class="plan-line ${urgent ? "urgent" : ""}" data-h-open="home-plan" ${hl.open.has("home-plan") ? "open" : ""}>
-    <summary><span aria-hidden="true">${next && days(next.date) < 0 ? "⏰" : "💉"}</span><b>${t("Vaccinations")}</b><span class="plan-text">${esc(text)}</span>${icon("down")}</summary>
-    ${due.length ? `<div class="ms-list">${due.map(plannedRowHtml).join("")}</div>` : ""}
-    ${soon.length ? `<h3 class="h-title">${t("Vaccinations to plan")}</h3><div class="ms-list">${soon.map(doseRowHtml).join("")}</div>` : ""}
-    <div class="h-more">${all}</div></details>`;
+  return healthLineHtml({
+    key: "home-plan",
+    emoji: next && days(next.date) < 0 ? "⏰" : "💉",
+    name: t("Vaccinations"),
+    text,
+    urgent,
+    view: "vaccine",
+    body: `${due.length ? `<div class="ms-list">${due.map(plannedRowHtml).join("")}</div>` : ""}
+    ${soon.length ? `<h3 class="h-title">${t("Vaccinations to plan")}</h3><div class="ms-list">${soon.map(doseRowHtml).join("")}</div>` : ""}`,
+  });
 }
 
 // ---------- wiring ----------

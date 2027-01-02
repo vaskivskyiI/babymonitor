@@ -19,23 +19,33 @@ so updating in place keeps working - see [Upgrading](#upgrading-from-baby-monito
   buttons, a moment, a milestone, a temperature or a medicine.
 - **The day on one line** at the top of Today: sleep as bands, everything else as
   marks, with the day's totals. The arrows go to earlier days; tap the line to
-  open that day in the history.
+  see that day's entries.
 - **Your child's photo** at the top: tap the circle on Today, choose a photo from
   the device or from a moment, and move it until the face fits. It is part of
   backups.
 - **Arrange this page** (below the cards on Today): drag the cards into your
   order and switch off the ones you don't need. Everybody does this for
   themselves, per device and per child; reminders still come.
+- **Illnesses, medicines and visits** on Today are one short line each that opens
+  with a tap. When a medicine was last given, or from when it may be given
+  again, is always on its line, with the button to give it. A visit stands out
+  the day before and on the day.
 - **Vaccinations** on Today are one line that opens with a tap. It stands out
   when an appointment is at most 3 days away or was missed, or when the time
   for a dose of the calendar is about to end.
 - **Days** (under Tracking, or *Compare days* on Today): 1, 2 or 4 weeks as
   strips one under the other, with the kinds you choose. Tap two days to compare
   their totals; if one of them is today, both are counted until this hour.
+- **A typical day** on the same page: at what times sleep, feeds and the rest
+  usually happen in the weeks shown, and how much a day (today is not counted).
+- **The entries of a day**: tap the line on Today, or the arrow beside a day on
+  *Days*, to correct, delete or add something there.
 - **Undo** instead of "Are you sure?": after a one-tap entry or deleting one, the
   message at the bottom takes it back.
 - **Light or dark**: follows the device unless you choose otherwise (the moon at
   the top, or Settings → Appearance). Each device remembers its own choice.
+- **Colours**: navy, forest, plum or graphite, in Settings; also per device, and
+  each in light and dark.
 - **Keyboard**: `N` add, `M` moment, `/` search the history, `1`–`7` pages, `?`
   the list.
 

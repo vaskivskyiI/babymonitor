@@ -1701,14 +1701,14 @@ function buildEntryRowHtml(entryFields, entry) {
   return `<div class="entry-row">${html}<button type="button" class="icon-btn remove-entry" title="${t("Delete")}">${icon("close")}</button></div>`;
 }
 
-function attachEntriesHandlers(form, field, initialEntries, onMutate) {
+function attachEntriesHandlers(form, field, initialEntries, onMutate, at) {
   const wrap = form.querySelector(`.entries-field[data-name="${esc(field.name)}"]`);
   const rows = wrap.querySelector(".entries-rows");
   function addRow(entry) {
     const wrapper = document.createElement("div");
     wrapper.innerHTML = buildEntryRowHtml(field.entry_fields, entry);
     const rowEl = wrapper.firstElementChild;
-    rowEl.querySelector(".entry-timestamp").value = toLocalInputValue(entry ? entry.timestamp : new Date());
+    rowEl.querySelector(".entry-timestamp").value = toLocalInputValue(entry ? entry.timestamp : at || new Date());
     rowEl.querySelector(".remove-entry").addEventListener("click", () => {
       rowEl.remove();
       onMutate();
@@ -1819,7 +1819,8 @@ document.getElementById("modal-form").addEventListener("change", (e) => {
   if (currentDebouncedSave) currentDebouncedSave();
 });
 
-function openForm(choreTypeKey, mode, event) {
+// `at`: the time a new entry starts with, instead of now.
+function openForm(choreTypeKey, mode, event, at) {
   if (!canEdit()) return;
   const ct = choreType(choreTypeKey);
   state.currentEdit = { mode, choreType: choreTypeKey, eventId: event ? event.id : null };
@@ -1872,7 +1873,7 @@ function openForm(choreTypeKey, mode, event) {
   form.onsubmit = (e) => e.preventDefault(); // no submit button anymore, but Enter shouldn't reload the page
 
   const timestampInput = form.querySelector("#f_timestamp");
-  if (timestampInput) timestampInput.value = toLocalInputValue(event ? event.timestamp : new Date());
+  if (timestampInput) timestampInput.value = toLocalInputValue(event ? event.timestamp : at || new Date());
 
   const personInput = form.querySelector("#f_person");
   const defaultPersonId = event ? event.person_id : currentPersonId(); // editing must not claim an unassigned entry
@@ -1933,7 +1934,7 @@ function openForm(choreTypeKey, mode, event) {
     .forEach((f) => {
       let initial = data[f.name] || [];
       if (mode === "checkpoint") initial = [...initial, null]; // pre-append a blank checkpoint to fill in
-      attachEntriesHandlers(form, f, initial, debouncedSave);
+      attachEntriesHandlers(form, f, initial, debouncedSave, at);
     });
 
   currentDebouncedSave = debouncedSave;
@@ -1998,6 +1999,7 @@ function loggedToast(text, event, before) {
 function refreshCurrentView() {
   // chore types carry the usage-ranked quick-action amounts (e.g. water)
   loadChoreTypes().then(loadDashboard).catch(() => {});
+  refreshDaySheet();
   if (state.tab !== "settings" && state.tab !== "competition") loadTab(state.tab);
 }
 
@@ -4771,6 +4773,8 @@ document.addEventListener("keydown", (e) => {
   if (open("due-modal-backdrop")) closeDueModal();
   else if (open("ct-modal-backdrop")) closeChoreTypeModal();
   else if (open("modal-backdrop")) closeModal();
+  else return;
+  e.preventDefault(); // what lies under it stays open
 });
 document.getElementById("modal-backdrop").addEventListener("click", (e) => {
   if (e.target.id === "modal-backdrop") closeModal();

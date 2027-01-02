@@ -1,6 +1,8 @@
 """The child's picture, the days as strips and the story in two parts."""
 import io
+import re
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 
 from PIL import Image
 
@@ -89,3 +91,16 @@ def test_story_in_parts(client):
     assert titles("?limit=2&oldest=true") == everything[-2:]
     story = client.get("/api/story").json()
     assert (story["moments"], story["files"]) == (6, 0)
+
+
+def test_every_colour_theme_is_complete():
+    static = Path(__file__).resolve().parent.parent / "app" / "static"
+    names = re.findall(r"(\w+): \[", re.search(r"COLOR_THEMES = \{(.*?)\};", (static / "shell.js").read_text("utf-8")).group(1))
+    css = (static / "style.css").read_text("utf-8")
+    assert len(names) == 4
+    variables = set()
+    for name in names[1:]:  # the first one is the usual look
+        for dark in (':not([data-theme="dark"])', '[data-theme="dark"]'):
+            block = css.split(f':root[data-colors="{name}"]{dark} {{', 1)[1].split("}", 1)[0]
+            variables.add((dark, frozenset(re.findall(r"(--[\w-]+):", block))))
+    assert len(variables) == 2  # every theme sets the same ones
