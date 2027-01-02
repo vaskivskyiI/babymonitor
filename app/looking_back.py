@@ -9,7 +9,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app import media as media_store
-from app.api import GROWTH_FIELDS, _age_on, _effective_chore_types, _get_profile_dict, _profile_timezone, stats
+from app.api import GROWTH_FIELDS, _age_on, _effective_chore_types, _get_profile_dict, _profile_timezone, _type_use, stats
 from app.children import all_children, as_child, child_events, current_child
 from app.db import get_db
 from app.milestones import BY_KEY
@@ -46,7 +46,10 @@ def week_summary(db: Session, monday: date) -> dict:
     span = (today - before).days + 1
     growth_keys = dict(GROWTH_FIELDS)
     tracked = []
-    for ct in _effective_chore_types(db, enabled_only=True):
+    use = _type_use(db)
+    for ct in _effective_chore_types(db, enabled_only=False):  # also what was paused since
+        if ct.key not in use or use[ct.key]["last"].date() < monday - timedelta(days=1):
+            continue
         if ct.key in growth_keys or any(f.stat_agg == "last" for f in ct.numeric_fields()):
             continue
         days = stats(ct.key, days=span, all_time=False, forecast_days=0, db=db)["days"]

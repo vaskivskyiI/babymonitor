@@ -16,6 +16,9 @@ class PumpingChoreType(ChoreType):
     key = "pumping"
     label = "Pumping"
     icon = "🍶"
+    group = "food"
+    ages = (0, 18)
+    idle_days = 14
     default_interval_minutes = 240
     per_child = False
     board_weights = {"count": 2, "total_amount_ml": 1}

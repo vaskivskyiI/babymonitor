@@ -13,16 +13,20 @@ from sqlalchemy.orm import Session
 
 from app.chore_types.base import REGISTRY, ChoreType, FieldDef, FieldOption
 from app import schedule as sched
+from app import relevance
 from app.children import (
     all_children,
     child_events,
     child_key,
+    choose_types_by_age,
     current_child,
     disabled_types,
     find_setting,
     get_child,
     is_shared,
+    own_types,
     set_disabled_types,
+    types_chosen,
 )
 from app.custom_types import DynamicChoreType
 from app.db import get_db
@@ -37,6 +41,7 @@ from app.reference_ranges import (
     z_to_percentile,
 )
 from app.schemas import (
+    ButtonUpdate,
     ChoreTypeMetaUpdate,
     CompetitionHiddenUpdate,
     CompetitionWeightsUpdate,
@@ -45,6 +50,7 @@ from app.schemas import (
     EventCreate,
     EventOut,
     EventUpdate,
+    HintDismissed,
     NextDueUpdate,
     PersonCreate,
     PersonOut,
@@ -84,10 +90,10 @@ def _get_chore_type(key: str, db: Session | None = None):
 
 
 def _find_chore_type(key: str, db: Session | None = None):
-    """Look up a chore type by key: builtin Python plugins first, then
-    custom (DB-defined) types. Works regardless of enabled/sort state -
+    """Look up a chore type by key: the family's own (DB-defined) types, then
+    the builtin Python plugins. Works regardless of enabled/sort state -
     that's only applied when *listing* types."""
-    ct = REGISTRY.get(key)
+    ct = None if db is not None and key in own_types(db) else REGISTRY.get(key)
     if ct is not None:
         ct = copy.copy(ct)
     elif db is not None:
@@ -122,7 +128,8 @@ def _effective_chore_types(db: Session, enabled_only: bool = True) -> list[Chore
     metas = _all_chore_type_metas(db)
     # shallow-copy builtins so label/icon overrides never leak into the
     # shared REGISTRY singletons used elsewhere in the process
-    items: list[ChoreType] = [copy.copy(ct) for ct in REGISTRY.values()]
+    own = own_types(db)
+    items: list[ChoreType] = [copy.copy(ct) for ct in REGISTRY.values() if ct.key not in own]
     items += [_custom_chore_type(c) for c in db.execute(select(CustomChoreType)).scalars().all()]
 
     def sort_key(ct: ChoreType):
@@ -177,6 +184,12 @@ def _update_reminder_setting(db: Session, key: str, **changes) -> None:
     value = dict(setting.value) if setting and setting.value else {}
     value.update(changes)
     _set_setting(db, child_key(db, "reminder", key), value)
+
+
+def _resumed_at(db: Session, key: str) -> datetime | None:
+    """When it was last switched on again after a pause."""
+    setting = find_setting(db, child_key(db, "resumed", key))
+    return as_utc(datetime.fromisoformat(setting.value["at"])) if setting and setting.value else None
 
 
 def _last_event(db: Session, key: str) -> Event | None:
@@ -292,6 +305,9 @@ def _next_due_info(db: Session, ct, last: Event | None, tz: ZoneInfo) -> dict:
     if override is not None:
         due, set_at = override
         return {"due": due, "overridden": True, "armed_at": set_at}
+    resumed = _resumed_at(db, ct.key)
+    if last is not None and resumed and as_utc(last.timestamp) < resumed:
+        last = None  # from before a pause: nothing is overdue since then
     last_ts = as_utc(last.timestamp) if last else None
     if last is not None and ct.has_start_end:
         # counted from when it ended (e.g. waking up); nothing due while it is still going
@@ -458,6 +474,7 @@ def get_profile(db: Session = Depends(get_db)):
 def update_profile(body: ProfileUpdate, db: Session = Depends(get_db)):
     child = current_child(db)
     sent = body.model_fields_set
+    first_birth_date = child.birth_date is None and body.birth_date is not None
     if "sex" in sent and body.sex not in (None, "", "boy", "girl"):
         raise HTTPException(400, "sex must be 'boy', 'girl' or empty")
     for field in ("name", "birth_date", "birth_weight_g", "sex"):
@@ -465,6 +482,9 @@ def update_profile(body: ProfileUpdate, db: Session = Depends(get_db)):
             setattr(child, field, getattr(body, field) or None)
     if "timezone" in sent:
         _set_setting(db, PROFILE_KEY, {"timezone": body.timezone or "UTC"})
+    if first_birth_date and not types_chosen(db, child.id):
+        if not db.execute(select(Event.id).where(Event.child_id == child.id).limit(1)).first():
+            choose_types_by_age(db, child)
     db.commit()
     return get_profile(db)
 
@@ -586,16 +606,41 @@ def _ranked_amounts(db: Session, ct) -> list:
     return sorted(ranked)  # the most used values, shown smallest to largest
 
 
+FOODS_LOOKBACK_DAYS = 60
+
+
+def _foods(db: Session) -> list[str]:
+    """What was eaten lately, as written down, most common first."""
+    since = _now() - timedelta(days=FOODS_LOOKBACK_DAYS)
+    stmt = (
+        select(Event.data)
+        .where(Event.chore_type == "feeding", child_events(db), Event.timestamp >= since)
+        .order_by(Event.timestamp)
+    )
+    written: dict[str, str] = {}  # in the latest spelling
+    eaten = []
+    for data in db.execute(stmt).scalars():
+        for e in data.get("entries") or []:
+            for food in str((isinstance(e, dict) and e.get("food")) or "").split(","):
+                if food := food.strip():
+                    written[food.lower()] = food
+                    eaten.append(food.lower())
+    return [written[f] for f in _rank_by_use(eaten)[:20]]
+
+
 @router.get("/common-values")
 def common_values(db: Session = Depends(get_db)):
     """Most-used values per scope, most common first, for presets in the UI:
-    `feeding` (ml per checkpoint), `water`, and `due:<chore type>` (reminder
+    `feeding` (ml per checkpoint), `water`, `foods` (names), and `due:<chore type>` (reminder
     intervals in minutes that were picked). Scopes with no history are omitted."""
     result = {}
     for key, field in (("feeding", "amount_ml"), ("water", "amount_ml")):
         ranked = _rank_by_use(_event_amounts(db, key, field))
         if ranked:
             result[key] = [int(v) if float(v).is_integer() else v for v in ranked]
+    foods = _foods(db)
+    if foods:
+        result["foods"] = foods
     for s in db.execute(select(Setting).where(Setting.key.like("usage:%"))).scalars():
         ranked = _rank_by_use(_recent_usage(list((s.value or {}).get("values", []))))
         if ranked:
@@ -619,11 +664,63 @@ def record_usage(body: UsageIn, db: Session = Depends(get_db)):
     return {"ok": True}
 
 
+def _type_use(db: Session) -> dict[str, dict]:
+    rows = db.execute(
+        select(Event.chore_type, func.count(Event.id), func.min(Event.timestamp), func.max(Event.timestamp))
+        .where(child_events(db))
+        .group_by(Event.chore_type)
+    )
+    return {key: {"n": n, "first": as_utc(first), "last": as_utc(last)} for key, n, first, last in rows}
+
+
+def _recent_data(db: Session, key: str, use: dict | None) -> list[dict]:
+    if not use:
+        return []
+    since = use["last"] - relevance.BUTTON_IDLE
+    return list(
+        db.execute(select(Event.data).where(Event.chore_type == key, child_events(db), Event.timestamp >= since)).scalars()
+    )
+
+
+@router.put("/chore-types/{key}/buttons")
+def update_button(key: str, body: ButtonUpdate, db: Session = Depends(get_db)):
+    """Keep a button, hide it, or let it follow use (`auto`)."""
+    ct = _get_chore_type(key, db)
+    name = child_key(db, "buttons", ct.key)
+    row = find_setting(db, name)
+    choices = dict(row.value or {}) if row else {}
+    choices.pop(body.key, None)
+    if body.show != "auto":
+        choices[body.key] = body.show
+    _set_setting(db, name, choices)
+    db.commit()
+    return choices
+
+
+@router.put("/chore-types/{key}/hint")
+def dismiss_hint(key: str, body: HintDismissed, db: Session = Depends(get_db)):
+    """"Not now": starting it isn't suggested again, pausing it not for two months."""
+    ct = _get_chore_type(key, db)
+    _set_setting(db, child_key(db, "hint_off", ct.key), {"do": body.do, "at": _now().isoformat()})
+    db.commit()
+    return {"ok": True}
+
+
 @router.get("/chore-types")
 def list_chore_types(include_disabled: bool = False, db: Session = Depends(get_db)):
+    """Each with how it is recorded, its use so far (`records`, `first_at`,
+    `last_at`), the buttons worth showing and possibly a `hint` to start or
+    pause it - see app/relevance.py."""
     off = _disabled_keys(db, _all_chore_type_metas(db))
+    types = _effective_chore_types(db, enabled_only=not include_disabled)
+    use = _type_use(db)
+    birth = current_child(db).birth_date
+    months = relevance.months_old(birth, _now().astimezone(_profile_timezone(_get_profile_dict(db))).date())
+    resumed = {ct.key: _resumed_at(db, ct.key) for ct in types}
+    dismissed = {ct.key: s.value for ct in types if (s := find_setting(db, child_key(db, "hint_off", ct.key)))}
+    hints = relevance.hints(types, off, use, months, dismissed, resumed, _now())
     result = []
-    for ct in _effective_chore_types(db, enabled_only=not include_disabled):
+    for ct in types:
         schedule = _schedule_for(db, ct)
         d = ct.as_dict(_schedule_interval(schedule), _session_window_minutes(db, ct))
         d["schedule"] = schedule
@@ -632,8 +729,21 @@ def list_chore_types(include_disabled: bool = False, db: Session = Depends(get_d
         builtin_qa = list(d.get("quick_actions") or [])
         if ct.adaptive_amount_field:
             builtin_qa = ct.amount_quick_actions(_ranked_amounts(db, ct))
-        d["quick_actions"] = builtin_qa + _configured_quick_actions(db, ct.key)
-        d["is_builtin"] = ct.key in REGISTRY
+        own_qa = _configured_quick_actions(db, ct.key)
+        # the first three of feeding are rows of the database since before the others existed
+        there = {a["match_value"] for a in own_qa if a["mode"] == "log"}
+        builtin_qa = [a for a in builtin_qa if a.get("match_value") not in there]
+        u = use.get(ct.key)
+        recent = _recent_data(db, ct.key, u) if ct.adaptive_actions else []
+        buttons = find_setting(db, child_key(db, "buttons", ct.key))
+        d["quick_actions"] = relevance.mark_buttons(ct, own_qa + builtin_qa, buttons.value if buttons else {}, u, recent, months)
+        d["ranked_actions"] = bool(ct.adaptive_amount_field)  # amounts that change with use
+        d["records"] = u["n"] if u else 0
+        d["first_at"] = u["first"] if u else None
+        d["last_at"] = u["last"] if u else None
+        d["fits_age"] = relevance.fits(ct, months)
+        d["hint"] = hints.get(ct.key)
+        d["is_builtin"] = ct.is_builtin
         d["enabled"] = ct.key not in off
         d["per_child"] = ct.per_child
         d["reminder_enabled"] = _reminder_enabled(db, ct.key)
@@ -659,6 +769,11 @@ def create_quick_action(key: str, body: QuickActionCreate, db: Session = Depends
         values["value"] = 0.0
     row = QuickActionDef(chore_type_key=key, sort_order=next_order, **values)
     db.add(row)
+    db.flush()
+    # made on purpose, so it stays even if that kind wasn't used lately
+    name = child_key(db, "buttons", key)
+    shown = find_setting(db, name)
+    _set_setting(db, name, {**((shown.value or {}) if shown else {}), f"own:{row.id}": "always"})
     db.commit()
     db.refresh(row)
     return _quick_action_dict(row)
@@ -737,11 +852,17 @@ def update_chore_type_meta(key: str, body: ChoreTypeMetaUpdate, db: Session = De
         db.add(m)
     if body.enabled is not None:
         if is_shared(key):
+            was_off = not m.enabled
             m.enabled = body.enabled
         else:
             child_id = current_child(db).id
             off = disabled_types(db, child_id)
+            was_off = key in off
             set_disabled_types(db, child_id, off - {key} if body.enabled else off | {key})
+        if body.enabled and was_off:
+            _set_setting(db, child_key(db, "resumed", key), {"at": _now().isoformat()})
+            if not db.execute(select(Event.id).where(Event.chore_type == key).limit(1)).first():
+                m.sort_order = db.execute(select(func.max(ChoreTypeMeta.sort_order))).scalar() + 1  # a new one: after the others
     if "label_override" in body.model_fields_set:
         m.label_override = body.label_override
     if "icon_override" in body.model_fields_set:
@@ -1311,6 +1432,8 @@ def competition(db: Session = Depends(get_db)):
     metas = _all_chore_type_metas(db)
     off_for_all = set.intersection(*(disabled_types(db, c.id) for c in all_children(db)))
     off_for_all |= {k for k, m in metas.items() if is_shared(k) and not m.enabled}
+    # what was done for a type that is paused by now still counts
+    off_for_all -= (paused := off_for_all & set(db.execute(select(Event.chore_type).distinct()).scalars()))
     types = [ct for ct in _effective_chore_types(db, enabled_only=False) if ct.key not in off_for_all]
     cutoff = recent_start(tz)
     stamp = (past_stamp(db, cutoff), cutoff, str(tz), tuple(ct.key for ct in types))
@@ -1362,7 +1485,7 @@ def competition(db: Session = Depends(get_db)):
                     for board, val in gained:
                         scores[period][board][bucket] += val
 
-        chore_type_results.append({"key": ct.key, "label": ct.label, "icon": ct.icon, "boards": boards})
+        chore_type_results.append({"key": ct.key, "label": ct.label, "icon": ct.icon, "boards": boards, "paused": ct.key in paused})
     _past_days = (stamp, past)
     daily.update(past)
     for boards_of_day in daily.values():
@@ -1505,7 +1628,7 @@ def _growth_percentiles(db: Session, profile: dict, sex: str, tz: ZoneInfo, sinc
 
 
 @router.get("/stats/{key}")
-def stats(
+def stats_page(
     key: str,
     days: int = Query(90, le=3650),
     all_time: bool = False,
@@ -1517,7 +1640,17 @@ def stats(
     (`<field>_ref_min/_ref_max[/_ref_mid]`), including days in the future when
     `forecast_days` > 0 (those have `future: true` and no values). Today is
     flagged `partial: true` - it isn't finished, so it shouldn't be judged.
-    With a forecast horizon, `forecast[<field>]` is a projection of each metric."""
+    With a forecast horizon, `forecast[<field>]` is a projection of each metric.
+    For a paused type the days lead up to its last entry (`paused_since`)
+    instead of today: nothing was recorded since on purpose."""
+    until = None
+    if key in _disabled_keys(db, _all_chore_type_metas(db)):
+        until = db.execute(select(func.max(Event.timestamp)).where(Event.chore_type == key, child_events(db))).scalar()
+    return stats(key, days, all_time, 0 if until else forecast_days, db, as_utc(until))
+
+
+def stats(key: str, days: int, all_time: bool, forecast_days: int, db: Session, until: datetime | None = None) -> dict:
+    """`until`: the last entry of a type that is paused."""
     ct = _get_chore_type(key, db)
     profile = _get_profile_dict(db)
     tz = _profile_timezone(profile)
@@ -1532,7 +1665,7 @@ def stats(
         first = db.execute(first_stmt).scalars().first()
         since = as_utc(first.timestamp) if first else now
     else:
-        since = now - timedelta(days=days)
+        since = (until or now) - timedelta(days=days)
 
     numeric_fields_defs = ct.numeric_fields()
     has_last_field = any(f.stat_agg == "last" for f in numeric_fields_defs)
@@ -1592,8 +1725,8 @@ def stats(
     first_ts = db.execute(select(func.min(Event.timestamp)).where(Event.chore_type == ct.key, child_events(db))).scalar()
     if first_ts is not None:
         since_date = max(since_date, as_utc(first_ts).astimezone(tz).date())
-    since_date = min(since_date, today)
-    last_date = today + timedelta(days=forecast_days)
+    last_date = until.astimezone(tz).date() if until else today + timedelta(days=forecast_days)
+    since_date = min(since_date, today, last_date)
     references: dict[str, dict] = {}
 
     def add_ref(entry: dict, name: str, age: int | None) -> None:
@@ -1711,6 +1844,7 @@ def stats(
         "total_events": len(in_range),
         "avg_interval_minutes": round(avg_interval, 1) if avg_interval else None,
         "today": today.isoformat(),
+        "paused_since": last_date.isoformat() if until else None,
         "age_days": _age_on(profile, today),
         "sex": sex,
         # whether *any* healthy-range guidance exists for this chore type, so

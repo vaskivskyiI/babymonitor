@@ -109,7 +109,7 @@ const I18N = {
     "Note": "Примітка",
     "Total breast milk": "Всього грудного молока",
     "Total formula": "Всього суміші",
-    "Total food": "Всього їжі",
+    "Total milk": "Всього молока",
     "Sub-steps": "Під-кроки",
     "Side": "Сторона",
     "Left": "Ліва",
@@ -352,7 +352,7 @@ const I18N = {
     "Which categories count": "Які категорії враховуються",
     "Show all": "Показати все",
     "Applies to everyone, on every device. Categories switched off are left out of the standings and points too.": "Діє для всіх і на всіх пристроях. Вимкнені категорії не враховуються в таблиці й очках.",
-    "Every category is switched off - turn some on in Settings → Chore types.": "Усі категорії вимкнено - увімкніть щось у Налаштування → Змагання.",
+    "Every category is switched off - turn some on in Settings → What we record.": "Усі категорії вимкнено - увімкніть щось у Налаштування → Що ми записуємо.",
     "{n} categories switched off in the competition - change in Settings": "{n} категорій вимкнено в змаганні - змінити в Налаштуваннях",
     "Nothing logged in this period yet.": "За цей період ще нічого не записано.",
     "Nothing contested in this period yet - it takes two people logging the same thing.": "За цей період ще немає змагання - потрібно, щоб двоє людей записували те саме.",
@@ -407,6 +407,33 @@ const I18N = {
     "peed during change": "пісяв під час зміни",
     "pooped during change": "какав під час зміни",
     "🍶 Pumped": "🍶 Зціджене",
+    "🥛 Milk": "🥛 Молоко",
+    "🥣 Purée": "🥣 Пюре",
+    "🍽️ Meal": "🍽️ Їжа",
+    "🍎 Snack": "🍎 Перекус",
+    "(just tasted)": "(лише скуштовано)",
+    "(a little)": "(трохи)",
+    "(about half)": "(приблизно половину)",
+    "(most of it)": "(майже все)",
+    "(all of it)": "(усе)",
+    "☀️ Given": "☀️ Дано",
+    "💅 Hands and feet": "💅 Руки й ноги",
+    "💅 Hands": "💅 Руки",
+    "🦶 Feet": "🦶 Ноги",
+    "🪥 Morning": "🪥 Вранці",
+    "🌙 Evening": "🌙 Увечері",
+    "💧 In the potty": "💧 У горщик",
+    "💩 In the potty": "💩 У горщик",
+    "👖 Accident": "👖 Не встигли",
+    "🌙 Dry": "🌙 Суха",
+    "💦 Wet": "💦 Мокра",
+    "😊 Happy": "😊 Весело",
+    "😐 So-so": "😐 Так собі",
+    "😢 Sad": "😢 Сумно",
+    "😡 Tantrum": "😡 Істерика",
+    "🧹 Helped": "🧹 Допомагав(-ла)",
+    "🌳 Outdoors...": "🌳 Надворі…",
+    "🌳 Outdoors": "🌳 Надворі",
     "💧 Wet": "💧 Мокрий",
     "💩 Dirty": "💩 Брудний",
     "💧💩 Both": "💧💩 Обидва",
@@ -832,8 +859,9 @@ function actionsHtml(s, ct) {
     buttons = s?.open_event_id
       ? `<button type="button" class="quick-btn end-btn" data-action="quick-end">${t("End")} ${esc(t(ct.label))}</button>${more("end", "Edit exact time")}`
       : `<button type="button" class="quick-btn" data-action="quick-start">${t("Start")} ${esc(t(ct.label))}</button>${more("start", "Edit exact time")}`;
-  } else if (ct.quick_actions && ct.quick_actions.length) {
-    buttons = `${ct.quick_actions.map((qa, i) => `<button type="button" class="quick-btn" data-quick="${i}">${esc(tSummary(qa.label))}</button>`).join("")}${more("new", "Start a new one")}`;
+  } else if (ct.quick_actions?.some((qa) => qa.shown !== false)) {
+    // those not in use at the moment are left out (see kinds.js)
+    buttons = `${ct.quick_actions.map((qa, i) => (qa.shown === false ? "" : `<button type="button" class="quick-btn" data-quick="${i}">${esc(tSummary(qa.label))}</button>`)).join("")}${more("new", "Start a new one")}`;
   } else {
     buttons = `<button type="button" class="quick-btn" data-action="new">${t(s?.active_session_event_id ? "+ New" : "+ Log now")}</button>`;
   }
@@ -1100,7 +1128,7 @@ async function confirmNotDuplicate(choreTypeKey) {
 async function confirmSleepOpen(choreTypeKey) {
   const self = choreType(choreTypeKey);
   // pumping and the like say nothing about whether the baby is awake
-  if (self && (self.has_start_end || !self.per_child)) return true;
+  if (self && (self.has_start_end || !self.per_child || DONE_ASLEEP.has(choreTypeKey))) return true;
   const open = state.choreTypes.filter((c) => c.key === "sleep");
   for (const c of open) {
     let st;
@@ -1236,15 +1264,16 @@ function feedingMissingAmount(status) {
   const ev = status && status.last_event;
   if (!ev) return null;
   const d = ev.data || {};
+  if (!(d.entries || []).some((e) => MILK_METHODS.has(e?.method))) return null; // food isn't measured in ml
   if (d.total_amount_ml != null || d.total_breast_amount_ml != null || d.total_formula_amount_ml != null) return null;
   return ev;
 }
 
 async function promptFeedAmount(ev) {
   const presets = await rankedPresets("feeding", [30, 60, 90, 120, 150], 5);
-  const entries = (ev.data.entries || []).filter((e) => e);
+  const entries = (ev.data.entries || []).filter((e) => MILK_METHODS.has(e?.method));
   const methodName = {
-    breast: "Breast", breast_left: "Breast (left)", breast_right: "Breast (right)", pumped: "Pumped milk (bottle)", formula: "Formula",
+    breast: "Breast", breast_left: "Breast (left)", breast_right: "Breast (right)", pumped: "Pumped milk (bottle)", formula: "Formula", milk: "Milk (cow's or other)",
   };
   const last = entries[entries.length - 1];
   const what = last && methodName[last.method] ? ` (${t(methodName[last.method])})` : "";
@@ -1271,12 +1300,12 @@ async function promptFeedAmount(ev) {
   const list = [...(fresh.data.entries || [])];
   let idx = -1;
   for (let i = list.length - 1; i >= 0; i--) {
-    if (list[i].amount_ml == null && list[i].weight_after_g == null) {
+    if (MILK_METHODS.has(list[i].method) && list[i].amount_ml == null && list[i].weight_after_g == null) {
       idx = i;
       break;
     }
   }
-  if (idx < 0) idx = list.length - 1;
+  if (idx < 0) idx = list.findLastIndex((e) => MILK_METHODS.has(e.method));
   if (idx >= 0) list[idx] = { ...list[idx], amount_ml: amount };
   await api(`/api/events/${ev.id}`, { method: "PUT", body: JSON.stringify({ data: { ...fresh.data, entries: list } }) });
   toast(t("Saved"));
@@ -1551,6 +1580,7 @@ async function runFieldQuickAction(choreTypeKey, qa, status) {
     }
     loggedToast(`${tSummary(qa.label)} ✓`, made, event?.data);
     refreshCurrentView();
+    if (qa.mode === "log" && FOOD_METHODS.has(qa.match_value) && (await promptFood(made.id, qa))) refreshCurrentView();
   } catch (err) {
     toast("Error: " + err.message);
   }
@@ -1681,21 +1711,22 @@ function buildEntryRowHtml(entryFields, entry) {
   // value, leaving a bare "124" nobody can tell is grams or millilitres. The
   // row is a two-column grid; the time and free-text fields take a full line
   // (a datetime-local input is too wide to squeeze into half a phone).
-  const cell = (label, control, wide = false) =>
-    `<label class="entry-cell ${wide ? "wide" : ""}"><span class="entry-cell-label">${label}</span>${control}</label>`;
+  const choice = entryFields.find((f) => f.type === "select");
+  const method = choice && (entry ? entry[choice.name] : choice.default);
+  // only what fits the chosen method, and whatever has been filled in
+  const unfit = (f) => f.show_for && !f.show_for.includes(method) && (entry?.[f.name] ?? "") === "";
+  const cell = (label, control, wide = false, f = {}) =>
+    `<label class="entry-cell ${wide ? "wide" : ""} ${unfit(f) ? "hidden" : ""}" ${f.show_for ? `data-show-for="${esc(f.show_for.join(" "))}"` : ""}><span class="entry-cell-label">${label}</span>${control}</label>`;
   let html = cell(t("Time"), `<input type="datetime-local" class="entry-timestamp">`, true);
   entryFields.forEach((f) => {
     const val = entry ? entry[f.name] : f.default;
     const label = esc(`${t(f.label)}${f.unit ? ` (${f.unit})` : ""}`);
     if (f.type === "select") {
-      const opts = f.options
-        .map((o) => `<option value="${esc(o.value)}" ${val === o.value ? "selected" : ""}>${esc(t(o.label))}</option>`)
-        .join("");
-      html += cell(label, `<select class="entry-field" data-name="${f.name}">${opts}</select>`);
+      html += cell(label, `<select class="entry-field" data-name="${f.name}">${optionsHtml(f.options, val)}</select>`, false, f);
     } else if (f.type === "number") {
-      html += cell(label, `<input type="number" step="any" inputmode="decimal" class="entry-field" data-name="${f.name}" value="${val ?? ""}">`);
+      html += cell(label, `<input type="number" step="any" inputmode="decimal" class="entry-field" data-name="${f.name}" value="${val ?? ""}">`, false, f);
     } else {
-      html += cell(label, `<input type="text" class="entry-field" data-name="${f.name}" value="${esc(val ?? "")}">`, true);
+      html += cell(label, `<input type="text" class="entry-field" data-name="${f.name}" value="${esc(val ?? "")}">`, true, f);
     }
   });
   return `<div class="entry-row">${html}<button type="button" class="icon-btn remove-entry" title="${t("Delete")}">${icon("close")}</button></div>`;
@@ -1706,9 +1737,14 @@ function attachEntriesHandlers(form, field, initialEntries, onMutate, at) {
   const rows = wrap.querySelector(".entries-rows");
   function addRow(entry) {
     const wrapper = document.createElement("div");
-    wrapper.innerHTML = buildEntryRowHtml(field.entry_fields, entry);
+    const choice = field.entry_fields.find((f) => f.type === "select");
+    const usual = choice && !entry && (rows.lastElementChild?.querySelector(`[data-name="${choice.name}"]`)?.value || usualMethod(form.dataset.kind, choice));
+    wrapper.innerHTML = buildEntryRowHtml(usual ? field.entry_fields.map((f) => (f === choice ? { ...f, default: usual } : f)) : field.entry_fields, entry);
     const rowEl = wrapper.firstElementChild;
     rowEl.querySelector(".entry-timestamp").value = toLocalInputValue(entry ? entry.timestamp : at || new Date());
+    rowEl.querySelector(`[data-name="${choice?.name}"]`)?.addEventListener("change", (e) =>
+      rowEl.querySelectorAll("[data-show-for]").forEach((c) => c.classList.toggle("hidden", !c.dataset.showFor.split(" ").includes(e.target.value)))
+    );
     rowEl.querySelector(".remove-entry").addEventListener("click", () => {
       rowEl.remove();
       onMutate();
@@ -1780,6 +1816,7 @@ function buildEventData(ct, form) {
         data[f.name] = Array.from(wrap.querySelectorAll(".entry-row")).map((row) => {
           const obj = { timestamp: fromLocalInputValue(row.querySelector(".entry-timestamp").value) };
           row.querySelectorAll(".entry-field").forEach((input) => {
+            if (input.closest(".entry-cell.hidden")) return; // doesn't belong to the chosen method
             const fdef = f.entry_fields.find((x) => x.name === input.dataset.name);
             let val = input.value;
             if (fdef.type === "number") val = val === "" ? null : Number(val);
@@ -1870,6 +1907,7 @@ function openForm(choreTypeKey, mode, event, at) {
       <button type="button" id="close-modal-btn" class="btn secondary">${t("Close")}</button>
     </div>`;
   form.innerHTML = html;
+  form.dataset.kind = ct.key;
   form.onsubmit = (e) => e.preventDefault(); // no submit button anymore, but Enter shouldn't reload the page
 
   const timestampInput = form.querySelector("#f_timestamp");
@@ -2062,7 +2100,7 @@ async function loadOlderHistory() {
 }
 
 function fillHistoryFilters() {
-  const types = state.knownTypes.map((ct) => `<option value="${esc(ct.key)}">${esc(ct.icon)} ${esc(t(ct.label))}</option>`).join("");
+  const types = trackedTypes().map((ct) => `<option value="${esc(ct.key)}">${esc(ct.icon)} ${esc(t(ct.label))}</option>`).join("");
   const people = state.people.map((p) => `<option value="${p.id}">${esc(p.name)}</option>`).join("");
   if (setHtml(histEl("filter"), `<option value="">${t("All types")}</option>${types}`)) histEl("filter").value = hist.type;
   if (setHtml(histEl("person"), `<option value="">${t("Everyone")}</option>${people}<option value="0">${t("Unassigned")}</option>`)) histEl("person").value = hist.person;
@@ -2732,7 +2770,7 @@ function renderCompetition() {
     ? `<button type="button" class="comp-hidden-note" id="comp-hidden-note">⚙ ${t("{n} categories switched off in the competition - change in Settings").replace("{n}", hiddenCount)}</button>`
     : "";
   if (boards.every((b) => b.hidden)) {
-    box.innerHTML = `${note}<p class="muted-note">${t("Every category is switched off - turn some on in Settings → Chore types.")}</p>`;
+    box.innerHTML = `${note}<p class="muted-note">${t("Every category is switched off - turn some on in Settings → What we record.")}</p>`;
   } else {
     box.innerHTML = note + standingsHtml(data, c.period) + leadersTableHtml(data, c.period) + totalsTableHtml(data, c.period) + categoryCardsHtml(data, c.period);
   }
@@ -2952,6 +2990,7 @@ function renderReminderRows() {
 }
 
 function cardSummary(ct) {
+  if (!ct.enabled) return recordedSpan(ct);
   const bits = [ct.reminder_enabled === false ? `🔕 ${t("Reminder off")}` : scheduleSummary(ct.schedule)];
   const c = state.competition && state.competition.data && state.competition.data.chore_types.find((x) => x.key === ct.key);
   if (c && c.boards.length) {
@@ -2964,27 +3003,29 @@ function cardSummary(ct) {
 function renderTypeCards() {
   const box = document.getElementById("chore-types-manager");
   if (!box) return;
-  const types = state.allTypes || [];
-  box.innerHTML = "";
+  const on = (state.allTypes || []).filter((ct) => ct.enabled);
+  const paused = (state.allTypes || []).filter((ct) => !ct.enabled && (ct.records || !ct.is_builtin));
+  box.innerHTML = `<p class="field-help">${t("Choose what you write down at the moment. Pausing takes the card, its buttons and reminders away for the family; what was recorded stays in the history, the days and the statistics.")}</p>`;
   const pushOn = !!(state.push && state.push.subscribed);
   const muted = new Set((state.push && state.push.muted_types) || []);
 
-  types.forEach((ct, i) => {
+  [...on, ...paused].forEach((ct, i) => {
+    if (i === on.length) box.insertAdjacentHTML("beforeend", `<h3 class="ct-group">${t("Paused")}</h3>`);
     const nudge = ct.nudge || { enabled: true, before_minutes: 45, after_minutes: 150 };
     const card = document.createElement("div");
     card.className = `ct-card ${ct.enabled ? "" : "disabled"} ${openCards.has(ct.key) ? "open" : ""}`;
     card.dataset.key = ct.key;
     card.innerHTML = `
       <div class="ct-card-head">
-        <div class="ct-manage-order">
+        <div class="ct-manage-order ${ct.enabled ? "" : "hidden"}">
           <button type="button" class="icon-btn" data-move="up" ${i === 0 ? "disabled" : ""} title="${t("Move up")}">▲</button>
-          <button type="button" class="icon-btn" data-move="down" ${i === types.length - 1 ? "disabled" : ""} title="${t("Move down")}">▼</button>
+          <button type="button" class="icon-btn" data-move="down" ${i === on.length - 1 ? "disabled" : ""} title="${t("Move down")}">▼</button>
         </div>
         <button type="button" class="ct-card-title">
           <span class="ct-name">${esc(ct.icon)} <strong>${esc(t(ct.label))}</strong>${ct.is_builtin ? "" : ` <span class="custom-pill">${t("custom")}</span>`}${state.children.length > 1 && !ct.per_child ? ` <span class="custom-pill">${t("shared by all children")}</span>` : ""}</span>
-          <span class="ct-sum muted">${cardSummary(ct)}</span>
+          <span class="ct-sum muted">${esc(cardSummary(ct))}</span>
         </button>
-        <label class="switch" title="${t("Show on the dashboard")}"><input type="checkbox" class="ct-enabled-toggle" ${ct.enabled ? "checked" : ""}><span class="slider"></span></label>
+        <label class="switch" title="${t("Recorded now")}"><input aria-label="${esc(`${t("Recorded now")}: ${t(ct.label)}`)}" type="checkbox" class="ct-enabled-toggle" ${ct.enabled ? "checked" : ""}><span class="slider"></span></label>
         <span class="ct-caret">▾</span>
       </div>
       <div class="ct-card-body">
@@ -3014,6 +3055,7 @@ function renderTypeCards() {
                 <label><input type="number" min="0" class="session-window-input" style="width:92px" value="${ct.session_window_minutes ?? ""}"> ${t("min")}</label></section>`
             : ""
         }
+        ${buttonsSectionHtml(ct)}
         <div class="ct-save-row"><button type="button" class="btn save-settings-btn">${t("Save")}</button></div>
         <section class="ct-sec ct-comp"></section>
         <section class="ct-sec">
@@ -3033,15 +3075,10 @@ function renderTypeCards() {
     });
     card.querySelector(".ct-caret").addEventListener("click", () => card.querySelector(".ct-card-title").click());
     // order
-    card.querySelector('[data-move="up"]').addEventListener("click", () => moveChoreType(types, i, -1));
-    card.querySelector('[data-move="down"]').addEventListener("click", () => moveChoreType(types, i, 1));
+    card.querySelector('[data-move="up"]').addEventListener("click", () => moveChoreType(on, i, -1));
+    card.querySelector('[data-move="down"]').addEventListener("click", () => moveChoreType(on, i, 1));
     // shown on the dashboard
-    card.querySelector(".ct-enabled-toggle").addEventListener("change", async (e) => {
-      await api(`/api/chore-types/${ct.key}/meta`, { method: "PUT", body: JSON.stringify({ enabled: e.target.checked }) });
-      await loadChoreTypes();
-      await loadChoreTypesManager();
-      loadDashboard();
-    });
+    card.querySelector(".ct-enabled-toggle").addEventListener("change", (e) => setRecorded(ct.key, e.target.checked));
 
     // reminder
     const editor = mountScheduleEditor(card.querySelector(".sched-wrap"), ct.schedule);
@@ -3140,6 +3177,7 @@ function renderTypeCards() {
     }
     box.appendChild(card);
   });
+  box.insertAdjacentHTML("beforeend", catalogHtml());
   renderCompetitionConfig();
 }
 
@@ -3320,14 +3358,15 @@ async function loadStatsOverview() {
   const box = document.getElementById("stats-overview");
   loadWeek();
   if (!box.querySelector(".overview-grid")) box.innerHTML = `<p class="muted-note">${t("Loading…")}</p>`; // else what was there stays until the answer
+  const types = trackedTypes();
   const results = await Promise.all(
-    state.choreTypes.map((ct) => {
+    types.map((ct) => {
       // weigh-ins are sparse, so show their whole history; everything else, the last month
       const hasLast = ct.fields.some((f) => f.numeric_stat && f.stat_agg === "last");
       return api(`/api/stats/${ct.key}?${hasLast ? "all_time=true" : "days=30"}`).catch(() => null);
     })
   );
-  if (!state.choreTypes.length) {
+  if (!types.length) {
     box.innerHTML = `<p class="muted-note">${t("No chore types yet.")}</p>`;
     return;
   }
@@ -3337,9 +3376,13 @@ async function loadStatsOverview() {
     html += `<div class="stats-notice">${t("Set the baby's birth date in Settings to compare with healthy ranges and see forecasts.")}</div>`;
   }
   box.innerHTML = `${html}<div class="overview-grid"></div>`;
-  const grid = box.querySelector(".overview-grid");
+  let grid = box.querySelector(".overview-grid");
 
-  state.choreTypes.forEach((ct, i) => {
+  types.forEach((ct, i) => {
+    if (!ct.enabled && !box.querySelector(".past-kinds")) {
+      box.insertAdjacentHTML("beforeend", `<h3 class="past-kinds">${t("Recorded earlier")}</h3><div class="overview-grid"></div>`);
+      grid = box.lastElementChild;
+    }
     const data = results[i];
     const card = document.createElement("div");
     card.className = "overview-card";
@@ -3401,8 +3444,8 @@ async function loadStatsOverview() {
     card.innerHTML = `
       <div class="overview-card-head">
         <span class="overview-icon">${esc(ct.icon)}</span>
-        <span class="overview-label">${esc(t(ct.label))}</span>
-        ${badge}
+        <span class="overview-label">${esc(t(ct.label))}${ct.enabled ? "" : `<small>${esc(recordedSpan(ct))}</small>`}</span>
+        ${ct.enabled ? badge : ""}
       </div>
       ${body}`;
     card.addEventListener("click", () => showStatsDetail(ct.key));
@@ -3420,7 +3463,7 @@ function renderStatsControls() {
   const s = state.stats;
   renderChips(
     document.getElementById("stats-type-chips"),
-    state.choreTypes.map((ct) => ({ v: ct.key, html: esc(`${ct.icon} ${t(ct.label)}`) })),
+    trackedTypes().map((ct) => ({ v: ct.key, html: esc(`${ct.icon} ${t(ct.label)}`) })),
     s.key,
     (v) => loadStats(v)
   );
@@ -3744,6 +3787,7 @@ async function loadStats(explicitKey) {
   } else if (!data.sex && Object.keys(data.latest || {}).some((n) => hasRef(data, n))) {
     notes.push(t("Set the baby's sex in Settings for a tighter growth range and the exact WHO percentile."));
   }
+  if (data.paused_since) notes.push(fill("Paused. The period shown ends with the last entry, on {day}.", { day: fmtShortDate(data.paused_since) }));
   notice.innerHTML = notes.map((n) => `<div class="stats-notice">${n}</div>`).join("");
 
   const names = metricNames(ct, data);
@@ -4082,6 +4126,7 @@ async function moveChoreType(types, index, dir) {
   if (newIndex < 0 || newIndex >= types.length) return;
   const keys = types.map((t) => t.key);
   [keys[index], keys[newIndex]] = [keys[newIndex], keys[index]];
+  keys.push(...state.allTypes.map((ct) => ct.key).filter((k) => !keys.includes(k))); // the paused ones after them
   await api("/api/chore-types/reorder", { method: "POST", body: JSON.stringify({ keys }) });
   await loadChoreTypes();
   loadChoreTypesManager();

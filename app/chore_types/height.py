@@ -6,6 +6,8 @@ class HeightChoreType(ChoreType):
     key = "height"
     label = "Height"
     icon = "📏"
+    group = "growth"
+    idle_days = 270
     # monthly measurement is a common cadence; fully configurable in Settings
     default_interval_minutes = 30 * 24 * 60
     interval_configurable = True

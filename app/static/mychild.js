@@ -570,7 +570,7 @@ function highlightText(h) {
 function trackingLineHtml(tr) {
   if (!tr) return "";
   const parts = [];
-  for (const ct of state.choreTypes) {
+  for (const ct of state.knownTypes) {
     const count = tr.counts[ct.key];
     if (!count) continue;
     const last = ct.fields.find((f) => tr.last[`${ct.key}.${f.name}`] != null);

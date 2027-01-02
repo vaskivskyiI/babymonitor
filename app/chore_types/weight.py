@@ -6,6 +6,8 @@ class WeightChoreType(ChoreType):
     key = "weight"
     label = "Weight"
     icon = "⚖️"
+    group = "growth"
+    idle_days = 270
     # weekly weigh-in is a common cadence; fully configurable in Settings
     default_interval_minutes = 7 * 24 * 60
     interval_configurable = True

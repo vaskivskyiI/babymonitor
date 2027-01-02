@@ -6,6 +6,9 @@ class HeadChoreType(ChoreType):
     key = "head"
     label = "Head circumference"
     icon = "🧢"
+    group = "growth"
+    ages = (0, 36)
+    idle_days = 120
     default_interval_minutes = 30 * 24 * 60
     interval_configurable = True
 

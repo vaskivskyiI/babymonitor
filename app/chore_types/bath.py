@@ -6,6 +6,8 @@ class BathChoreType(ChoreType):
     key = "bath"
     label = "Bath"
     icon = "🛁"
+    group = "care"
+    ages = (0, 72)
     # no fixed reminder - bathing isn't on a rolling interval
     default_interval_minutes = None
     board_weights = {"count": 3, "soap": 1}

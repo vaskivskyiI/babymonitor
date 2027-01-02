@@ -47,7 +47,7 @@ Object.assign(I18N.uk, {
 const NEXT_DAY = (d) => new Date(d.getFullYear(), d.getMonth(), d.getDate() + 1);
 const SLEEP_BEFORE_MS = 16 * 3600000; // a sleep that began the evening before
 
-const isAmount = (f) => f.numeric_stat && f.type === "number" && f.stat_agg === "sum" && f.display !== "duration"; // adds up over a day
+const isAmount = (f) => f.numeric_stat && f.type === "number" && f.stat_agg === "sum" && f.name !== "duration_minutes"; // adds up over a day
 
 // What happened from `day` until `until`: bands and marks for the strip, and
 // the sums per kind {n, minutes, longest, sums: {field: amount}}.
@@ -62,7 +62,7 @@ function dayMarks(events, day, until, skip = new Set()) {
     const ct = choreType(ev.chore_type);
     const start = +new Date(ev.timestamp);
     if (!ct || start >= until) continue;
-    const words = () => (ev.summary ? plainSummary(ev, ct.icon) : [t(ct.label), ...ct.fields.filter((f) => f.type === "number" && ev.data[f.name] && f.display !== "duration").map((f) => fmtFieldValue(f, ev.data[f.name]))].join(" · "));
+    const words = () => (ev.summary ? plainSummary(ev, ct.icon) : [t(ct.label), ...ct.fields.filter((f) => f.type === "number" && ev.data[f.name] && f.name !== "duration_minutes").map((f) => fmtFieldValue(f, ev.data[f.name]))].join(" · "));
     if (ct.has_start_end) {
       const stop = ev.data.ended_at ? +new Date(ev.data.ended_at) : Date.now();
       const from = Math.max(start, +day);
@@ -405,7 +405,7 @@ function renderDaySheet() {
   const list = (events) => (events.length ? `<div class="history-rows">${events.map(historyRowHtml).join("")}</div>` : "");
   const step = (by, name, label, off) => `<button type="button" class="icon-btn" data-sheet-day="${by}" ${off ? "disabled" : ""} title="${t(label)}" aria-label="${t(label)}">${icon(name)}</button>`;
   $("sheet-body").innerHTML = `<div class="day-nav">${step(-1, "left", "Day before")}<div class="rb-track ${canEdit() ? "pick" : ""}" data-day-strip><div class="rb-sky">${html}${today ? `<span class="rb-ahead" style="left:${now}"></span>` : ""}</div>${HOURS_HTML}${at ? `<span class="rb-now rb-pick" style="left:${dayMarks([], day, +at).now}"></span>` : ""}</div>${step(1, "right", "Day after", today)}</div>
-    ${canEdit() ? `<p class="day-note" role="status">${at ? `<b>${esc(fill("Add at {time}", { time: fmtClockTime(at) }))}</b>` : `${t("Add to this day")} <small>${t("Tap the strip to choose the time.")}</small>`}</p><div class="chip-row day-add">${state.choreTypes.map((ct) => `<button type="button" class="chip" data-day-add="${esc(ct.key)}">${esc(ct.icon)} ${esc(t(ct.label))}</button>`).join("")}</div>` : ""}
+    ${canEdit() ? `<p class="day-note" role="status">${at ? `<b>${esc(fill("Add at {time}", { time: fmtClockTime(at) }))}</b>` : `${t("Add to this day")} <small>${t("Tap the strip to choose the time.")}</small>`}</p><div class="chip-row day-add">${trackedTypes().map((ct) => `<button type="button" class="chip" data-day-add="${esc(ct.key)}">${esc(ct.icon)} ${esc(t(ct.label))}</button>`).join("")}</div>` : ""}
     <div class="day-list">${before.length ? `<p class="day-note">${t("Began the evening before")}</p>${list(before)}<p class="day-note"></p>` : ""}${list(sheetDay.events.slice(before.length))}</div>
     ${sheetDay.events.length ? "" : `<p class="muted-note">${t("Nothing recorded on this day.")}</p>`}
     <button type="button" class="link-btn" data-day-history>${t("Open this day in the history")}</button>`;

@@ -248,6 +248,15 @@ class ChoreTypeMetaUpdate(BaseModel):
     icon_override: Optional[str] = None
 
 
+class ButtonUpdate(BaseModel):
+    key: str = Field(max_length=200)
+    show: Literal["auto", "always", "never"]
+
+
+class HintDismissed(BaseModel):
+    do: Literal["start", "pause"]
+
+
 class ReorderRequest(BaseModel):
     keys: list[str]
 

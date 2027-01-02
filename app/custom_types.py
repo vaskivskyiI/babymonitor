@@ -21,6 +21,9 @@ def _parse(value):
 
 
 class DynamicChoreType(ChoreType):
+    is_builtin = False
+    group = "own"
+
     def __init__(
         self,
         key: str,

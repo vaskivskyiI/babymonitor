@@ -333,7 +333,29 @@ phone remembered.
 - **Head circumference**, with the WHO curves, next to weight and height.
 - **Diaper changes**: mark pee / poop / both, plus separate flags for
   "peed during the change" / "pooped during the change".
-- **Feeding**: a feeding is a *session* you build up as it happens. Add as
+- **What we record** (Settings): each kind of entry is *recorded now* or
+  *paused*. Pausing takes its card, buttons and reminders away for that child;
+  everything recorded stays in the history, on the days, in the statistics
+  (under "Recorded earlier"), the week and the competition. Turn it on again any
+  time - nothing is overdue because of the pause. A single entry of something
+  paused can still be added under **＋ Add → Something else**.
+- **Kinds for every age**, started when you want them: vitamin D, tummy time,
+  crying, nails, outdoors, brushing teeth, reading, potty, nights without a
+  diaper, mood, shoe size, screen time, sport, practice, helping at home and
+  homework, next to the ones below. The list shows first what fits the child's
+  age. A child added with a birth date starts with what is usual at that age.
+- **Suggestions on Today**: something usual at this age that you don't record
+  yet, or something not recorded for weeks that could be paused. Nothing changes
+  until you tap; "Not now" and "Keep" are remembered.
+- **Feeding, from milk to family meals**: besides breast, pumped milk and formula
+  there are milk (cow's or other), purée or porridge, meal and snack. For food
+  the app asks what it was and how much was eaten - both can be skipped, and
+  foods used before are offered. The form shows only what fits the chosen type.
+- **Buttons that follow use**: of the feeding buttons only those in use are shown.
+  One not used for three weeks disappears; choose that type once in the form and
+  it is back. First foods, meals and milk appear when their age comes. Each can
+  also be always shown or never, in Settings → What we record → Feeding.
+- **A feeding** is a *session* you build up as it happens. Add as
   many timestamped checkpoints as you like (breast - either side or
   unspecified -, previously pumped milk given from a bottle, or formula)
   while the feeding is in progress - switching breasts, topping up with
@@ -374,10 +396,10 @@ phone remembered.
 - **Weighted competition**: placings in the Competition are decided per day (each day is a round) and earn 3/2/1 points, summed over the selected period - so a wider period never has fewer points - *times the board's difficulty* - e.g. poop x2, pooped during the change x3, bath x3, feeding x2, breastfeedings x3, breast milk ml x2, water x0.5, others x1. The household can change any multiplier in the competition settings (shared on all devices).
 - **Diaper check on feeding**: starting a feeding when no diaper change was logged for 2+ hours asks whether it was changed (wet / dirty / both / dry) and logs it.
 - **Growth percentile chart**: the Weight and Height stats pages both start with one chart of the WHO percentile of weight, height and head circumference over time (needs the baby's sex and birth date in Settings).
-- **One place per chore type**: Settings → Chore types shows one expandable card per type holding everything about it - shown on the dashboard and its order, reminder schedule and push, the "usually done about now" question (on/off and the window before/after the usual time), the session window, which competition categories count and their difficulty, and renaming / fields / quick actions / deleting.
+- **One place per chore type**: Settings → What we record shows one expandable card per type holding everything about it - recorded now or paused, its order, its buttons, reminder schedule and push, the "usually done about now" question (on/off and the window before/after the usual time), the session window, which competition categories count and their difficulty, and renaming / fields / quick actions / deleting.
 - **Configurable schedules (Settings → Reminders)**: every chore type, built-in or your own, has a schedule you set in the app, no config files: no reminder; every N minutes/hours after the last one; **aimed times of the day** (e.g. feeds at 06:30, 09:30, 13:00 ...; an aimed time counts as done by an event up to an hour before it; the card lists today's slots with ✓ / missed and still shows when the last one actually was); the same times **every N days** (once in 24 h / 48 h); or once per calendar day. Existing intervals and the probiotic "once a day" were carried over unchanged.
 - **"Usually done about now" nudges**: for items done once a day (schedule "once per calendar day", or a single aimed time every day - e.g. probiotic, bath), the app learns the usual time from the last two weeks. When you log anything else around that time (45 min before to 2.5 h after) and the item isn't logged today, it asks "Probiotic is usually done around 09:15 - log it now?" ("Not yet" silences it for 2 h). Needs at least 3 days of history.
-- **Your own event types**: Settings → Chore types → Add. Start from a preset (copies a built-in type's fields and schedule) or blank; add any text / number / yes-no / choice fields, optionally "has a start and an end" to track durations like sleep, and a schedule.
+- **Your own event types**: Settings → What we record → Our own. Start from a preset (copies a built-in type's fields and schedule) or blank; add any text / number / yes-no / choice fields, optionally "has a start and an end" to track durations like sleep, and a schedule.
 - **Sleep in detail**: the sleep card shows how long the baby has been asleep or awake, the length of the last sleep and the awake window before it; a reminder can be set for the next sleep ("N hours after waking"). The sleep stats page adds: sleep per day vs. typical for the age, awake windows vs. typical, naps per day, usual bedtime and wake-up with their spread, a regularity score, night wake-ups, a 14-day sleep diary, a typical-day profile, and charts of awake windows, bedtime and wake-up over time.
 - **Upgrade safety**: nothing is migrated destructively - all events, people and settings stay as they are; on the first start of this version the database file is also copied once to `<db>.pre-schedules.bak`.
 - **Weight** and **Height**: quick weigh-in / measurement log.
@@ -468,11 +490,11 @@ phone remembered.
 - **Baby info bar**: the Dashboard leads with the baby's name, current
   age, latest weight and latest height at a glance.
 - **Add your own chore types from the app** - no code required. Settings
-  → Chore types → "+ Add": give it a label, icon, an optional reminder
+  → What we record → "+ Our own": give it a label, icon, an optional reminder
   interval, and a few fields (text/number/boolean/select/textarea, with
   "track in stats" for anything that should show up in Today/Stats). All
   chore types - built-in or custom - can be renamed, re-ordered
-  (▲/▼), and hidden without deleting their history; only custom ones can
+  (▲/▼), and paused without losing their history; only custom ones can
   be deleted outright.
 - **Feeding calculator**: at the bottom of the Feeding stats, suggested
   amount per feed/day, feeds per day, and interval between feeds for the
@@ -546,7 +568,8 @@ phone remembered.
   The frontend renders forms and charts generically from each type's
   field definitions - adding a new chore type requires no frontend
   changes. Built-in types: `diaper`, `feeding`, `sleep`, `pumping`,
-  `weight`, `height`, `probiotic`, `bath`.
+  `weight`, `height`, `head`, `probiotic`, `bath`, `water`, and the ones
+  started on demand in `app/chore_types/everyday.py`.
 - **Autosave**: the log/edit modal saves on every field change (blur for
   text/number/date, immediately for checkboxes/selects, and on add/remove
   for checkpoint rows) - creating the event on the first change and
@@ -599,8 +622,8 @@ phone remembered.
   at the current time with no popup, since that's almost always what's
   meant. A "+" next to it opens the regular modal instead, for logging a
   nap that already happened at a specific time.
-- **Feeding one-tap checkpoints**: "🤱 Breast" / "🍼 Formula" / "🍶 Pumped"
-  buttons on the feeding card start (or append to the open session) a
+- **Feeding one-tap checkpoints**: "🤱 Breast" / "🍼 Formula" / "🍽️ Meal"
+  and the other buttons on the feeding card start (or append to the open session) a
   checkpoint stamped with that method and the current time, no popup - fill
   in the amount later the same way as any other quick-logged entry.
 - **Line charts, not bars**: Stats charts are date-scaled line traces
@@ -896,12 +919,13 @@ and entries in the future are refused.
 - `GET /api/children`, `POST /api/children` `{name, birth_date?, birth_weight_g?, sex?, country?}`, `DELETE /api/children/{id}` (only without records)
 
 - `GET /api/auth/state`, `POST /api/auth/setup` / `login` / `logout` / `password`, `GET /api/auth/tokens`, `DELETE /api/auth/tokens/{id}`, `POST /api/auth/keys`, `POST /api/auth/calendar`, `GET/POST /api/auth/accounts`, `PUT/DELETE /api/auth/accounts/{id}` - logins; apart from `state`, browser sign-in only, not available to API keys
-- `GET /api/chore-types?include_disabled=` - list chore types (built-in + custom) with field schemas, in display order
+- `GET /api/chore-types?include_disabled=` - list chore types (built-in + custom) with field schemas, in display order; also how many entries each has (`records`, `first_at`, `last_at`), whether it fits the age, a suggestion (`hint`) and which buttons are `shown`
 - `POST /api/chore-types` - create a custom chore type `{key, label, icon, fields, interval_minutes?}`
 - `PUT /api/chore-types/{key}/definition` - edit a custom chore type's label/icon/fields/interval
-- `PUT /api/chore-types/{key}/meta` - rename/re-icon/enable/disable any chore type (built-in or custom)
+- `PUT /api/chore-types/{key}/meta` - rename/re-icon any chore type (built-in or custom), or start/pause it with `enabled`
+- `PUT /api/chore-types/{key}/buttons` `{key, show}` - `show` is `auto` (by use), `always` or `never`; `PUT /api/chore-types/{key}/hint` `{do: "start"|"pause"}` - wave a suggestion off
 - `POST /api/chore-types/reorder` - `{keys: [...]}` in the desired display order
-- `DELETE /api/chore-types/{key}` - delete a custom chore type and its events (built-ins can only be disabled)
+- `DELETE /api/chore-types/{key}` - delete a custom chore type and its events (built-ins can only be paused)
 - `POST /api/chore-types/{key}/quick-actions` / `PUT .../{action_id}` / `DELETE .../{action_id}` - manage configurable quick actions for entries-based chore types: `{label, mode: "increment"|"absolute"|"log", match_field, match_value, target_field?, value?}` - mode `"log"` (target_field/value unused) just appends a new checkpoint stamped `match_field: match_value`, e.g. feeding's default Breast/Formula/Pumped buttons
 - `PUT /api/chore-types/{key}/settings` - partial update of `{interval_minutes?, session_window_minutes?, reminder_enabled?, push_lead_minutes?}`; only the fields you send change
 - `PUT /api/chore-types/{key}/next-due` - `{due_at}` overrides the next reminder time for the current cycle only (`null` clears it); reverts once the next event is logged. `GET /api/status` reports `next_due_overridden` and `reminder_enabled` (`next_due` is `null` while a reminder is off)
@@ -914,7 +938,7 @@ and entries in the future are refused.
 - `GET /api/events?chore_type=&since=&until=&limit=&person_id=&q=&before_id=` - list events, newest first; `chore_type` takes several separated by commas, `person_id=0` means nobody, `q` searches the notes, and `before_id` continues after the last entry of the previous answer
 - `GET/PUT/DELETE /api/events/{id}` - fetch/edit/delete a single event
 - `GET /api/status` / `GET /api/status/{key}` - last event, next due time, active session id, `open_event_id` (for start/end types like sleep), and today's totals per numeric field
-- `GET /api/stats/{key}?days=90&forecast_days=0` (or `all_time=true`) - daily aggregation for charts, zero-filled for every calendar day from birth / the first logged event. Each day has `count`, one value per numeric field, `age_days`, and the healthy range for that date as `<field>_ref_min` / `_ref_max` (plus `_ref_mid` for WHO curves); `count` covers events per day (feeds/day for `feeding`). Today is flagged `partial: true`. With `forecast_days` > 0 the list runs on into the future (`future: true`, ranges only) and `forecast` holds a projection per metric. Also: `references` (source label/url per metric), `latest` (last weight/height reading with `percentile`/`z` when the profile has a sex), `has_guidance`, and `growth_rate` for `weight`
+- `GET /api/stats/{key}?days=90&forecast_days=0` (or `all_time=true`) - daily aggregation for charts, zero-filled for every calendar day from birth / the first logged event. Each day has `count`, one value per numeric field, `age_days`, and the healthy range for that date as `<field>_ref_min` / `_ref_max` (plus `_ref_mid` for WHO curves); `count` covers events per day (feeds/day for `feeding`). Today is flagged `partial: true`. With `forecast_days` > 0 the list runs on into the future (`future: true`, ranges only) and `forecast` holds a projection per metric. Also: `references` (source label/url per metric), `latest` (last weight/height reading with `percentile`/`z` when the profile has a sex), `has_guidance`, and `growth_rate` for `weight`. For a paused type the days end with its last entry (`paused_since`)
 - `GET /api/competition` - everything the Competition tab shows, for all periods at once: `people`, `chore_types[].boards[]` (a board is a ranking: `<key>:count` or `<key>:<field>`) and `scores[period][board][person id | "unassigned"]` for `period` in `today` / `7` / `30` / `all`, plus `hidden` (board ids the household switched off)
 - `PUT /api/competition/hidden` `{hide?: [board ids], show?: [board ids]}` - switch boards off / on for everyone; set-based so concurrent edits merge. Returns the full `hidden` list
 - `GET /api/calculators/feeding?age_days=&weight_g=` - suggested feeding amounts/interval for an age (defaults to the profile's age and latest weight if omitted)
@@ -1016,7 +1040,7 @@ not predictions of growth.
 
 ## Adding a new chore type
 
-**From the app, no code needed:** Settings → Chore types → "+ Add" - give
+**From the app, no code needed:** Settings → What we record → "+ Our own" - give
 it a label, icon, optional reminder interval, and a few fields. This
 covers most simple trackers (a checkbox, a number, a dropdown). It's
 stored in the database (`custom_chore_types` table) and merged into the
@@ -1053,6 +1077,13 @@ class MyChoreType(ChoreType):
 Then add the import to `load_builtin_types()` in
 `app/chore_types/base.py`. The dashboard card, log form, history entries,
 and stats charts appear automatically - no other changes needed.
+
+What it is offered for: `group` and `about` (its place and line in the list),
+`ages` (months it is usual at), `optional = True` (off until somebody starts
+it), `suggest_ages` (when Today suggests it), `starter_ages` (on from the start
+for a new child of that age), `idle_days` (after how long without entries
+pausing is suggested) and `adaptive_actions = True` (buttons follow use). Within
+`entry_fields`, `show_for=[...]` limits a field to some values of the choice.
 
 Supported field types: `text`, `number`, `boolean`, `select`, `textarea`,
 `number_list`, `datetime` (a single date/time picker, separate from the

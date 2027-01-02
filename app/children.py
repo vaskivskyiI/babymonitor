@@ -30,7 +30,8 @@ from app import media as media_store
 from app.chore_types.base import REGISTRY
 from app.db import get_db
 from app.vaccine_schedules import SCHEDULES
-from app.models import Child, Event, HealthRecord, Moment, Setting, Tradition, new_uid, utcnow
+from app import relevance
+from app.models import Child, CustomChoreType, Event, HealthRecord, Moment, Setting, Tradition, new_uid, utcnow
 
 router = APIRouter(prefix="/api/children")
 
@@ -124,9 +125,28 @@ def find_setting(db: Session, key: str) -> Setting | None:
     return rows.get(key)
 
 
+def own_types(db: Session) -> set[str]:
+    """Keys of the family's own types. One made before a built-in type of the
+    same name existed stays what it was."""
+    return db.remembered("own_types", lambda: set(db.execute(select(CustomChoreType.key)).scalars()))
+
+
+def _optional_types(db: Session) -> set[str]:
+    return {k for k, ct in REGISTRY.items() if ct.optional} - own_types(db)
+
+
 def disabled_types(db: Session, child_id: int) -> set[str]:
+    """The paused ones. Optional types are, until they are started."""
     row = find_setting(db, f"child:{child_id}:disabled_types")
-    return set((row.value or {}).get("keys", [])) if row else set()
+    value = (row.value or {}) if row else {}
+    return set(value.get("keys", [])) | (_optional_types(db) - set(value.get("on", [])))
+
+
+def types_chosen(db: Session, child_id: int) -> bool:
+    """Whether anything was started or paused yet (a new database has an empty list)."""
+    row = find_setting(db, f"child:{child_id}:disabled_types")
+    value = (row.value or {}) if row else {}
+    return bool(value.get("keys")) or "on" in value
 
 
 def set_disabled_types(db: Session, child_id: int, keys: set[str]) -> None:
@@ -135,14 +155,17 @@ def set_disabled_types(db: Session, child_id: int, keys: set[str]) -> None:
     if row is None:
         row = Setting(key=key, value={})
         db.add(row)
-    row.value = {"keys": sorted(keys)}
+    row.value = {"keys": sorted(keys), "on": sorted(_optional_types(db) - keys)}
+
+
+def choose_types_by_age(db: Session, child: Child) -> None:
+    """For a child nothing was recorded for yet."""
+    months = relevance.months_old(child.birth_date, utcnow().date())
+    types = [ct for k, ct in REGISTRY.items() if ct.per_child and k not in own_types(db)]
+    set_disabled_types(db, child.id, {ct.key for ct in types} - relevance.for_new_child(types, months))
 
 
 # ---------- API ----------
-
-OLDER_AFTER_DAYS = 4 * 365
-NOT_FOR_OLDER = {"diaper", "feeding"}
-
 
 class ChildIn(BaseModel):
     name: str = Field(min_length=1, max_length=64)
@@ -263,8 +286,7 @@ def create_child(body: ChildIn, db: Session = Depends(get_db)):
     )
     db.add(child)
     db.flush()
-    if body.birth_date and (utcnow().date() - body.birth_date).days > OLDER_AFTER_DAYS:
-        set_disabled_types(db, child.id, NOT_FOR_OLDER & set(REGISTRY))  # can be switched on in Settings
+    choose_types_by_age(db, child)  # the others can be started in Settings
     db.commit()
     return child_out(child, db)
 

@@ -16,6 +16,9 @@ class SleepChoreType(ChoreType):
     key = "sleep"
     label = "Sleep"
     icon = "😴"
+    group = "sleep"
+    ages = (0, 96)
+    idle_days = 14
     # no fixed reminder interval for sleep
     default_interval_minutes = None
     interval_configurable = False

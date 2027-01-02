@@ -226,7 +226,7 @@ def _merge(src: sqlite3.Connection, zf: zipfile.ZipFile | None, db: Session, new
 
     custom = {r["key"]: r for r in _rows(src, "custom_chore_types")}
     for key, r in custom.items():
-        if db.get(CustomChoreType, key) is None and key not in REGISTRY:
+        if db.get(CustomChoreType, key) is None and (key not in REGISTRY or REGISTRY[key].optional):
             db.add(
                 CustomChoreType(
                     key=key,

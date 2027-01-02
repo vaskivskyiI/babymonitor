@@ -194,6 +194,9 @@ def growth_field(chore_key: str, field_name: str) -> Optional[tuple[str, float, 
 # ---------- public lookup ----------
 
 
+SOLIDS_FROM_DAYS = 180
+
+
 def reference_range(
     chore_key: str, field_name: str, age_days: Optional[int], sex: Optional[str] = None
 ) -> Optional[dict]:
@@ -217,8 +220,8 @@ def reference_range(
 
     if chore_key == "feeding" and field_name in ("count", "total_amount_ml"):
         g = feeding_guidance(age_days)
-        if g is None:
-            return None
+        if g is None or (field_name == "count" and age_days >= SOLIDS_FROM_DAYS):
+            return None  # then meals are counted among them
         span = g["feeds_per_day"] if field_name == "count" else g["per_day_ml"]
         return {"min": span["min"], "max": span["max"], **source}
 

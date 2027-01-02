@@ -147,7 +147,7 @@ function openAdd() {
       .join("")}</div>
     <div>${state.choreTypes
       .map((ct) => `<div ${catAttr(ct.key, "add-row")} data-card="${esc(ct.key)}"><div class="add-name">${badgeHtml(ct.key, ct.icon)}<span>${esc(t(ct.label))}</span></div>${actionsHtml(statusOf(ct.key), ct)}</div>`)
-      .join("")}</div>`
+      .join("")}</div>${otherKindsHtml()}`
   );
 }
 

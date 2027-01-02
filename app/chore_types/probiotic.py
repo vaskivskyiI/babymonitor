@@ -9,6 +9,9 @@ class ProbioticChoreType(ChoreType):
     key = "probiotic"
     label = "Probiotic"
     icon = "💊"
+    group = "health"
+    ages = (0, 24)
+    idle_days = 14
     # "once per day" means due again at the start of the next calendar day,
     # not simply 24 hours after the last dose - so there's no minutes-based
     # interval to configure.

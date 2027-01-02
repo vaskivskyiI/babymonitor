@@ -6,6 +6,10 @@ class WaterChoreType(ChoreType):
     key = "water"
     label = "Water"
     icon = "🚰"
+    group = "food"
+    about = "Water beside milk, from the first solid food on"
+    ages = (6, 48)
+    suggest_ages = (6, 9)
     # drinks aren't on a rolling schedule - no "next due"
     default_interval_minutes = None
     board_weights = {"count": 0.5, "amount_ml": 0.5}

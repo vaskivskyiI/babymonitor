@@ -18,6 +18,7 @@ from pydantic import BaseModel
 class FieldOption(BaseModel):
     value: str
     label: str
+    group: Optional[str] = None  # heading it is listed under in a long choice
 
 
 class FieldDef(BaseModel):
@@ -52,6 +53,9 @@ class FieldDef(BaseModel):
     # from the *previous* entry's field of this name (e.g. a weight-before
     # field carrying forward the previous entry's weight-after reading).
     carry_from: Optional[str] = None
+    # only within entry_fields: shown when the entry's first choice (its
+    # method) is one of these, e.g. weighing only when breastfeeding
+    show_for: Optional[list[str]] = None
 
 
 FieldDef.model_rebuild()
@@ -81,6 +85,21 @@ class ChoreType:
     key: str = ""
     label: str = ""
     icon: str = ""
+    # ---- when it is relevant (see app/relevance.py); ages are in months ----
+    group: str = "other"  # heading in Settings: food, sleep, toilet, care, health, growth, play, growing_up
+    about: str = ""  # one line for choosing it in Settings
+    ages: tuple[float, Optional[float]] = (0, None)  # from, until
+    # the ages at which starting with it is suggested; None: never by itself
+    suggest_ages: Optional[tuple[float, float]] = None
+    # recorded from the start for a child added at these ages
+    starter_ages: Optional[tuple[float, Optional[float]]] = None
+    # True: not recorded until somebody starts it in Settings
+    optional: bool = False
+    # after so many days without an entry, pausing it is suggested
+    idle_days: int = 30
+    # True: buttons that aren't used for a while disappear by themselves
+    adaptive_actions: bool = False
+    is_builtin: bool = True
     fields: list[FieldDef] = []
     # default reminder interval in minutes; None = no "next due" tracking
     default_interval_minutes: Optional[int] = None
@@ -221,6 +240,10 @@ class ChoreType:
             "session_window_configurable": self.session_window_configurable,
             "session_window_minutes": session_window_minutes,
             "has_start_end": self.has_start_end,
+            "group": self.group,
+            "about": self.about,
+            "ages": list(self.ages),
+            "adaptive_actions": self.adaptive_actions,
             "quick_actions": self.quick_actions(),
         }
 
@@ -229,6 +252,7 @@ def load_builtin_types() -> None:
     # importing the modules triggers @register
     from app.chore_types import (  # noqa: F401
         diaper,
+        everyday,
         feeding,
         head,
         height,

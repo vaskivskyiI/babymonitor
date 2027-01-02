@@ -249,7 +249,7 @@ function myCardsHtml(statuses) {
   for (const id of Object.keys(TODAY_PARTS)) $(id).classList.toggle("off", hidden.has(id));
   const rows = inMyOrder(statuses, (s) => s.chore_type);
   const n = rows.filter((s) => hidden.has(s.chore_type)).length + Object.keys(TODAY_PARTS).filter((id) => hidden.has(id)).length;
-  return `${rows.filter((s) => !hidden.has(s.chore_type)).map(cardHtml).join("")}<button type="button" class="link-btn arrange-btn" data-arrange>${icon("sliders")} ${t("Arrange this page")}${n ? ` · ${fill("hidden: {n}", { n })}` : ""}</button>`;
+  return `${rows.filter((s) => !hidden.has(s.chore_type)).map(cardHtml).join("")}${kindHintsHtml()}<button type="button" class="link-btn arrange-btn" data-arrange>${icon("sliders")} ${t("Arrange this page")}${n ? ` · ${fill("hidden: {n}", { n })}` : ""}</button>`;
 }
 
 $("cards").addEventListener("click", (e) => e.target.closest("[data-arrange]") && openArrange());
@@ -271,7 +271,8 @@ function openArrange() {
     <div class="arrange-parts">${Object.entries(TODAY_PARTS)
       .map(([id, [emoji, l]]) => `<div class="arrange-row"><span class="badge-ico" aria-hidden="true">${emoji}</span><span class="arrange-name">${t(l)}</span>${toggle(id, t(l))}</div>`)
       .join("")}</div>
-    <button type="button" class="link-btn" data-usual>${t("The usual order")}</button>`
+    <button type="button" class="link-btn" data-usual>${t("The usual order")}</button>
+    <p class="field-help">${t("Not needed at this age? Pause it for the whole family: no reminders either, and what was recorded stays.")} <button type="button" class="link-btn" data-kinds>${t("What we record")}</button></p>`
   );
 }
 
