@@ -1,5 +1,6 @@
 """The child's picture, the days as strips and the story in two parts."""
 import io
+import json
 import re
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -100,6 +101,13 @@ def test_every_colour_theme_is_complete():
     assert len(names) == 4
     variables = set()
     for name in names[1:]:  # the first one is the usual look
+        manifest = json.loads((static / f"manifest-{name}.webmanifest").read_text("utf-8"))
+        assert manifest["start_url"] == "/"  # the same app, only in other colours
+        assert (static / f"icon-{name}.svg").exists() and len(manifest["icons"]) == 4
+        for icon in manifest["icons"]:
+            assert name in icon["src"]
+            with Image.open(static / icon["src"].rsplit("/", 1)[1]) as img:
+                assert f"{img.width}x{img.height}" == icon["sizes"]
         for dark in (':not([data-theme="dark"])', '[data-theme="dark"]'):
             block = css.split(f':root[data-colors="{name}"]{dark} {{', 1)[1].split("}", 1)[0]
             variables.add((dark, frozenset(re.findall(r"(--[\w-]+):", block))))

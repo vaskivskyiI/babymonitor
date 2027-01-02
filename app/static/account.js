@@ -113,7 +113,7 @@ function showSignIn(setup) {
   document.body.classList.add("signed-out");
   const draw = () => {
     $("auth-screen").innerHTML = `<form class="auth-card">
-      <img src="/static/icon.svg" alt="">
+      <img src="${themedFile("/static/icon.svg")}" alt="">
       <h1>${t(setup ? "Create the first account" : "Welcome back")}</h1>
       <p>${t(setup ? "From now on MyChild opens only for people with a login. You will be the admin and can add the rest of the family in Settings." : "Sign in to open your child's story.")}</p>
       ${

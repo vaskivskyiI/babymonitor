@@ -44,14 +44,14 @@ function heroPhotoHtml(name) {
 
 function showChildPhoto() {
   const img = document.querySelector(".brand img");
-  const url = state.child?.photo_url || "/static/icon.svg";
+  const url = state.child?.photo_url || themedFile("/static/icon.svg");
   if (img.getAttribute("src") !== url) img.src = url;
   img.classList.toggle("is-child", !!state.child?.photo_url);
 }
 document.querySelector(".brand img").addEventListener("error", (e) => {
   if (e.target.classList.contains("is-child")) {
     e.target.classList.remove("is-child");
-    e.target.src = "/static/icon.svg";
+    e.target.src = themedFile("/static/icon.svg");
   }
 });
 hideBroken($("baby-info-bar"));

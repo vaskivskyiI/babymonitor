@@ -38,14 +38,20 @@ so updating in place keeps working - see [Upgrading](#upgrading-from-baby-monito
   their totals; if one of them is today, both are counted until this hour.
 - **A typical day** on the same page: at what times sleep, feeds and the rest
   usually happen in the weeks shown, and how much a day (today is not counted).
+  *Compare with* puts the weeks before, or those 4 weeks earlier, underneath.
+- **Likely next** under the line on Today: about when the next feed and sleep
+  are to be expected, from the usual times of the last two weeks. It only
+  informs; reminders go by their own intervals.
 - **The entries of a day**: tap the line on Today, or the arrow beside a day on
-  *Days*, to correct, delete or add something there.
+  *Days*, to correct, delete or add something there. Tap an entry on the line to open
+  it, or an empty spot to add something at that time.
 - **Undo** instead of "Are you sure?": after a one-tap entry or deleting one, the
   message at the bottom takes it back.
 - **Light or dark**: follows the device unless you choose otherwise (the moon at
   the top, or Settings → Appearance). Each device remembers its own choice.
 - **Colours**: navy, forest, plum or graphite, in Settings; also per device, and
-  each in light and dark.
+  each in light and dark. The app's icon and start screen follow (an app that is
+  already installed may need to be installed again).
 - **Keyboard**: `N` add, `M` moment, `/` search the history, `1`–`7` pages, `?`
   the list.
 

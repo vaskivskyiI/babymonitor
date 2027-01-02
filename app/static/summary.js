@@ -23,12 +23,16 @@ Object.assign(I18N.uk, {
   "By the calendar, not recorded yet": "За календарем, ще не записано",
   "on": "від",
   "last": "останні",
+  "Typical day, last 4 weeks": "Типова доба, останні 4 тижні",
+  "A day, on average": "На день у середньому",
+  "Usual times": "Звичний час",
+  "What": "Що",
   "{n} doses recorded": "записано доз: {n}",
   "Recorded by the family in MyChild. Not a medical document.": "Записала родина в MyChild. Це не медичний документ.",
 });
 
 const PERIODS = [["30", "last 30 days"], ["90", "last 3 months"], ["365", "last year"], ["all", "everything"]];
-const summary = { period: "90", growth: null, charts: [], from: null };
+const summary = { period: "90", growth: null, charts: [], daily: new Map(), from: null };
 
 async function openSummary() {
   summary.from = document.activeElement;
@@ -46,6 +50,12 @@ async function openSummary() {
     } catch (err) {
       return failed(err); // a sheet that silently lacks the weight is worse than none
     }
+  }
+  try {
+    const days = Array.from({ length: 28 }, (_, i) => shiftDay(todayIso(), i - 28)); // full days only
+    summary.daily = dailyKinds(await dayEvents(days[0], days.at(-1)), days).daily;
+  } catch (err) {
+    return failed(err);
   }
   renderSummary();
   $("print-sheet").classList.remove("hidden");
@@ -107,6 +117,14 @@ function sheetGrowth() {
   return `<section><h2>${t("Growth")}</h2><div class="sheet-charts">${charts}</div>${note}</section>`;
 }
 
+function sheetTypicalDay() {
+  const rows = state.knownTypes.map((ct) => summary.daily.get(ct.key)).filter(Boolean).map((k) => {
+    const sums = k.ct.fields.filter((f) => k.sums[f.name]).map((f) => `${t(f.label)}: ${fmtFieldValue(f, Math.round(k.sums[f.name] / k.days.size))}`);
+    return `<tr><td>${esc(t(k.ct.label))}</td><td>${esc([perDay(k), ...sums].join("; "))}</td><td>${esc(usualText(k) || t("No usual time."))}</td></tr>`;
+  });
+  return rows.length ? `<section><h2>${t("Typical day, last 4 weeks")}</h2><table class="typ-table"><thead><tr><th>${t("What")}</th><th>${t("A day, on average")}</th><th>${t("Usual times")}</th></tr></thead><tbody>${rows.join("")}</tbody></table></section>` : "";
+}
+
 function sheetVaccines() {
   const all = hRecords("vaccine");
   const byKey = Object.fromEntries((schedule()?.doses || []).map((d) => [d.key, d]));
@@ -128,7 +146,7 @@ function sheetVaccines() {
 
 function sheetMedicine(m) {
   const doses = hChildren(m, "dose");
-  const days = `${hDay(m.date)} – ${m.end_date ? hDay(m.end_date) : t("ongoing")}`;
+  const days = `${m.date ? hDay(m.date) : "?"} – ${m.end_date ? hDay(m.end_date) : t("ongoing")}`;
   const given = doses.length ? `${fill("{n} doses recorded", { n: doses.length })}; ${t("last")}: ${doses.slice(0, 5).map((d) => sheetWhen(d.at)).join(", ")}` : "";
   return `<li><b>${esc(m.name)}</b> ${esc([m.data.dose, m.data.every_hours && fill("every {n} h", { n: m.data.every_hours }), days].filter(Boolean).join(" · "))}
     ${given ? `<br>${esc(given)}` : ""}${m.notes ? `<br>${esc(m.notes)}` : ""}</li>`;
@@ -206,7 +224,7 @@ function renderSummary() {
     <article class="sheet">
       <h1>${esc(p.name || t("Health summary"))}</h1><p class="sheet-sub">${p.name ? `${t("Health summary")} · ` : ""}${t("Made on")} ${esc(hDay(today))}</p>
       <dl>${facts.map(sheetFact).join("")}</dl>
-      ${sheetAllergies()}${sheetVisits(since)}${sheetGrowth()}${sheetIllnesses(since)}${sheetFoods()}${sheetVaccines()}${sheetTeeth()}
+      ${sheetAllergies()}${sheetVisits(since)}${sheetGrowth()}${sheetTypicalDay()}${sheetIllnesses(since)}${sheetFoods()}${sheetVaccines()}${sheetTeeth()}
       <p class="sheet-sub">${t("Recorded by the family in MyChild. Not a medical document.")}</p>
     </article>`;
   $("sheet-period").onchange = (e) => {

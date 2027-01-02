@@ -53,6 +53,8 @@ function applyTheme() {
   const choice = themeChoice();
   document.documentElement.dataset.theme = choice === "auto" ? (systemDark.matches ? "dark" : "light") : choice;
   const colors = (document.documentElement.dataset.colors = colorChoice());
+  useThemedFiles(); // in index.html
+  showChildPhoto(); // or the icon, while there is none
   document.querySelector('meta[name="theme-color"]').content = getComputedStyle(document.documentElement).getPropertyValue("--bg").trim();
   $("theme-choice").innerHTML = [["auto", "Auto"], ["light", "Light"], ["dark", "Dark"]]
     .map(([v, l]) => `<button type="button" data-theme-choice="${v}" class="${v === choice ? "active" : ""}" aria-pressed="${v === choice}">${t(l)}</button>`)
@@ -180,6 +182,7 @@ async function loadRibbon() {
     const events = await api(`/api/events?since=${since.toISOString()}&until=${new Date(+dayAfter(day) - 1).toISOString()}&limit=500`, { keep: false });
     if (request === ribbon.request) Object.assign(ribbon, { events, shownFor: +day });
     $("ribbon").classList.remove("hidden");
+    loadHabits().then((news) => news && renderRibbon()); // may come later
   } catch (err) {
     if (!ribbon.events) $("ribbon").classList.add("hidden"); // else what was there stays
   }
@@ -202,7 +205,7 @@ function renderRibbon() {
     <div class="rb-track" data-day-open role="button" tabindex="0" title="${t("Open this day's entries")}" aria-label="${t("Open this day's entries")}">${HOURS_HTML}<div class="rb-sky">${html}${
       ribbon.back ? "" : `<span class="rb-ahead" style="left:${now}"></span>`
     }</div>${ribbon.back ? "" : `<span class="rb-now" style="left:${now}"></span>`}</div>
-    <div class="rb-legend">${legend.join("") || `<span class="muted">${t("Nothing recorded on this day.")}</span>`}</div>`
+    <div class="rb-legend">${legend.join("") || `<span class="muted">${t("Nothing recorded on this day.")}</span>`}</div>${ribbon.back ? "" : likelyNextHtml(ribbon.events)}`
   );
 }
 

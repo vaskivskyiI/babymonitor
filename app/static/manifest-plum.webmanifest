@@ -1,0 +1,36 @@
+{
+  "name": "MyChild",
+  "short_name": "MyChild",
+  "description": "Everyday tracking, milestones, photos and memories of your child.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#f6f2f3",
+  "theme_color": "#573049",
+  "icons": [
+    {
+      "src": "/static/icon-192-plum.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/static/icon-512-plum.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/static/icon-192-maskable-plum.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "maskable"
+    },
+    {
+      "src": "/static/icon-512-maskable-plum.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ]
+}

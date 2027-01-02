@@ -301,16 +301,29 @@ button.hero-photo { cursor: pointer; }
 .typ-strip::after { content: ""; position: absolute; inset: 0; background: linear-gradient(90deg, transparent calc(100% - 1px), color-mix(in srgb, var(--text) 13%, transparent) 0) 0 / 25% 100%; pointer-events: none; }
 .typ-row p { margin: 0.3rem 0 0; color: var(--muted); font-size: 0.86rem; font-variant-numeric: tabular-nums; }
 @media (min-width: 900px) { .typ-rows { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.typ-strip.before { height: 12px; margin-top: 0.5rem; border-radius: 5px; }
+.typ-against { display: flex; align-items: center; gap: 0.6rem; color: var(--muted); font-size: 0.88rem; }
+.typ-against select { flex: 0 1 260px; width: auto; min-width: 0; }
+.typ-when { margin: 0.4rem 0; color: var(--muted); font-size: 0.84rem; }
+.rb-next { display: flex; flex-wrap: wrap; gap: 0.2rem 1rem; margin: 0.6rem 0 0; padding-top: 0.55rem; border-top: 1px solid var(--border); font-size: 0.88rem; }
+.rb-next > span:first-child { color: var(--muted); }
+.sheet .typ-table { table-layout: fixed; }
+.sheet .typ-table :is(th, td, td:first-child) { white-space: normal; overflow-wrap: break-word; }
+.sheet .typ-table th:first-child { width: 26%; }
 .cmp-top { display: flex; align-items: center; justify-content: space-between; gap: 0.6rem; margin-bottom: 0.5rem; }
 
 /* ---------- the entries of one day ---------- */
 #modal-backdrop { z-index: 103; } /* an entry opens over its day */
 .day-nav { display: flex; align-items: center; gap: 0.2rem; }
 .day-nav .rb-track { flex: 1 1 auto; cursor: default; }
+.day-nav .rb-track.pick { cursor: pointer; }
+.rb-pick { width: 3px; background: var(--accent); pointer-events: none; }
+.day-note b { color: var(--text); }
+.day-note small { font-weight: 500; }
 .day-note { margin: 0.8rem 0 0.3rem; color: var(--muted); font-size: 0.84rem; font-weight: 600; }
 .day-list .history-rows { background: none; border-radius: 0; }
 .day-list .history-main { padding-left: 0; }
-.day-add { display: flex; flex-wrap: wrap; gap: 0.4rem; margin-bottom: 0.6rem; }
+.day-add { margin-bottom: 0.6rem; }
 
 .cmp-box { margin-top: 1rem; }
 .cmp-box h2 { margin: 0 0 0.6rem; font-size: 1rem; }

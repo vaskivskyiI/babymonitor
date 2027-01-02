@@ -20,6 +20,18 @@ Object.assign(I18N.uk, {
   "No usual time.": "Без сталого часу.",
   "{time} · on {n} of {m} days": "{time} · {n} з {m} днів",
   "from {n} days": "за {n} дн.",
+  "Compare with": "Порівняти з",
+  "nothing": "нічим",
+  "the time just before": "часом безпосередньо перед цим",
+  "4 weeks earlier": "тим, що було 4 тижні раніше",
+  "Too few entries.": "Замало записів.",
+  "Lower strip: {days}": "Нижня смужка: {days}",
+  "Likely next": "Імовірно далі",
+  "about {time}": "близько {time}",
+  "about now": "приблизно зараз",
+  "From the usual times of the last two weeks": "За звичним часом останніх двох тижнів",
+  "Add at {time}": "Додати о {time}",
+  "Tap the strip to choose the time.": "Торкніться смужки, щоб вибрати час.",
   "The stronger the colour, the more often at that time. Today is not counted.": "Що насиченіший колір, то частіше це буває в цей час. Сьогоднішній день не враховано.",
   "A typical day appears once three full days have entries.": "Типова доба з'явиться, коли будуть записи за три повні дні.",
   "Compare": "Порівняння",
@@ -34,6 +46,8 @@ Object.assign(I18N.uk, {
 
 const NEXT_DAY = (d) => new Date(d.getFullYear(), d.getMonth(), d.getDate() + 1);
 const SLEEP_BEFORE_MS = 16 * 3600000; // a sleep that began the evening before
+
+const isAmount = (f) => f.numeric_stat && f.type === "number" && f.stat_agg === "sum" && f.display !== "duration"; // adds up over a day
 
 // What happened from `day` until `until`: bands and marks for the strip, and
 // the sums per kind {n, minutes, longest, sums: {field: amount}}.
@@ -60,15 +74,15 @@ function dayMarks(events, day, until, skip = new Set()) {
       sum.minutes += minutes;
       sum.longest = Math.max(sum.longest, minutes);
       if (skip.has(ev.chore_type)) continue;
-      bands += `<span ${catAttr(ev.chore_type, `rb-sleep ${ev.data.ended_at ? "" : "open"}`, `left:${at(from)};width:${(((to - from) / (end - day)) * 100).toFixed(3)}%`)} title="${esc(
+      bands += `<span ${catAttr(ev.chore_type, `rb-sleep ${ev.data.ended_at ? "" : "open"}`, `left:${at(from)};width:${(((to - from) / (end - day)) * 100).toFixed(3)}%`)} data-mark="${ev.id}" title="${esc(
         `${fmtClockTime(ev.timestamp)}–${ev.data.ended_at ? fmtClockTime(ev.data.ended_at) : ""} · ${words()}`
       )}"></span>`;
     } else if (start >= +day) {
       const sum = total(ev.chore_type);
       sum.n += 1;
-      for (const f of ct.fields) if (f.numeric_stat && f.type === "number" && f.stat_agg === "sum" && f.display !== "duration" && ev.data[f.name]) sum.sums[f.name] = (sum.sums[f.name] || 0) + ev.data[f.name];
+      for (const f of ct.fields) if (isAmount(f) && ev.data[f.name]) sum.sums[f.name] = (sum.sums[f.name] || 0) + ev.data[f.name];
       if (skip.has(ev.chore_type)) continue;
-      ticks += `<span ${catAttr(ev.chore_type, "rb-tick", `left:${at(start)}`)} title="${esc(`${fmtClockTime(ev.timestamp)} · ${words()}`)}"></span>`;
+      ticks += `<span ${catAttr(ev.chore_type, "rb-tick", `left:${at(start)}`)} data-mark="${ev.id}" title="${esc(`${fmtClockTime(ev.timestamp)} · ${words()}`)}"></span>`;
     }
   }
   return { html: bands + ticks, totals, now: at(Math.min(until, +end)) };
@@ -87,6 +101,8 @@ const dv = {
   first: null,
   pair: null, // the two days compared, ISO
   more: new Map(), // compared days outside the range
+  against: localStorage.getItem("mc_days_against") || "", // the other typical day: "" | before | month
+  other: null, // its {days, events}
   request: 0,
 };
 
@@ -102,11 +118,15 @@ async function loadDays() {
   const request = ++dv.request;
   const last = shiftDay(todayIso(), -dv.back * dv.range);
   const first = shiftDay(last, 1 - dv.range);
+  if (dv.range === 28 && dv.against === "month") dv.against = "before"; // the same
   dv.pair ||= [shiftDay(todayIso(), -1), todayIso()];
   const outside = [...new Set(dv.pair)].filter((d) => d < first || d > last);
   try {
-    const [events, ...others] = await Promise.all([dayEvents(first, last), ...outside.map((d) => dayEvents(d, d))]);
+    const earlier = { before: dv.range, month: 28 }[dv.against];
+    const [from, to] = earlier ? [shiftDay(first, -earlier), shiftDay(last, -earlier)] : [];
+    const [events, other, ...others] = await Promise.all([dayEvents(first, last), earlier && dayEvents(from, to), ...outside.map((d) => dayEvents(d, d))]);
     if (request !== dv.request) return; // a later tap won
+    dv.other = earlier ? { days: Array.from({ length: dv.range }, (_, i) => shiftDay(from, i)), events: other } : null;
     Object.assign(dv, { events, first, more: new Map(outside.map((d, i) => [d, others[i]])) });
   } catch (err) {
     if (request === dv.request) {
@@ -192,11 +212,14 @@ function usualDay(events, days) {
         first = slot - NEAR_SLOTS;
         last = slot + NEAR_SLOTS;
       }
-      const k = kinds.get(ct.key) || kinds.set(ct.key, { ct, days: new Set(), slots: new Array(SLOTS).fill(0), times: [], n: 0, minutes: 0 }).get(ct.key);
+      const k = kinds.get(ct.key) || kinds.set(ct.key, { ct, days: new Set(), slots: new Array(SLOTS).fill(0), times: [], n: 0, minutes: 0, sums: {} }).get(ct.key);
       k.days.add(iso);
       k.n += 1;
       k.minutes += minutes;
-      if (!ct.has_start_end) k.times.push(minuteOf(start));
+      if (!ct.has_start_end) {
+        k.times.push(minuteOf(start));
+        for (const f of ct.fields) if (isAmount(f) && ev.data[f.name]) k.sums[f.name] = (k.sums[f.name] || 0) + ev.data[f.name];
+      }
       const mine = marked.get(ct.key) || marked.set(ct.key, new Set()).get(ct.key);
       for (let i = Math.max(0, first); i <= Math.min(SLOTS - 1, last); i++) mine.add(i);
     }
@@ -205,7 +228,7 @@ function usualDay(events, days) {
   return kinds;
 }
 
-// "20:15–06:45": when it goes on on at least half of the days.
+// Minutes of the day [from, to], such as 20:15–06:45: when it goes on on at least half of the days.
 function usualSpans({ slots, days }) {
   const on = slots.map((n) => n * 2 >= days.size);
   for (let i = 1; i < SLOTS - 1; i++) if (!on[i] && on[i - 1] && on[i + 1]) on[i] = true; // a short break
@@ -217,7 +240,7 @@ function usualSpans({ slots, days }) {
     while (on[(i + n) % SLOTS]) n += 1;
     if (n > 1) spans.push([i, n]);
   }
-  return spans.map(([i, n]) => `${clockOf(i * SLOT)}–${clockOf(((i + n) % SLOTS) * SLOT)}`);
+  return spans.map(([i, n]) => [i * SLOT, ((i + n) % SLOTS) * SLOT]);
 }
 
 // The times it happens around on most days, from the clearest on.
@@ -233,44 +256,113 @@ function usualTimes({ slots, days, times }) {
     found.push(Math.round(around[Math.floor(around.length / 2)] / 5) * 5);
     for (let i = left.length - 1; i >= 0; i--) if (Math.abs(left[i][1] - middle) <= NEAR_SLOTS * 2) left.splice(i, 1);
   }
-  return found.sort((a, b) => a - b).map(clockOf);
+  return found.sort((a, b) => a - b);
 }
 
-function typicalHtml(days) {
-  const full = days.filter((iso) => iso < todayIso());
-  const kinds = usualDay(dv.events, full);
+const usualText = (k) => (k.ct.has_start_end ? usualSpans(k).map((x) => x.map(clockOf).join("–")) : usualTimes(k).map(clockOf)).join(", ");
+const perDay = (k) => (k.ct.has_start_end ? fmtDurationMinutes(k.minutes / k.days.size) : `${(k.n / k.days.size).toLocaleString(locale(), { maximumFractionDigits: 1 })}×`);
+
+// Only the kinds that belong to most days; a weight now and then has no usual time.
+function dailyKinds(events, days) {
+  const kinds = usualDay(events, days);
   const withEntries = new Set([...kinds.values()].flatMap((k) => [...k.days])).size;
-  const number = (v) => v.toLocaleString(locale(), { maximumFractionDigits: 1 });
+  const daily = new Map([...kinds].filter(([, k]) => k.days.size >= 3 && k.days.size * 2 >= withEntries));
+  return { daily, withEntries };
+}
+
+function typicalStrip(k) {
+  const size = k.days.size;
+  let strip = "";
+  for (let i = 0, n; i < SLOTS; i += n) {
+    for (n = 1; k.slots[i + n] === k.slots[i]; ) n += 1;
+    if (k.slots[i])
+      strip += `<span style="left:${(i / SLOTS) * 100}%;width:${(n / SLOTS) * 100}%;background:color-mix(in srgb, var(--cat) ${Math.round((k.slots[i] / size) * 100)}%, transparent)" title="${esc(
+        fill("{time} · on {n} of {m} days", { time: `${clockOf(i * SLOT)}–${clockOf(((i + n) % SLOTS) * SLOT)}`, n: k.slots[i], m: size })
+      )}"></span>`;
+  }
+  return strip;
+}
+
+const dayText = (iso) => parseDay(iso).toLocaleDateString(locale(), { day: "numeric", month: "short" });
+
+function typicalHtml(days) {
+  const { daily, withEntries } = dailyKinds(dv.events, days.filter((iso) => iso < todayIso()));
+  const other = dv.other && dailyKinds(dv.other.events, dv.other.days).daily;
+  const part = (k, cls) => {
+    if (!k) return `<div class="typ-strip ${cls}"></div><p>${t("Too few entries.")}</p>`;
+    const usual = usualText(k);
+    return `<div class="typ-strip ${cls}">${typicalStrip(k)}</div><p>${cls ? `<b>${esc(fill("{x} a day", { x: perDay(k) }))}</b> · ` : ""}${esc(usual ? fill("Usually {times}", { times: usual }) : t("No usual time."))}</p>`;
+  };
   const rows = state.knownTypes
-    .map((ct) => kinds.get(ct.key))
-    .filter((k) => k && k.days.size >= 3 && k.days.size * 2 >= withEntries && !dv.off.has(k.ct.key))
-    .map((k) => {
-      const size = k.days.size;
-      let strip = "";
-      for (let i = 0, n; i < SLOTS; i += n) {
-        for (n = 1; k.slots[i + n] === k.slots[i]; ) n += 1;
-        if (k.slots[i])
-          strip += `<span style="left:${(i / SLOTS) * 100}%;width:${(n / SLOTS) * 100}%;background:color-mix(in srgb, var(--cat) ${Math.round((k.slots[i] / size) * 100)}%, transparent)" title="${esc(
-            fill("{time} · on {n} of {m} days", { time: `${clockOf(i * SLOT)}–${clockOf(((i + n) % SLOTS) * SLOT)}`, n: k.slots[i], m: size })
-          )}"></span>`;
-      }
-      const usual = k.ct.has_start_end ? usualSpans(k) : usualTimes(k);
-      const much = k.ct.has_start_end ? fmtDurationMinutes(k.minutes / size) : `${number(k.n / size)}×`;
-      return `<div ${catAttr(k.ct.key, "typ-row")}><div class="typ-head"><span class="cmp-name"><i></i>${esc(t(k.ct.label))}</span><b>${esc(fill("{x} a day", { x: much }))}</b></div>
-        <div class="typ-strip">${strip}</div><p>${esc(usual.length ? fill("Usually {times}", { times: usual.join(", ") }) : t("No usual time."))}</p></div>`;
+    .filter((ct) => (daily.has(ct.key) || other?.has(ct.key)) && !dv.off.has(ct.key))
+    .map((ct) => {
+      const k = daily.get(ct.key);
+      return `<div ${catAttr(ct.key, "typ-row")}><div class="typ-head"><span class="cmp-name"><i></i>${esc(t(ct.label))}</span><b>${k ? esc(fill("{x} a day", { x: perDay(k) })) : "–"}</b></div>
+        ${part(k, "")}${other ? part(other.get(ct.key), "before") : ""}</div>`;
     });
+  const choices = [["", "nothing"], ["before", "the time just before"], ...(dv.range === 28 ? [] : [["month", "4 weeks earlier"]])];
+  const compare = `<label class="typ-against">${t("Compare with")} <select data-against>${choices.map(([v, l]) => `<option value="${v}" ${v === dv.against ? "selected" : ""}>${t(l)}</option>`).join("")}</select></label>`;
   return `<details class="ribbon typ-box" ${localStorage.getItem("mc_days_typical") === "closed" ? "" : "open"}><summary><h2>${t("Typical day")}</h2>${rows.length ? `<small>${fill("from {n} days", { n: withEntries })}</small>` : ""}${icon("down")}</summary>
+    ${compare}${other && rows.length ? `<p class="typ-when">${esc(fill("Lower strip: {days}", { days: `${dayText(dv.other.days[0])} – ${dayText(dv.other.days.at(-1))}` }))}</p>` : ""}
     ${rows.length ? `<div class="typ-rows">${rows.join("")}</div><p class="field-help">${t("The stronger the colour, the more often at that time. Today is not counted.")}</p>` : `<p class="muted-note">${t("A typical day appears once three full days have entries.")}</p>`}</details>`;
 }
 $("days-body").addEventListener("toggle", (e) => e.target.matches(".typ-box") && localStorage.setItem("mc_days_typical", e.target.open ? "open" : "closed"), true); // does not bubble
 
+// ---------- what comes next, going by the usual times ----------
+
+const HABIT_DAYS = 14;
+const habits = { key: null, daily: null };
+
+// True when there is something new to draw. Never fails: Today works without it.
+async function loadHabits() {
+  const key = `${state.child?.id}_${todayIso()}`;
+  if (habits.key === key) return false;
+  Object.assign(habits, { key, daily: null });
+  const days = Array.from({ length: HABIT_DAYS }, (_, i) => shiftDay(todayIso(), i - HABIT_DAYS));
+  try {
+    const events = await dayEvents(days[0], days.at(-1));
+    if (habits.key !== key) return false; // another child meanwhile
+    habits.daily = dailyKinds(events, days).daily;
+    return true;
+  } catch (err) {
+    if (habits.key === key) habits.key = null; // tried again with the next refresh
+    return false;
+  }
+}
+
+// When the kind is due by habit: the first usual time that is not long past
+// and that the last entry has not already taken care of. null: nothing to say.
+function nextUsual(k, events, now) {
+  const mine = events.filter((ev) => ev.chore_type === k.ct.key);
+  if (k.ct.has_start_end && mine.some((ev) => !ev.data.ended_at && now - new Date(ev.timestamp) < DAY_MS)) return null; // going on
+  const last = Math.max(0, ...mine.flatMap((ev) => [ev.timestamp, ev.data.ended_at].filter(Boolean).map((x) => +new Date(x))));
+  const minutes = k.ct.has_start_end ? usualSpans(k).map(([from]) => from) : usualTimes(k);
+  const d = new Date(now);
+  const at = [0, 1].flatMap((day) => minutes.map((m) => +new Date(d.getFullYear(), d.getMonth(), d.getDate() + day, 0, m)));
+  const next = at.sort((a, b) => a - b).find((x) => x > now - 30 * 60000 && last < x - 45 * 60000);
+  return next && next - now < DAY_MS / 2 ? next : null;
+}
+
+function likelyNextHtml(events) {
+  const now = Date.now();
+  const next = ["feeding", "sleep"]
+    .filter((key) => habits.daily?.has(key) && state.choreTypes.some((ct) => ct.key === key))
+    .map((key) => ({ ct: choreType(key), at: nextUsual(habits.daily.get(key), events, now) }))
+    .filter((x) => x.at)
+    .sort((a, b) => a.at - b.at);
+  if (!next.length) return "";
+  return `<p class="rb-next" title="${t("From the usual times of the last two weeks")}"><span>${t("Likely next")}:</span> ${next
+    .map(({ ct, at }) => `<span>${esc(ct.icon)} ${esc(t(ct.label))} <b>${at < now + 5 * 60000 ? t("about now") : esc(fill("about {time}", { time: fmtClockTime(new Date(at)).replace(/\s/g, "\u00a0") }))}</b></span>`)
+    .join("")}</p>`;
+}
+
 // ---------- the entries of one day ----------
 
-const sheetDay = { iso: null, events: [], request: 0 };
+const sheetDay = { iso: null, events: [], at: null, request: 0 }; // at: the time tapped on the strip
 const daySheetOpen = () => !$("sheet-backdrop").classList.contains("hidden") && $("sheet-backdrop").classList.contains("of-day");
 
 function openDay(iso) {
-  sheetDay.iso = iso;
+  Object.assign(sheetDay, { iso, at: null });
   openSheet("The day", `<p class="muted-note">${t("Loading…")}</p>`);
   $("sheet-backdrop").classList.add("of-day");
   return loadDaySheet();
@@ -301,29 +393,55 @@ async function loadDaySheet() {
     if (request === sheetDay.request && daySheetOpen()) $("sheet-body").innerHTML = `<p class="muted-note">${esc(err.message)}</p>`;
     return;
   }
+  renderDaySheet();
+}
+
+function renderDaySheet() {
+  const { iso, at } = sheetDay;
+  const day = parseDay(iso);
   const today = iso === todayIso();
   const { html, now } = dayMarks(sheetDay.events, day, untilOf(iso));
   const before = sheetDay.events.filter((ev) => new Date(ev.timestamp) < day);
   const list = (events) => (events.length ? `<div class="history-rows">${events.map(historyRowHtml).join("")}</div>` : "");
   const step = (by, name, label, off) => `<button type="button" class="icon-btn" data-sheet-day="${by}" ${off ? "disabled" : ""} title="${t(label)}" aria-label="${t(label)}">${icon(name)}</button>`;
-  $("sheet-body").innerHTML = `<div class="day-nav">${step(-1, "left", "Day before")}<div class="rb-track"><div class="rb-sky">${html}${today ? `<span class="rb-ahead" style="left:${now}"></span>` : ""}</div>${HOURS_HTML}</div>${step(1, "right", "Day after", today)}</div>
+  $("sheet-body").innerHTML = `<div class="day-nav">${step(-1, "left", "Day before")}<div class="rb-track ${canEdit() ? "pick" : ""}" data-day-strip><div class="rb-sky">${html}${today ? `<span class="rb-ahead" style="left:${now}"></span>` : ""}</div>${HOURS_HTML}${at ? `<span class="rb-now rb-pick" style="left:${dayMarks([], day, +at).now}"></span>` : ""}</div>${step(1, "right", "Day after", today)}</div>
+    ${canEdit() ? `<p class="day-note" role="status">${at ? `<b>${esc(fill("Add at {time}", { time: fmtClockTime(at) }))}</b>` : `${t("Add to this day")} <small>${t("Tap the strip to choose the time.")}</small>`}</p><div class="chip-row day-add">${state.choreTypes.map((ct) => `<button type="button" class="chip" data-day-add="${esc(ct.key)}">${esc(ct.icon)} ${esc(t(ct.label))}</button>`).join("")}</div>` : ""}
     <div class="day-list">${before.length ? `<p class="day-note">${t("Began the evening before")}</p>${list(before)}<p class="day-note"></p>` : ""}${list(sheetDay.events.slice(before.length))}</div>
     ${sheetDay.events.length ? "" : `<p class="muted-note">${t("Nothing recorded on this day.")}</p>`}
-    ${canEdit() ? `<p class="day-note">${t("Add to this day")}</p><div class="day-add">${state.choreTypes.map((ct) => `<button type="button" class="chip" data-day-add="${esc(ct.key)}">${esc(ct.icon)} ${esc(t(ct.label))}</button>`).join("")}</div>` : ""}
     <button type="button" class="link-btn" data-day-history>${t("Open this day in the history")}</button>`;
 }
 
+// On the strip: an entry opens when it is hit, anything else is a time to add one.
+function tapDayStrip(strip, x) {
+  const marks = [...strip.querySelectorAll("[data-mark]")].map((el) => ({ el, box: el.getBoundingClientRect() }));
+  const off = ({ box }) => Math.max(box.left - x.clientX, x.clientX - box.right, 0) + (x.clientY < box.top - 4 || x.clientY > box.bottom + 4 ? 1000 : 0);
+  const near = marks.sort((a, b) => off(a) - off(b))[0];
+  const hit = near && off(near) <= (near.el.matches(".rb-tick") ? 6 : 0) && sheetDay.events.find((ev) => String(ev.id) === near.el.dataset.mark);
+  if (hit && choreType(hit.chore_type)) return openForm(hit.chore_type, "edit", hit);
+  const box = strip.querySelector(".rb-sky").getBoundingClientRect();
+  const day = parseDay(sheetDay.iso);
+  const share = Math.min(1, Math.max(0, (x.clientX - box.left) / box.width));
+  const step = 5 * 60000;
+  const at = Math.min(+day + Math.floor((share * (NEXT_DAY(day) - day)) / step) * step, NEXT_DAY(day) - step, Date.now());
+  sheetDay.at = new Date(at);
+  renderDaySheet();
+}
+
 $("sheet-body").addEventListener("click", (e) => {
+  if (!daySheetOpen()) return;
+  const strip = e.target.closest("[data-day-strip]");
+  if (strip && canEdit()) return tapDayStrip(strip, e);
   const b = e.target.closest("button");
-  if (!b || !daySheetOpen()) return;
+  if (!b) return;
   const { iso } = sheetDay;
   if (b.dataset.sheetDay) {
-    sheetDay.iso = shiftDay(iso, Number(b.dataset.sheetDay));
+    Object.assign(sheetDay, { iso: shiftDay(iso, Number(b.dataset.sheetDay)), at: null });
     loadDaySheet().then(() => $("sheet-body").querySelector(`[data-sheet-day="${b.dataset.sheetDay}"]`)?.focus());
   } else if (b.dataset.dayAdd) {
-    // midday for a day gone by: the time has to be set anyway
+    // no time chosen: midday for a day gone by, it has to be set anyway
     const d = parseDay(iso);
-    openForm(b.dataset.dayAdd, "new", null, iso === todayIso() ? new Date() : new Date(d.getFullYear(), d.getMonth(), d.getDate(), 12));
+    openForm(b.dataset.dayAdd, "new", null, sheetDay.at || (iso === todayIso() ? new Date() : new Date(d.getFullYear(), d.getMonth(), d.getDate(), 12)));
+    sheetDay.at = null;
     $("modal-form").querySelector('[type="datetime-local"]')?.focus();
   } else if (b.matches("[data-day-history]")) {
     closeSheet();
@@ -413,6 +531,12 @@ $("days-body").addEventListener("click", (e) => {
   }
 });
 $("days-body").addEventListener("change", (e) => {
+  if (e.target.matches("[data-against]")) {
+    dv.against = e.target.value;
+    localStorage.setItem("mc_days_against", dv.against);
+    loadDays().then(() => $("days-body").querySelector("[data-against]")?.focus({ preventScroll: true }));
+    return;
+  }
   const i = e.target.dataset.pair;
   if (i == null || !e.target.value || e.target.value > todayIso()) return;
   dv.pair = dv.pair.map((d, n) => (n === Number(i) ? e.target.value : d));

@@ -7,11 +7,24 @@
 <meta name="description" content="Everyday tracking, milestones, photos and memories of your child.">
 <meta name="theme-color" content="#f5f4f1">
 <script>
+// each colour theme has its own icons and manifest beside the usual ones
+document.documentElement.dataset.colors = (() => {
+  try { return /^(forest|plum|graphite)$/.exec(localStorage.getItem("mc_colors"))?.[0] || "navy"; } catch (e) { return "navy"; /* storage is off */ }
+})();
+function themedFile(path) {
+  const { colors } = document.documentElement.dataset;
+  return colors === "navy" ? path : path.replace(/\.(\w+)$/, `-${colors}.$1`);
+}
+function useThemedFiles() {
+  for (const link of document.querySelectorAll("link[data-file]")) {
+    const href = themedFile(link.dataset.file);
+    if (link.getAttribute("href") !== href) link.setAttribute("href", href);
+  }
+}
 // before the first paint, so that a dark room never gets a white flash
 document.documentElement.dataset.theme = (() => {
   let choice;
   try { choice = localStorage.getItem("mc_theme"); } catch (e) { /* storage is off */ }
-  try { document.documentElement.dataset.colors = localStorage.getItem("mc_colors") || "navy"; } catch (e) { /* the usual ones */ }
   return choice === "dark" || choice === "light" ? choice : matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
 })();
 </script>
@@ -19,11 +32,12 @@ document.documentElement.dataset.theme = (() => {
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="MyChild">
-<link rel="icon" href="/static/icon.svg" type="image/svg+xml">
-<link rel="apple-touch-icon" href="/static/icon-192.png">
+<link rel="icon" data-file="/static/icon.svg" href="/static/icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" data-file="/static/icon-192.png" href="/static/icon-192.png">
 <link rel="stylesheet" href="/static/style.css?v={{ asset_version }}">
 <link rel="stylesheet" href="/static/mychild.css?v={{ asset_version }}">
-<link rel="manifest" href="/static/manifest.webmanifest">
+<link rel="manifest" data-file="/static/manifest.webmanifest" href="/static/manifest.webmanifest">
+<script>useThemedFiles();</script>
 </head>
 <body class="signed-out">
 <div id="auth-screen" class="auth-screen"></div>
