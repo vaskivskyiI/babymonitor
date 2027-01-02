@@ -13,7 +13,7 @@ from sqlalchemy.orm import Session
 
 from app.chore_types.base import REGISTRY, ChoreType, FieldDef, FieldOption
 from app import schedule as sched
-from app import relevance
+from app import food_names, relevance
 from app.children import (
     all_children,
     child_events,
@@ -479,7 +479,40 @@ def get_profile(db: Session = Depends(get_db)):
         sex=profile.get("sex"),
         timezone=profile.get("timezone") or "UTC",
         age_days=age,
+        stage=_stage(db),
     )
+
+
+def _stage(db: Session) -> dict | None:
+    """The set to suggest now that the child has reached a new stage."""
+    months = _months_old(db)
+    row = find_setting(db, child_key(db, "stages_seen"))
+    reached = relevance.stage_reached(months, (row.value or {}).get("keys", []) if row else [])
+    if not reached:
+        return None
+    off = _disabled_keys(db, _all_chore_type_metas(db))
+    p = relevance.preset_out(reached, _effective_chore_types(db, enabled_only=False), off, months)
+    return {k: p[k] for k in ("key", "label", "icon")} if p["start"] or p["pause"] else None
+
+
+def _months_old(db: Session) -> float | None:
+    return relevance.months_old(current_child(db).birth_date, _now().astimezone(_profile_timezone(_get_profile_dict(db))).date())
+
+
+def _stage_seen(db: Session, key: str) -> None:
+    name = child_key(db, "stages_seen")
+    row = find_setting(db, name)
+    _set_setting(db, name, {"keys": sorted({*((row.value or {}).get("keys", []) if row else []), key})})
+
+
+@router.put("/chore-types/presets/{key}/seen")
+def dismiss_stage(key: str, db: Session = Depends(get_db)):
+    """"Not now": this set isn't suggested again."""
+    if key not in {p["key"] for p in relevance.PRESETS}:
+        raise HTTPException(404, "Unknown set")
+    _stage_seen(db, key)
+    db.commit()
+    return {"ok": True}
 
 
 @router.put("/profile", response_model=ProfileOut)
@@ -629,11 +662,13 @@ def _foods(db: Session) -> list[str]:
         .where(Event.chore_type == "feeding", child_events(db), Event.timestamp >= since)
         .order_by(Event.timestamp)
     )
+    called = food_names.namer(db)
     written: dict[str, str] = {}  # in the latest spelling
     eaten = []
     for data in db.execute(stmt).scalars():
         for e in data.get("entries") or []:
             for food in split_foods(isinstance(e, dict) and e.get("food")):
+                food = called(food)
                 written[food.lower()] = food
                 eaten.append(food.lower())
     return [written[f] for f in _rank_by_use(eaten)[:20]]
@@ -725,8 +760,7 @@ def list_chore_types(include_disabled: bool = False, db: Session = Depends(get_d
     off = _disabled_keys(db, _all_chore_type_metas(db))
     types = _effective_chore_types(db, enabled_only=not include_disabled)
     use = _type_use(db)
-    birth = current_child(db).birth_date
-    months = relevance.months_old(birth, _now().astimezone(_profile_timezone(_get_profile_dict(db))).date())
+    months = _months_old(db)
     resumed = {ct.key: _resumed_at(db, ct.key) for ct in types}
     dismissed = {ct.key: s.value for ct in types if (s := find_setting(db, child_key(db, "hint_off", ct.key)))}
     hints = relevance.hints(types, off, use, months, dismissed, resumed, _now())
@@ -896,7 +930,7 @@ def list_presets(db: Session = Depends(get_db)):
     """Sets of kinds for a stage of life: what each would start and pause now."""
     off = _disabled_keys(db, _all_chore_type_metas(db))
     types = _effective_chore_types(db, enabled_only=False)
-    months = relevance.months_old(current_child(db).birth_date, _now().astimezone(_profile_timezone(_get_profile_dict(db))).date())
+    months = _months_old(db)
     return [relevance.preset_out(p, types, off, months) for p in relevance.PRESETS]
 
 
@@ -904,6 +938,8 @@ def list_presets(db: Session = Depends(get_db)):
 def switch_chore_types(body: SwitchRequest, db: Session = Depends(get_db)):
     """Several at once: `{start: [...], pause: [...], until?}`."""
     _switch(db, body.start, body.pause, body.until)
+    if body.preset:
+        _stage_seen(db, body.preset)
     db.commit()
     return {"ok": True}
 

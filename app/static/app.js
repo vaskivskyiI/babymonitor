@@ -901,6 +901,7 @@ function cardHtml(s) {
     }
     ${facts.length ? `<div class="since-row">${facts.map((p) => `<span>${p}</span>`).join("")}</div>` : ""}
     ${slots.length ? `<div class="slots-row" title="${t("Aimed times today")}">${slots.join("")}</div>` : ""}
+    ${s.chore_type === "feeding" ? plannedMealsHtml() : ""}
     ${actionsHtml(s, ct)}
   </article>`;
 }
@@ -945,7 +946,7 @@ document.getElementById("cards").addEventListener("click", onActionClick);
 let dashboardRequest = 0;
 async function loadDashboard() {
   const request = ++dashboardRequest;
-  let [statuses, profile] = await Promise.all([api("/api/status"), api("/api/profile"), loadRibbon()]);
+  let [statuses, profile] = await Promise.all([api("/api/status"), api("/api/profile"), loadRibbon(), loadTodaysPlan()]);
   if (!state.tzSynced) {
     profile = await syncTimezone(profile);
     state.tzSynced = true;
@@ -1551,7 +1552,7 @@ async function runFieldQuickAction(choreTypeKey, qa, status) {
     const event = sessionEventId ? await api(`/api/events/${sessionEventId}`) : null;
     const entries = event ? [...(event.data[qa.entries_field] || [])] : [];
     if (qa.mode === "log") {
-      entries.push({ timestamp: new Date().toISOString(), [qa.match_field]: qa.match_value });
+      entries.push({ timestamp: new Date().toISOString(), [qa.match_field]: qa.match_value, ...qa.extra });
     } else {
       let idx = -1;
       for (let i = entries.length - 1; i >= 0; i--) {
@@ -1581,7 +1582,10 @@ async function runFieldQuickAction(choreTypeKey, qa, status) {
     }
     loggedToast(`${tSummary(qa.label)} ✓`, made, event?.data);
     refreshCurrentView();
-    if (qa.mode === "log" && FOOD_METHODS.has(qa.match_value) && (await promptFood(made.id, qa))) refreshCurrentView();
+    if (qa.mode === "log" && FOOD_METHODS.has(qa.match_value)) {
+      if (await promptFood(made.id, qa)) refreshCurrentView();
+      else if (qa.extra?.food) foodsLogged(made.id);
+    }
   } catch (err) {
     toast("Error: " + err.message);
   }
@@ -1742,6 +1746,7 @@ function attachEntriesHandlers(form, field, initialEntries, onMutate, at) {
     const usual = choice && !entry && (rows.lastElementChild?.querySelector(`[data-name="${choice.name}"]`)?.value || usualMethod(form.dataset.kind, choice));
     wrapper.innerHTML = buildEntryRowHtml(usual ? field.entry_fields.map((f) => (f === choice ? { ...f, default: usual } : f)) : field.entry_fields, entry);
     const rowEl = wrapper.firstElementChild;
+    if (entry?.plan) rowEl.dataset.plan = entry.plan; // the planned meal it is (see meals.js)
     rowEl.querySelector(".entry-timestamp").value = toLocalInputValue(entry ? entry.timestamp : at || new Date());
     rowEl.querySelector(`[data-name="${choice?.name}"]`)?.addEventListener("change", (e) =>
       rowEl.querySelectorAll("[data-show-for]").forEach((c) => c.classList.toggle("hidden", !c.dataset.showFor.split(" ").includes(e.target.value)))
@@ -1816,6 +1821,7 @@ function buildEventData(ct, form) {
         const wrap = form.querySelector(`.entries-field[data-name="${f.name}"]`);
         data[f.name] = Array.from(wrap.querySelectorAll(".entry-row")).map((row) => {
           const obj = { timestamp: fromLocalInputValue(row.querySelector(".entry-timestamp").value) };
+          if (row.dataset.plan) obj.plan = row.dataset.plan;
           row.querySelectorAll(".entry-field").forEach((input) => {
             if (input.closest(".entry-cell.hidden")) return; // doesn't belong to the chosen method
             const fdef = f.entry_fields.find((x) => x.name === input.dataset.name);

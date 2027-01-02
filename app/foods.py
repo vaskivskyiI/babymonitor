@@ -11,12 +11,13 @@ import re
 from collections import Counter, defaultdict
 from datetime import date, timedelta
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel, Field
 from sqlalchemy import Text, cast, select
 from sqlalchemy.orm import Session
 
-from app import relevance
-from app.api import _get_profile_dict, _profile_timezone
+from app import food_names, relevance
+from app.api import _get_profile_dict, _profile_timezone, _set_setting
 from app.children import child_events, current_child
 from app.chore_types.feeding import FOOD, MEALS, MILK, split_foods
 from app.db import get_db
@@ -30,6 +31,9 @@ RECENT_DAYS = 60
 NEW_DAYS = 30
 WEEKS = 12
 MONTHS = 24
+LONG_AGO_DAYS, LONG_AGO_TIMES = 21, 3  # eaten often enough to be missed
+AGAIN_AFTER_DAYS, AGAIN_UP_TO = 5, 10  # a refused food is worth offering about ten times
+AGAIN_EACH = 4
 MIN_DAYS = 3  # a month with fewer days logged says nothing
 
 # beginnings of words, English and Ukrainian
@@ -67,8 +71,9 @@ def _tz(db: Session):
 
 
 def _eaten(db: Session):
-    """(event id, local day, food, how much) in order of time."""
+    """(event id, local day, food, how much, as written) in order of time."""
     tz = _tz(db)
+    called = food_names.namer(db)
     rows = db.execute(
         select(Event.id, Event.timestamp, Event.data)
         .where(Event.chore_type == "feeding", child_events(db), cast(Event.data, Text).like('%"food": "%'))
@@ -79,15 +84,37 @@ def _eaten(db: Session):
         for e in data.get("entries") or []:
             if isinstance(e, dict) and e.get("method") in FOOD:
                 for food in split_foods(e.get("food")):
-                    yield event_id, day, food, e.get("eaten") or None
+                    yield event_id, day, called(food), e.get("eaten") or None, food
+
+
+def allergy_finder(db: Session):
+    """A function from a food to the allergy noted to it, if there is one."""
+    names = list(db.execute(
+        select(HealthRecord.name).where(
+            HealthRecord.child_id == current_child(db).id, HealthRecord.deleted_at.is_(None),
+            HealthRecord.kind == "allergy", HealthRecord.end_date.is_(None),
+        )
+    ).scalars())
+
+    def find(food: str, allergen: str | None = None) -> str | None:
+        allergen = allergen or guess_allergen(food)
+        return next((a for a in names if _same(a, food) or (allergen and guess_allergen(a) == allergen)), None)
+
+    return find
 
 
 def all_foods(db: Session) -> list[dict]:
     foods: dict[str, dict] = {}
-    for event_id, day, name, amount in _eaten(db):
+    for event_id, day, name, amount, written in _eaten(db):
         f = foods.setdefault(
-            name.lower(), {"name": name, "times": 0, "refused": 0, "first": None, "last": None, "first_event_id": None, "last_event_id": None}
+            name.lower(), {"name": name, "times": 0, "refused": 0, "first": None, "last": None, "first_event_id": None, "last_event_id": None,
+                           "offered_last": None, "also": set(), "scores": []}
         )
+        if written.lower() != name.lower():
+            f["also"].add(written)
+        f["offered_last"] = day
+        if amount in SCORE:
+            f["scores"].append(SCORE[amount])
         f["name"] = name  # the latest spelling
         f["last_event_id"] = event_id
         if amount == "none":
@@ -102,19 +129,26 @@ def all_foods(db: Session) -> list[dict]:
         select(HealthRecord)
         .where(
             HealthRecord.child_id == current_child(db).id, HealthRecord.deleted_at.is_(None),
-            HealthRecord.kind.in_(("food", "allergy")),
+            HealthRecord.kind == "food",
         )
         .order_by(HealthRecord.date, HealthRecord.id)
     ).scalars().all()
-    noted = {r.name.strip().lower(): r for r in records if r.kind == "food"}
-    allergies = [r.name for r in records if r.kind == "allergy" and not r.end_date]
+    called = food_names.namer(db)
+    noted: dict[str, HealthRecord] = {}
+    for r in records:
+        key = called(r.name.strip()).lower()
+        if key not in noted or not (noted[key].data or {}).get("reaction"):  # one with a reaction is the one to know about
+            noted[key] = r
+    allergy = allergy_finder(db)
     for key, f in foods.items():
         r = noted.get(key)
         f["record_id"] = r.id if r else None
         f["reaction"] = (r.data or {}).get("reaction") if r else None
-        f["allergen_guess"] = guess = None if r else guess_allergen(key)
-        kind = guess or ((r.data or {}).get("allergen") if r else None)
-        f["allergy"] = next((a for a in allergies if _same(a, key) or (kind and guess_allergen(a) == kind)), None)
+        f["allergen_guess"] = None if r else guess_allergen(key)
+        f["also"] = sorted(f["also"])
+        f["allergy"] = allergy(key, (r.data or {}).get("allergen") if r else None) or next((a for x in f["also"] if (a := allergy(x))), None)
+        latest = f.pop("scores")[-5:]
+        f["eaten"] = round(sum(latest) / len(latest), 2) if latest else None
     return sorted(foods.values(), key=lambda f: (-f["times"], f["name"].lower()))
 
 
@@ -123,7 +157,57 @@ def list_foods(db: Session = Depends(get_db)):
     """Every food written down in a feeding, the most eaten first, with the
     health record about it if there is one."""
     months = relevance.months_old(current_child(db).birth_date, utcnow().astimezone(_tz(db)).date())
-    return {"foods": all_foods(db), "age_months": months}
+    foods = all_foods(db)
+    return {
+        "foods": foods, "age_months": months,
+        "same": food_names.probably_same(db, [f["name"] for f in foods]), "merged": food_names.merged(db),
+    }
+
+
+class NameIn(BaseModel):
+    name: str = Field(min_length=1, max_length=300)
+    same_as: str | None = Field(default=None, min_length=1, max_length=300)
+    different: bool = False
+
+
+@router.put("/names")
+def set_name(body: NameIn, db: Session = Depends(get_db)):
+    """`name` is the same food as `same_as` (null: on its own again), or with
+    `different: true` it isn't, and that is not suggested again."""
+    name, same_as = body.name.strip(), (body.same_as or "").strip()
+    if body.different and same_as:
+        value = food_names.keep_apart(db, name, same_as)
+    elif same_as:
+        value = food_names.merge(db, name, same_as)
+    else:
+        value = food_names.split(db, name)
+    if value is None:
+        raise HTTPException(400, "These are the same name already")
+    _set_setting(db, food_names.SETTING, value)
+    db.commit()
+    return {"ok": True}
+
+
+def worth_trying(foods: list[dict], today: date) -> list[dict]:
+    """Liked but not eaten for weeks, and refused but not offered often yet.
+    Never one with a reaction or an allergy."""
+    safe = [f for f in foods if not f["allergy"] and not f["reaction"]]
+    offered = {f["name"]: f["times"] + f["refused"] for f in safe}
+    long_ago = [
+        f for f in safe
+        if f["times"] >= LONG_AGO_TIMES and (today - f["last"]).days >= LONG_AGO_DAYS and (f["eaten"] is None or f["eaten"] >= 0.5)
+    ]
+    again = [
+        f for f in safe
+        if offered[f["name"]] < AGAIN_UP_TO and (today - f["offered_last"]).days >= AGAIN_AFTER_DAYS
+        and f["eaten"] is not None and f["eaten"] <= LEFT_UP_TO
+    ]
+    again.sort(key=lambda f: f["offered_last"], reverse=True)
+    return [
+        {"name": f["name"], "why": why, "offered": offered[f["name"]], "last": f["offered_last"]}
+        for why, some in (("refused", again), ("long", long_ago))
+        for f in some[:AGAIN_EACH]
+    ]
 
 
 @router.get("/stats")
@@ -131,19 +215,24 @@ def food_stats(db: Session = Depends(get_db)):
     """Variety by week, favourites and what was left, and milk and meals per day by month."""
     eaten = list(_eaten(db))
     today = utcnow().astimezone(_tz(db)).date()
+    known = all_foods(db)
+    again = worth_trying(known, today)
+    careful = {f["name"].lower() for f in known if f["allergy"] or f["reaction"]}
     if eaten and (today - eaten[-1][1]).days > 14:
+        again = []
         today = eaten[-1][1]  # written down earlier: as it was then
-    return {"until": today, **_variety(eaten, today), "months": _months(db)}
+    return {"until": today, "again": again, **_variety(eaten, today, careful), "months": _months(db)}
 
 
-def _variety(eaten: list[tuple], today: date) -> dict:
+def _variety(eaten: list[tuple], today: date, careful: set[str]) -> dict:
+    """`careful`: foods with an allergy or a reaction, marked with `warn`."""
     first: dict[str, date] = {}
     names: dict[str, str] = {}
     by_week: dict[date, set] = defaultdict(set)
     times: Counter = Counter()
     scores: dict[str, list[float]] = defaultdict(list)
     monday = today - timedelta(days=today.weekday())
-    for _, day, name, amount in eaten:
+    for _, day, name, amount, _ in eaten:
         key = name.lower()
         names[key] = name
         if amount != "none":
@@ -164,7 +253,7 @@ def _variety(eaten: list[tuple], today: date) -> dict:
     rated = {k: sum(v) / len(v) for k, v in scores.items() if len(v) >= MIN_RATED}
 
     def out(keys) -> list[dict]:
-        return [{"name": names[k], "times": times[k], "offered": max(times[k], len(scores[k])), "eaten": round(rated[k], 2) if k in rated else None} for k in keys]
+        return [{"name": names[k], "times": times[k], "offered": max(times[k], len(scores[k])), "eaten": round(rated[k], 2) if k in rated else None, "warn": k in careful} for k in keys]
 
     usual = [k for k, n in times.most_common() if n]
     return {

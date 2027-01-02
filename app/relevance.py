@@ -168,6 +168,19 @@ PRESETS = [
 ]
 
 
+STAGE_MONTHS = 4  # how long after it began a stage still counts as new
+
+
+def stage_reached(months: Optional[float], seen: list[str]) -> Optional[dict]:
+    """The stage that began lately, unless the family has seen its set already."""
+    if months is None:
+        return None
+    for p in reversed(PRESETS):
+        if p["ages"][0] and p["ages"][0] <= months < p["ages"][0] + STAGE_MONTHS:
+            return None if p["key"] in seen else p
+    return None
+
+
 def preset_out(preset: dict, types: list[ChoreType], off: set[str], months: Optional[float]) -> dict:
     keys = [ct.key for ct in types]
     keep = preset.get("keep")

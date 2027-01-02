@@ -22,6 +22,9 @@ Object.assign(I18N.uk, {
   "Choose a set for this time": "Вибрати набір для цього періоду",
   "Sets for a stage of life": "Набори для різного віку",
   "Starts what is usual then and pauses the rest. You see what changes first.": "Починає типове для цього часу й призупиняє решту. Спершу побачите, що зміниться.",
+  "{set} begins": "Починається: {set}",
+  "A set for this time starts what is usual now and pauses what is over.": "Набір для цього часу починає типове тепер і призупиняє те, що минуло.",
+  "See what changes": "Що зміниться",
   "fits now": "підходить зараз",
   "Starts": "Починаємо", "Pauses": "Призупиняємо",
   "All of it is set like this already.": "Усе вже налаштовано саме так.",
@@ -204,7 +207,7 @@ async function useSet(p, button) {
   const send = (body) => api("/api/chore-types/switch", { method: "POST", body: JSON.stringify(body) }).then(kindsChanged);
   button.disabled = true;
   try {
-    await send({ start, pause, until: $("set-until")?.value || null });
+    await send({ start, pause, until: $("set-until")?.value || null, preset: p.key });
   } catch (err) {
     button.disabled = false;
     return toast(t("Error: ") + t(err.message));
@@ -284,8 +287,13 @@ function kindHintsHtml() {
   if (!canEdit()) return "";
   const open = state.knownTypes.filter((ct) => ct.hint);
   open.sort((a, b) => (a.hint.do === "start" ? 0 : 1) - (b.hint.do === "start" ? 0 : 1));
-  return open
-    .slice(0, HINTS_AT_ONCE)
+  const stage = state.profile?.stage;
+  const reached = stage
+    ? `<div class="kind-hint" data-stage="${esc(stage.key)}"><span class="badge-ico" aria-hidden="true">${stage.icon}</span><p><b>${esc(fill("{set} begins", { set: t(stage.label) }))}</b> ${t("A set for this time starts what is usual now and pauses what is over.")}</p>
+        <div><button type="button" class="btn secondary" data-stage-look>${t("See what changes")}</button><button type="button" class="link-btn" data-stage-no>${t("Not now")}</button></div></div>`
+    : "";
+  return reached + open
+    .slice(0, HINTS_AT_ONCE - (stage ? 1 : 0))
     .map((ct) => {
       const { do: what, why, days } = ct.hint;
       const words = { age: "Usual at this age. Record it too?", idle: "Nothing recorded for {n}. Pause it? What was recorded stays.", never: "Never used so far. Take it off this page?" }[why];
@@ -296,6 +304,14 @@ function kindHintsHtml() {
 }
 
 $("cards").addEventListener("click", async (e) => {
+  const stage = e.target.closest("[data-stage]")?.dataset.stage;
+  if (stage && e.target.closest("[data-stage-look]")) {
+    await openPresets();
+    const p = presets.find((x) => x.key === stage);
+    if (p) openPreset(p);
+  } else if (stage && e.target.closest("[data-stage-no]")) {
+    await api(`/api/chore-types/presets/${stage}/seen`, { method: "PUT" }).then(loadDashboard, (err) => toast(t("Error: ") + err.message));
+  }
   const row = e.target.closest("[data-hint]");
   if (!row) return;
   const { hint: key, do: what } = row.dataset;
@@ -352,7 +368,7 @@ async function promptFood(eventId, qa) {
   const foods = (await api("/api/common-values").catch(() => ({}))).foods || [];
   const answer = await askModal(
     `${tSummary(qa.label)} · ${t("What was eaten?")}`,
-    `<input type="text" id="ask-food" autocomplete="off" placeholder="${esc(t("e.g. pasta, carrots"))}" aria-label="${t("What was eaten?")}">
+    `<input type="text" id="ask-food" autocomplete="off" placeholder="${esc(t("e.g. pasta, carrots"))}" value="${esc(qa.extra?.food || "")}" aria-label="${t("What was eaten?")}">
       ${foods.length ? `<span class="chip-row day-add">${foods.slice(0, 10).map((f) => `<button type="button" class="chip" data-food="${esc(f)}">${esc(f)}</button>`).join("")}</span>` : ""}
       <span class="ask-small">${t("How much was eaten? Everything here is optional.")}</span>`,
     [...["didn't want it:none", "just tasted:taste", "a little:little", "about half:half", "most of it:most", "all of it:all"].map((x) => ({ label: t(x.split(":")[0]), value: x.split(":")[1] })), { label: t("Just save"), value: "", primary: true }]

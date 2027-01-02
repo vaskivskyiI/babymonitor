@@ -24,6 +24,16 @@ Object.assign(I18N.uk, {
   "Favourites": "Улюблене", "Most often": "Найчастіше", "Often left": "Часто лишається", "New lately": "Нове останнім часом",
   "From how much was eaten in the last 60 days.": "За тим, скільки з'їдали протягом останніх 60 днів.",
   "eaten of {n}": "з'їли з {n}",
+  "Worth trying again": "Варто запропонувати знову",
+  "liked, not for {n}": "подобалося, не їли {n}",
+  "left {n}× so far": "відмова, пропонували {n}×",
+  "Children often need to try a food 8 to 10 times before they like it. Foods with a reaction or an allergy are never listed here.": "Дітям часто треба скуштувати продукт 8–10 разів, перш ніж він сподобається. Продуктів з реакцією чи алергією тут ніколи не буде.",
+  "Is “{a}” the same as “{b}”?": "«{a}» – це те саме, що «{b}»?",
+  "The same": "Те саме", "Different": "Різне",
+  "Merge names": "Об'єднати назви",
+  "Names that mean the same food are counted as one. Your entries stay as you wrote them.": "Назви одного продукту рахуються разом. Записи лишаються такими, як ви їх написали.",
+  "This food": "Цей продукт", "is the same as": "це те саме, що", "Merge": "Об'єднати", "Merged": "Об'єднані", "Separate": "Роз'єднати",
+  "Choose two different foods": "Виберіть два різні продукти",
   "From milk to meals": "Від молока до звичайної їжі",
   "Milk feeds": "Молоко", "Meals and snacks": "Їжа та перекуси",
   "Times a day, averaged over the days with entries.": "Разів на день, у середньому за дні із записами.",
@@ -32,7 +42,9 @@ Object.assign(I18N.uk, {
 });
 
 async function loadFoods() {
-  hl.foods = (await api("/api/foods").catch(() => ({ foods: [] }))).foods;
+  const res = await api("/api/foods").catch(() => ({ foods: [], same: [], merged: [] }));
+  hl.foods = res.foods;
+  hl.names = { same: res.same, merged: res.merged };
 }
 
 const timesEaten = (f) => f?.times && fill("eaten {n}×, last on {day}", { n: f.times, day: hDay(f.last) });
@@ -61,6 +73,59 @@ async function noteFood(f) {
   openHealthForm("food", rec || null, rec ? {} : { name: f.name, date: f.first || hl.data.today, data: f.allergen_guess ? { allergen: f.allergen_guess } : {} });
 }
 
+// ---------- one food, several names ----------
+
+const NAMES_ASKED_AT_ONCE = 3;
+
+function namesHtml() {
+  if (!canEdit() || !hl.foods || !(hl.foods.length > 1 || hl.names.merged.length)) return "";
+  return `${hl.names.same
+    .slice(0, NAMES_ASKED_AT_ONCE)
+    .map((x, i) => `<div class="kind-hint name-ask" data-pair="${i}"><p>${esc(fill("Is “{a}” the same as “{b}”?", { a: x.name, b: x.as }))}</p><div><button type="button" class="btn secondary" data-same>${t("The same")}</button><button type="button" class="link-btn" data-different>${t("Different")}</button></div></div>`)
+    .join("")}<button type="button" class="link-btn" data-names>${t("Merge names")}</button>`;
+}
+
+async function setName(body) {
+  try {
+    await api("/api/foods/names", { method: "PUT", body: JSON.stringify(body) });
+  } catch (err) {
+    failed(err);
+    return;
+  }
+  await loadFoods();
+  if (state.tab === "health") renderHealth();
+}
+
+function bindNames(root) {
+  onAll(root, "[data-pair] button", (b) => {
+    const { name, as } = hl.names.same[b.closest("[data-pair]").dataset.pair];
+    setName({ name, same_as: as, different: "different" in b.dataset });
+  });
+  onAll(root, "[data-names]", openNames);
+}
+
+function openNames() {
+  const names = hl.foods.map((f) => f.name).sort((a, b) => a.localeCompare(b, locale()));
+  const pick = (id, label) => `<label class="name-pick"><span>${t(label)}</span><select id="${id}"><option value="">–</option>${names.map((n) => `<option>${esc(n)}</option>`).join("")}</select></label>`;
+  openSheet(
+    "Merge names",
+    `<p class="field-help">${t("Names that mean the same food are counted as one. Your entries stay as you wrote them.")}</p>
+    ${pick("name-a", "This food")}${pick("name-b", "is the same as")}<button type="button" class="btn" data-merge>${t("Merge")}</button>
+    ${hl.names.merged.length ? `<h4>${t("Merged")}</h4>${hl.names.merged.map((x) => `<div class="kind-row"><span class="kind-what">${esc(x.name)} → <b class="inline">${esc(x.as)}</b></span><button type="button" class="btn secondary" data-apart="${esc(x.name)}">${t("Separate")}</button></div>`).join("")}` : ""}`
+  );
+}
+
+$("sheet-body").addEventListener("click", async (e) => {
+  const apart = e.target.closest("[data-apart]")?.dataset.apart;
+  if (apart) await setName({ name: apart, same_as: null });
+  else if (e.target.closest("[data-merge]")) {
+    const [name, as] = [$("name-a").value, $("name-b").value];
+    if (!name || !as || name === as) return toast("Choose two different foods");
+    await setName({ name, same_as: as });
+  } else return;
+  openNames();
+});
+
 // ---------- after a feeding was saved ----------
 
 const ASK_ABOUT_NEW_UNTIL = 24; // months: later nobody wants to be asked about each new dish
@@ -69,6 +134,7 @@ async function foodsLogged(eventId) {
   const res = await api("/api/foods").catch(() => null);
   if (!res) return;
   hl.foods = res.foods;
+  hl.names = { same: res.same, merged: res.merged };
   const mine = res.foods.filter((f) => f.last_event_id === eventId);
   const bad = mine.find((f) => f.allergy || f.reaction);
   if (bad)
@@ -152,12 +218,14 @@ async function showFoodStats(current) {
   });
 }
 
+const whyAgain = (f) => (f.why === "long" ? fill("liked, not for {n}", { n: nDays(daysBetween(f.last, todayIso())) }) : fill("left {n}× so far", { n: f.offered }));
+
 function varietyHtml(s) {
   const num = (n) => n.toLocaleString(locale());
   const weeks = s.weeks.map((w) => ({
     n: w.foods, name: fill("Week of {day}", { day: fmtShortDate(w.monday) }), tick: fmtShortDate(w.monday), words: fill("{n} foods, {new} new", { n: w.foods, new: w.new }),
   }));
-  const list = (title, foods, facts) => (foods.length ? `<h4>${t(title)}</h4><div class="h-tags">${foods.map((f) => foodChip(f.name, "", facts(f))).join("")}</div>` : "");
+  const list = (title, foods, facts) => (foods.length ? `<h4>${t(title)}</h4><div class="h-tags">${foods.map((f) => foodChip(f.name, f.warn ? "⚠ " : "", facts(f))).join("")}</div>` : "");
   const share = (f) => `${Math.round(f.eaten * 100)}% · ${f.offered}×`;
   const now = s.until >= addDaysIso(todayIso(), -1);
   return `<div class="chart-block food-list"><h3>${t("Food")}</h3>
@@ -166,6 +234,9 @@ function varietyHtml(s) {
     ${s.favourites.length ? list("Favourites", s.favourites, share) : list("Most often", s.often, (f) => `${f.times}×`)}
     ${list("Often left", s.left, share)}
     ${list("New lately", s.new, (f) => fmtShortDate(f.first))}
+    ${list("Worth trying again", s.again, whyAgain)}
+    ${s.again.length ? `<div class="chart-ref-note">${t("Children often need to try a food 8 to 10 times before they like it. Foods with a reaction or an allergy are never listed here.")}</div>` : ""}
+    ${canEdit() ? `<button type="button" class="btn secondary plan-open" data-plan>🗓️ ${t("Plan meals")}</button>` : ""}
     ${s.favourites.length || s.left.length ? `<div class="chart-ref-note">${t("From how much was eaten in the last 60 days.")}</div>` : ""}</div>`;
 }
 

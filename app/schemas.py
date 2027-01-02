@@ -166,6 +166,7 @@ class ProfileOut(BaseModel):
     sex: Optional[str] = None
     timezone: str = "UTC"
     age_days: Optional[int] = None
+    stage: Optional[dict] = None  # a set of kinds to suggest: {key, label, icon}
 
 
 class ProfileUpdate(BaseModel):
@@ -253,6 +254,7 @@ class SwitchRequest(BaseModel):
     start: list[str] = Field(default=[], max_length=200)
     pause: list[str] = Field(default=[], max_length=200)
     until: Optional[date] = None  # for the paused ones
+    preset: Optional[str] = Field(default=None, max_length=40)  # the set it came from: not suggested again
 
 
 class ButtonUpdate(BaseModel):

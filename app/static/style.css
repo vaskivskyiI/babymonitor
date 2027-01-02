@@ -1368,3 +1368,26 @@ details.field-help[open] summary { margin-bottom: 0.2rem; }
 .food-table table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
 .food-table th, .food-table td { padding: 0.3rem 0.4rem; border-top: 1px solid var(--border); text-align: right; }
 .food-table th:first-child { text-align: left; }
+.name-ask { margin: 0.8rem 0 0; }
+.name-pick { display: block; margin-bottom: 0.7rem; }
+.name-pick span { display: block; margin-bottom: 0.25rem; color: var(--muted); font-size: 0.85rem; }
+.name-pick select { width: 100%; }
+.kind-what b.inline { display: inline; }
+.plan-open { margin-top: 0.9rem; }
+
+/* ---------- the meal plan (meals.js) ---------- */
+.planned { display: grid; gap: 0.4rem; margin: 0.5rem 0 0.2rem; }
+.planned-meal { display: flex; align-items: center; gap: 0.7rem; padding: 0.35rem 0.4rem 0.35rem 0.8rem; border-radius: var(--radius-sm); background: var(--surface-2); }
+.planned-meal p { flex: 1; min-width: 0; margin: 0; font-size: 0.92rem; overflow-wrap: anywhere; }
+.planned-meal small, .plan-day small { display: block; color: var(--muted); font-size: 0.78rem; }
+.planned .link-btn { justify-self: start; }
+.planned-meal small.meal-warn, .plan-day small.meal-warn { color: var(--danger); }
+.plan-nav { display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; }
+.plan-ideas { position: sticky; top: 0; z-index: 1; margin: 0.4rem -0.2rem 0.2rem; padding: 0.4rem 0.2rem; background: var(--surface); }
+.plan-ideas .chip-row { flex-wrap: nowrap; overflow-x: auto; }
+.plan-day { padding: 0.7rem 0; border-top: 1px solid var(--border); }
+.plan-day h4 { margin: 0 0 0.4rem; }
+.plan-day .meals { display: grid; grid-template-columns: 1fr 1fr; gap: 0.5rem; }
+.plan-day label span { display: block; color: var(--muted); font-size: 0.78rem; }
+.plan-day input { width: 100%; min-width: 0; }
+.plan-day input.aim { border-color: var(--primary); }

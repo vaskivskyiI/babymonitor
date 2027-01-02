@@ -358,7 +358,8 @@ phone remembered.
   age. A child added with a birth date starts with what is usual at that age.
 - **Suggestions on Today**: something usual at this age that you don't record
   yet, or something not recorded for weeks that could be paused. Nothing changes
-  until you tap; "Not now" and "Keep" are remembered.
+  until you tap; "Not now" and "Keep" are remembered. When the child reaches a
+  new stage, its set is offered there too, once.
 - **Feeding, from milk to family meals**: besides breast, pumped milk and formula
   there are milk (cow's or other), purée or porridge, meal and snack. For food
   the app asks what it was and how much was eaten - both can be skipped, and
@@ -370,6 +371,15 @@ phone remembered.
   name, shown with "?", until you confirm it.
 - **Food on the feeding statistics**: different foods per week, favourites, what is
   often left, what is new, and how milk gives way to meals month by month.
+  **Worth trying again** lists what was liked but not eaten for three weeks, and
+  what was left but offered fewer than ten times. Foods with a reaction or an
+  allergy are never in it.
+- **One food, several names**: "carrot" and "carrots", or English and Ukrainian
+  names, can be counted as one (Health → Food). Likely pairs are suggested;
+  nothing is merged by itself, entries stay as written, and it can be undone.
+- **Meal plan**: breakfast, lunch, dinner and a snack for the days ahead, with
+  foods to tap and last week to copy. Today's planned meals are on the feeding
+  card; "Eaten" records one. A plan with a food your child is allergic to says so.
 - **Buttons that follow use**: of the feeding buttons only those in use are shown.
   One not used for three weeks disappears; choose that type once in the form and
   it is back. First foods, meals and milk appear when their age comes. Each can
@@ -945,7 +955,10 @@ and entries in the future are refused.
 - `PUT /api/chore-types/{key}/definition` - edit a custom chore type's label/icon/fields/interval
 - `PUT /api/chore-types/{key}/meta` - rename/re-icon any chore type (built-in or custom), or start/pause it with `enabled`; a pause may have an end, `until: "YYYY-MM-DD"`
 - `GET /api/chore-types/presets` - sets for a stage of life, with what each would `start` and `pause` now; `POST /api/chore-types/switch` `{start: [keys], pause: [keys], until?}` - several at once
-- `GET /api/foods` - every food written down in a feeding, with first and last day, how often, the health record about it and a noted `allergy`; `GET /api/foods/stats` - variety by week, favourites, often left, new, and milk feeds and meals per day by month
+- `GET /api/foods` - every food written down in a feeding, with first and last day, how often, the health record about it and a noted `allergy`; `GET /api/foods/stats` - variety by week, favourites, often left, new, worth trying again, and milk feeds and meals per day by month
+- `PUT /api/foods/names` `{name, same_as, different?}` - count `name` as `same_as` (`null`: on its own again); with `different: true` the pair isn't suggested again
+- `GET /api/meal-plan?since=&days=` - planned meals by day, with the entry each was recorded with; `PUT /api/meal-plan/{date}/{breakfast|lunch|dinner|snack}` `{food}` (empty: off the plan); `POST /api/meal-plan/copy` `{since}` - fills empty meals of that week from the week before
+- `PUT /api/chore-types/presets/{key}/seen` - don't suggest this set again
 - `PUT /api/chore-types/{key}/buttons` `{key, show}` - `show` is `auto` (by use), `always` or `never`; `PUT /api/chore-types/{key}/hint` `{do: "start"|"pause"}` - wave a suggestion off
 - `POST /api/chore-types/reorder` - `{keys: [...]}` in the desired display order
 - `DELETE /api/chore-types/{key}` - delete a custom chore type and its events (built-ins can only be paused)

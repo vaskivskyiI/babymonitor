@@ -326,6 +326,7 @@ function renderHealth() {
   $("h-country")?.addEventListener("change", (e) => hRun(() => api("/api/health/schedule", { method: "PUT", body: JSON.stringify({ country: e.target.value || null }) })));
   onAll(body, "[data-tooth]", (b) => tapTooth(Number(b.dataset.tooth)));
   bindHealth(body);
+  bindNames(body);
   onAll(body, "[data-eaten]", (b) => noteFood(hl.foods.find((f) => f.name === b.dataset.eaten)));
   if (hl.view === "food" && !hl.foods) loadFoods().then(() => state.tab === "health" && hl.view === "food" && renderHealth());
 }
@@ -676,6 +677,7 @@ function foodHtml() {
     ${foods.length || eaten.length ? `<h3 class="h-title">${t("Common allergens")}</h3><div class="h-tags h-allergens">${ALLERGENS.map(chip).join("")}</div>` : ""}
     ${hSection("Foods tried", foods.map(row))}
     ${eatenHtml(eaten)}
+    ${namesHtml()}
     ${foods.length || allergies.length || eaten.length ? "" : hEmpty("🥄", "Nothing here yet. Write down each new food, and you'll see what was new if there is a reaction.")}`;
 }
 
