@@ -690,7 +690,7 @@ function loadTab(name) {
 
 // `address` is a page, or a page and a view in it: "story/photos", "stats/feeding".
 function showTab(address) {
-  let [name, view] = address.split("/");
+  let [name, view, more] = address.split("/");
   if (name === "tracking") name = state.trackingTab;
   if (!document.getElementById(`tab-${name}`)) name = "dashboard";
   const tracking = TRACKING_TABS.includes(name);
@@ -706,7 +706,7 @@ function showTab(address) {
   });
   document.getElementById("tracking-nav").classList.toggle("hidden", !tracking);
   document.getElementById("more-btn").classList.toggle("active", ["milestones", "health", "competition", "settings"].includes(name));
-  if (NAV_VIEWS[name]?.all.includes(view)) NAV_VIEWS[name].set(view);
+  if (NAV_VIEWS[name]?.all.includes(view)) NAV_VIEWS[name].set(view, more);
   if (!again) window.scrollTo(0, 0);
   if (name === "stats") choreType(view) ? showStatsDetail(view) : showStatsOverview();
   else {
@@ -4582,7 +4582,7 @@ function tp(key, en) {
 
 function pushLogLine(e) {
   const ct = e.key && choreType(e.key);
-  const what = ct ? `${esc(ct.icon)} ` : e.key && e.key.startsWith("health") ? "🩺 " : { memories: "💭 ", weekly_summary: "📊 ", special_days: "🎄 ", "on:likely_sleep": "😴 ", "on:likely_feeding": "🍼 ", likely_sleep: "😴 ", likely_feeding: "🍼 " }[e.key] || "";
+  const what = ct ? `${esc(ct.icon)} ` : e.key && e.key.startsWith("health") ? "🩺 " : { memories: "💭 ", weekly_summary: "📊 ", monthly_summary: "📅 ", special_days: "🎄 ", "on:likely_sleep": "😴 ", "on:likely_feeding": "🍼 ", likely_sleep: "😴 ", likely_feeding: "🍼 " }[e.key] || "";
   const kind = tp(`push log: ${e.kind}`, PUSH_LOG_EN[e.kind] || e.kind);
   const detail = e.detail && !/^due /.test(e.detail) ? ` (${esc(e.detail)})` : "";
   return `<div class="push-log-row ${e.kind === "error" || e.kind === "gone" ? "bad" : e.kind === "received" ? "good" : ""}">
@@ -4597,6 +4597,7 @@ const HEALTH_PUSH = [
   ["memories", "💭 A memory from this day in earlier years"],
   ["special_days", "🎄 First holidays and your traditions, a week ahead"],
   ["weekly_summary", "📊 The week in numbers, Mondays at 9:00"],
+  ["monthly_summary", "📅 The month: what was new, totals and the best photos, on the 1st at 9:30"],
 ];
 
 // off until asked for; kept in the same list as "on:<name>"

@@ -27,7 +27,8 @@ so updating in place keeps working - see [Upgrading](#upgrading-from-baby-monito
   the time corrects the last entry. The statistics begin with **All together**:
   all diapers, pees, poops, liters of milk and hours asleep since the start, or
   for this month, last month, the last 30 days, this year or any year of life,
-  each compared with the same length of time before it.
+  each compared with the same length of time before it. **Month by month**
+  below shows one of them as columns, two years (or years of life) side by side.
 - **On a phone, pull a card to the left** to edit or delete its last entry
   (deleting can be undone).
 - **Arrange this page** (below the cards on Today): drag the cards into your
@@ -136,8 +137,14 @@ folder with made-up years: `python scripts/demo_data.py demo` (see the top of
   layouts, quotes and letters. A tall favorite now and then fills a page. Choose only
   favorites, another cover photo, and whether the same occasions of earlier
   years are compared at the end. On a phone it is one column to scroll.
-  **Choose photos** leaves out single photos or whole moments and changes their
-  order within a month; the choice is saved for everybody.
+  **Arrange the book** leaves out single photos or whole moments and changes
+  their order within a month by dragging (on a phone hold a photo first; ⠿ moves
+  a moment). Tap *Caption…* below a photo to write under it in the book or to
+  give it a page of its own, and write a dedication for the first page. It is
+  saved for everybody.
+- **Month** (on the Story page): the best photos, what was new, the foods tasted
+  for the first time and the totals beside the month before. On the 1st at 9:30
+  a push brings it, unless it is switched off in Settings.
 - **The day of birth**: the line "Born" in the story shows the hour, weight and
   length (Settings → Baby profile), and adds photos to that day.
 - **Look back** on the Today page: this day one/three/six months or any number
@@ -1053,10 +1060,12 @@ Interactive OpenAPI docs are available at `/docs` (after signing in).
 | POST / DELETE | `/api/restore/{id}` | Replace everything by it / discard it |
 | GET | `/api/restore` | The states kept from before earlier restores |
 | GET | `/api/totals` | Everything recorded so far, added up per kind; `?start=2026-01-01&end=2026-01-31` for a time |
+| GET | `/api/totals/months?key=feeding` | One kind per calendar month; `&by=age` per month of age |
+| GET | `/api/month?month=2026-12` | A month to look back on; default: the last full one |
 | GET / PUT | `/api/nightly` | The nightly backups: settings, state and kept copies |
 | POST | `/api/nightly/run` | Make one now |
 | POST | `/api/nightly/{name}/prepare` | Check a kept copy; answers like `POST /api/restore` |
-| GET / PUT | `/api/book` | What was left out of the photo book, and its order |
+| GET / PUT | `/api/book` | What was left out of the photo book, its order, captions, full pages and dedications |
 
 ### Immich
 

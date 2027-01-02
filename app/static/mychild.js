@@ -477,6 +477,7 @@ function renderStory() {
       ["timeline", "Timeline"],
       ["photos", "Photos"],
       ["calendar", "Calendar"],
+      ["month", "Month"],
       ["years", "Yearly"],
       ...(state.children.length > 1 ? [["siblings", "Siblings"]] : []),
     ]
@@ -484,7 +485,7 @@ function renderStory() {
       .join("")}</div>
     ${mc.partial ? "" : suggestHintHtml(mc.moments)}
     ${
-      ["calendar", "years", "siblings"].includes(mc.view)
+      ["calendar", "month", "years", "siblings"].includes(mc.view)
         ? ""
         : `<div class="story-filters">
       ${chipsHtml(
@@ -559,6 +560,7 @@ function renderStoryBody() {
   if (mc.view === "calendar") renderCalendar();
   else if (mc.view === "siblings") renderSiblings();
   else if (mc.view === "years") renderYears();
+  else if (mc.view === "month") renderMonth();
   else if (mc.view === "photos") renderPhotos();
   else renderTimeline();
 }

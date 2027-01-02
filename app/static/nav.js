@@ -15,7 +15,14 @@ const nav = {
 // The views that get an address of their own. `set` only notes the choice;
 // showTab() draws it.
 const NAV_VIEWS = {
-  story: { all: ["timeline", "photos", "calendar", "years", "siblings"], get: () => mc.view, set: (v) => (mc.view = v) },
+  story: {
+    all: ["timeline", "photos", "calendar", "month", "years", "siblings"],
+    get: () => (mc.view === "month" ? `month/${monthly.month}` : mc.view),
+    set: (v, month) => {
+      mc.view = v;
+      if (/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) monthly.month = month;
+    },
+  },
   milestones: { all: ["list", "chart"], get: () => mc.mView, set: (v) => (mc.mView = v) },
   health: { all: ["vaccine", "illness", "medicine", "appointment", "food", "tooth"], get: () => hl.view, set: (v) => (hl.view = v) },
 };

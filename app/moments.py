@@ -354,6 +354,9 @@ class BookIn(BaseModel):
     moments: list[Uid] = Field(default=[], max_length=50000)  # in this order, where it was changed
     photos: list[Uid] = Field(default=[], max_length=50000)  # the same within a moment
     covers: dict[BookKey, Uid] = {}  # year of the book -> photo
+    whole: list[Uid] = Field(default=[], max_length=50000)  # photos with a page of their own
+    captions: dict[Uid, Annotated[str, StringConstraints(max_length=300)]] = {}
+    dedications: dict[BookKey, Annotated[str, StringConstraints(max_length=1500)]] = {}
 
 
 @router.get("/book")

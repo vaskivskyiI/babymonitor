@@ -102,8 +102,10 @@ const bookPhotos = (m) => inBookOrder(allPhotos(m).filter((f) => !picks.hidden.h
 
 const bookRatio = (f) => Math.min(1.9, Math.max(0.6, f.width && f.height ? f.width / f.height : 1.33));
 
-function bookPhotoHtml(f, large) {
-  return `<span class="bk-photo" style="--r:${bookRatio(f).toFixed(2)}"><img src="${large && f.kind === "image" ? f.view_url : f.thumb_url}" alt="" loading="lazy" decoding="async">${f.kind === "video" ? "<i>▶</i>" : ""}</span>`;
+// `words`: with the caption written for it, if there is one.
+function bookPhotoHtml(f, large, words = true) {
+  const caption = words && picks.captions[f.uid];
+  return `<span class="bk-photo" style="--r:${bookRatio(f).toFixed(2)}"><img src="${large && f.kind === "image" ? f.view_url : f.thumb_url}" alt="" loading="lazy" decoding="async">${f.kind === "video" ? "<i>▶</i>" : ""}${caption ? `<em>${esc(caption)}</em>` : ""}</span>`;
 }
 
 // ---------- rows ----------
@@ -180,9 +182,18 @@ function textRows(m) {
   }));
 }
 
+// A photo with a page of its own. One that is wider than high keeps its shape
+// and has the words below it.
+function wholeRow(f, words) {
+  const caption = picks.captions[f.uid];
+  return { html: `${bookPhotoHtml(f, true, false)}${caption || words ? `<div class="bk-over">${caption ? `<p class="bk-caption">${esc(caption)}</p>` : ""}${words}</div>` : ""}`, whole: true, wide: bookRatio(f) > 1.1 };
+}
+
 function bookRows(items) {
   const rows = [];
-  const photosOf = new Map(items.map((m) => [m, bookPhotos(m)]));
+  const isWhole = (f) => f.kind === "image" && picks.whole.includes(f.uid);
+  const photosOf = new Map(items.map((m) => [m, bookPhotos(m).filter((f) => !isWhole(f))]));
+  const wholeOf = new Map(items.map((m) => [m, bookPhotos(m).filter(isWhole)]));
   const short = (m) => (m.story || "").length <= 150 && momentTitle(m).length <= 60;
   let turned = false;
   let sincePage = 9; // a photo across a whole page is special only now and then
@@ -190,6 +201,14 @@ function bookRows(items) {
     const m = items[i];
     const photos = photosOf.get(m);
     sincePage++;
+    const whole = wholeOf.get(m);
+    if (whole.length) {
+      // the words go onto the last one when there is nothing else they belong to
+      const alone = !photos.length && short(m) && !["quote", "letter"].includes(m.kind);
+      for (const f of whole) rows.push(wholeRow(f, alone && f === whole.at(-1) ? bookWords(m) : ""));
+      sincePage = 0;
+      if (alone || (!photos.length && !m.story)) continue;
+    }
     if (!photos.length || m.kind === "quote" || m.kind === "letter") {
       if (photos.length) rows.push({ html: `<div class="bk-row">${bookCollage(photos.slice(0, 5))}</div>`, size: 0.9 });
       const mine = textRows(m);
@@ -205,9 +224,9 @@ function bookRows(items) {
     const next = items[i + 1];
     const tall = bookRatio(f) <= 1;
     if (photos.length === 1 && m.favorite && tall && f.kind === "image" && short(m) && sincePage > 5) {
-      rows.push({ html: `${bookPhotoHtml(f, true)}<div class="bk-over">${bookWords(m)}</div>`, whole: true });
+      rows.push(wholeRow(f, bookWords(m)));
       sincePage = 0;
-    } else if (photos.length === 1 && short(m) && next && photosOf.get(next).length === 1 && short(next) && !["quote", "letter"].includes(next.kind) && !(next.favorite && sincePage > 4)) {
+    } else if (photos.length === 1 && short(m) && next && photosOf.get(next).length === 1 && short(next) && !wholeOf.get(next).length && !["quote", "letter"].includes(next.kind) && !(next.favorite && sincePage > 4)) {
       rows.push({
         html: `<div class="bk-row bk-pair">${[m, next].map((x) => `<div class="bk-cell" style="--r:${bookRatio(photosOf.get(x)[0]).toFixed(2)}">${bookPhotoHtml(photosOf.get(x)[0], true)}${bookWords(x)}</div>`).join("")}</div>`,
         size: 0.66 + Math.max(wordLines(m, 36), wordLines(next, 36)) * LINE,
@@ -238,16 +257,20 @@ function bookPages(chapters) {
   const start = (running) => pages.push((page = { rows: [], left: PAGE_HOLDS, running }));
   for (const { title, rows, apart } of chapters) {
     if (!rows.length) continue;
+    const first = rows.find((r) => !r.whole);
+    if (!first) { // nothing to put a heading above: it goes onto the first photo
+      rows.forEach((r, i) => pages.push({ whole: (i ? "" : `<h2 class="bk-on">${esc(title)}</h2>`) + r.html, wide: r.wide, running: title }));
+      continue;
+    }
     const head = `<h2>${esc(title)}</h2>`;
-    const need = (r) => (r.whole ? 0 : r.size);
     // a heading never stands alone at the foot of a page
-    if (!page || apart || page.left < 0.2 + Math.max(0.5, need(rows[0]))) start(title);
+    if (!page || apart || page.left < 0.2 + Math.max(0.5, first.size)) start(title);
     page.rows.push(head);
     page.left -= 0.2;
     for (const r of rows) {
       if (r.whole) {
         // on the page after this one, which goes on filling up meanwhile
-        pages.push({ whole: r.html, running: title });
+        pages.push({ whole: r.html, wide: r.wide, running: title });
         continue;
       }
       if (page.left < r.size - (r.text ? 0.04 : 0.16) && page.rows.at(-1) !== head) start(title);
@@ -327,7 +350,7 @@ function bookBirthPage(y, moments) {
     cm && [`${number(cm, 1)} ${uk ? "см" : "cm"}`, t("length")],
   ].filter(Boolean);
   return [{
-    birth: `${photo ? bookPhotoHtml(photo, true) : `<div class="bk-sun" aria-hidden="true"></div>`}
+    birth: `${photo ? bookPhotoHtml(photo, true, false) : `<div class="bk-sun" aria-hidden="true"></div>`}
       <small>${t("Born on")}</small><h2>${esc(parseDay(birth).toLocaleDateString(locale(), { day: "numeric", month: "long", year: "numeric" }))}</h2>${name ? `<h3>${esc(name)}</h3>` : ""}
       ${facts.length ? `<dl>${facts.map(([v, l]) => `<div><dd>${esc(v)}</dd><dt>${esc(l)}</dt></div>`).join("")}</dl>` : ""}`,
     running: "",
@@ -359,7 +382,7 @@ function bookComparedRows(list) {
   const rows = list.flatMap((x) =>
     bookChunks(x.years).map((years, n) => ({
       html: `<div class="bk-row bk-years">${n ? "" : `<h3>${esc(x.icon)} ${esc(inLang(x))}</h3>${x.idea ? `<p class="bk-meta">${esc(x.idea)}</p>` : ""}`}
-        <div>${years.map((z) => `<figure style="--r:${bookRatio(z.photo).toFixed(2)}">${bookPhotoHtml(z.photo, years.length < 4)}<figcaption>${z.year}<small>${esc(age(z))}</small></figcaption></figure>`).join("")}</div></div>`,
+        <div>${years.map((z) => `<figure style="--r:${bookRatio(z.photo).toFixed(2)}">${bookPhotoHtml(z.photo, years.length < 4, false)}<figcaption>${z.year}<small>${esc(age(z))}</small></figcaption></figure>`).join("")}</div></div>`,
       size: 0.84,
     }))
   );
@@ -367,9 +390,9 @@ function bookComparedRows(list) {
 }
 
 function bookPageHtml(p, n) {
-  const kind = p.whole ? "bk-whole" : p.birth ? "bk-birth" : "";
-  const inner = p.whole || p.birth || p.rows.join("");
-  return `<section class="bk-page ${kind} ${p.photos || p.whole || p.birth ? "" : "bk-words-only"}"><div class="bk-in">${inner}</div><footer><span>${esc(p.running)}</span><span>${n}</span></footer></section>`;
+  const kind = p.whole ? `bk-whole ${p.wide ? "bk-wide" : ""}` : p.birth ? "bk-birth" : p.dedication ? "bk-dedication" : "";
+  const inner = p.whole || p.birth || p.dedication || p.rows.join("");
+  return `<section class="bk-page ${kind} ${p.photos || p.whole || p.birth || p.dedication ? "" : "bk-words-only"}"><div class="bk-in">${inner}</div><footer><span>${esc(p.running)}</span><span>${n}</span></footer></section>`;
 }
 
 // By month of age, or by month of a calendar year.
@@ -405,7 +428,9 @@ function renderBook() {
   const compared = bookCompared(y);
   const milestones = moments.filter((m) => m.kind === "milestone");
   const range = `${hDay(y.from || birth)} – ${hDay(y.to < todayIso() ? y.to : todayIso())}`;
+  const words = (picks.dedications[y.v] || "").trim();
   const pages = [
+    ...(words ? [{ dedication: `<p class="${linesIn(words, 42) > 16 ? "long" : ""}">${esc(words)}</p>`, running: "" }] : []),
     ...bookBirthPage(y, moments),
     ...bookPages([...bookFactsRows(y), ...bookNewRows(milestones)]),
     ...bookPages([...ordered.map((c) => ({ title: c.title, rows: bookRows(c.items) })), ...(book.compare ? bookComparedRows(compared) : [])]),
@@ -418,13 +443,13 @@ function renderBook() {
       <label class="switch-label"><input type="checkbox" id="book-fav" ${book.favorites ? "checked" : ""}> ♥ ${t("Only favorites")}</label>
       ${compared.length ? `<label class="switch-label"><input type="checkbox" id="book-compare" ${book.compare ? "checked" : ""}> ${t("Year by year pages")}</label>` : ""}
       ${covers.length > 1 ? `<button type="button" class="btn secondary" id="book-cover">${t("Other cover photo")}</button>` : ""}
-      ${canEdit() && bookMoments(y, true).length ? `<button type="button" class="btn secondary" id="book-choose">${t("Choose photos")}</button>` : ""}
+      ${canEdit() && bookMoments(y, true).length ? `<button type="button" class="btn secondary" id="book-choose">${t("Arrange the book")}</button>` : ""}
       <button type="button" class="btn" id="book-print">${t("Print or save as PDF")}</button>
       <button type="button" class="icon-btn sheet-quit" aria-label="${t("Close the book")}" title="${t("Close the book")}">${icon("close")}</button>
       <small>${fill("{n} pages", { n: pages.length + 1 })} · ${t('In the print window choose "Save as PDF". Health notes are left out.')}</small></div>
     <style>@page { size: A4 portrait; margin: 0; }</style>
     <article class="book">
-      <header class="bk-page bk-cover ${cover ? "" : "plain"}">${cover ? bookPhotoHtml(cover, true) : ""}<div><p>${esc(y.l)}</p><h1>${esc(name || t("Our story"))}</h1><small>${esc(range)}</small></div></header>
+      <header class="bk-page bk-cover ${cover ? "" : "plain"}">${cover ? bookPhotoHtml(cover, true, false) : ""}<div><p>${esc(y.l)}</p><h1>${esc(name || t("Our story"))}</h1><small>${esc(range)}</small></div></header>
       ${pages.map((p, i) => bookPageHtml(p, i + 2)).join("")}
       ${moments.length ? "" : `<p class="bk-empty">${t("Nothing recorded in this year yet.")}</p>`}
     </article>`;

@@ -37,6 +37,7 @@ const SHELL_ASSETS = [
     "totals.js",
     "restore.js",
     "nightly.js",
+    "month.js",
     "bookpick.js",
     "swipe.js",
     "account.js",

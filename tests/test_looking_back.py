@@ -159,3 +159,42 @@ def test_old_database_gets_the_new_column(make_app):
     body = {"chore_type": "diaper", "data": {"pee": True}, "client_uid": "c" * 32}
     assert c2.post("/api/events", json=body).json()["id"] == c2.post("/api/events", json=body).json()["id"]
     assert len(c2.get("/api/events").json()) == 2
+
+
+def test_months_added_up(phone):
+    c = phone
+    c.put("/api/profile", json={"birth_date": "2024-01-20", "timezone": "Europe/Ljubljana"})
+    log(c, "water", date(2024, 2, 10), amount_ml=30)
+    log(c, "water", date(2024, 2, 19), amount_ml=20)
+    log(c, "water", date(2024, 2, 20), amount_ml=5)
+    log(c, "water", date(2024, 2, 29), hour=23, amount_ml=40)  # already March there
+    assert c.get("/api/totals/months?key=water").json() == [
+        {"month": "2024-02", "count": 3, "sums": {"amount_ml": 55}}, {"month": "2024-03", "count": 1, "sums": {"amount_ml": 40}},
+    ]
+    assert [(x["month"], x["count"]) for x in c.get("/api/totals/months?key=water&by=age").json()] == [(0, 2), (1, 2)]
+    assert c.get("/api/totals/months?key=weight").status_code == 400
+    assert c.get("/api/totals/months?key=nothing").status_code == 404
+
+
+def test_month_summary(phone):
+    c = phone
+    c.put("/api/profile", json={"timezone": "UTC"})
+    log(c, "water", date(2026, 2, 3), amount_ml=100)
+    log(c, "water", date(2026, 3, 3), amount_ml=150)
+    log(c, "diaper", date(2026, 3, 4), pee=True)
+    for title in ("Clapped", "Waved", "Stood", "Walked"):
+        c.post("/api/moments", json={"kind": "milestone", "title": title, "date": "2026-03-10"})
+    c.post("/api/moments", json={"kind": "health", "title": "Private", "date": "2026-03-11"})
+    c.post("/api/moments", json={"kind": "memory", "title": "April", "date": "2026-04-01"})
+    s = c.get("/api/month?month=2026-03").json()
+    assert (s["complete"], s["moments"], len(s["milestones"]), s["before"]) == (True, 4, 4, ["2026-02-01", "2026-02-28"])
+    assert s["totals_before"][0]["sums"] == {"amount_ml": 100}
+    for bad, code in (("2026-13", 422), ("2999-01", 400), ("0001-01", 400)):
+        assert c.get(f"/api/month?month={bad}").status_code == code
+
+    at = datetime(2026, 4, 1, 9, 31, tzinfo=UTC)
+    (sent,) = [x for x in c.run(at) if "📅" in x[0]]
+    assert sent == ("📅 Your March", "⭐ Clapped · ⭐ Waved · ⭐ Stood +1 · 🧷 1 diaper · 📖 4 moments")
+    assert c.got[0]["url"].endswith("#story/month/2026-03") and c.got[0]["quiet"]
+    assert [x for x in c.run(at.replace(day=2)) if "📅" in x[0]] == []
+    assert [x for x in c.run(datetime(2026, 6, 1, 9, 31, tzinfo=UTC)) if "📅" in x[0]] == []  # nothing in May

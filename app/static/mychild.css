@@ -732,3 +732,68 @@ a.btn { display: inline-flex; align-items: center; justify-content: center; }
   .pick-bar #pick-reset { order: 1; flex: 1 1 100%; }
 }
 @media screen and (max-width: 700px) { .bk-big b { font-size: calc(var(--u) * 4.6); } }
+
+/* ---------- months side by side ---------- */
+#totals-box { --fc-now: #2f8fd0; --fc-was: #bf7440; }
+:root[data-theme="dark"] #totals-box { --fc-now: #4a9edb; --fc-was: #cc7d47; }
+.cols-chart .now { fill: var(--fc-now); } .cols-chart .was { fill: var(--fc-was); }
+.chart-legend .dot.now { background: var(--fc-now); } .chart-legend .dot.was { background: var(--fc-was); }
+.month-chart { margin-bottom: 1.4rem; padding: 1rem; border-radius: var(--radius); background: var(--surface); box-shadow: var(--shadow-sm); }
+.month-chart:empty { display: none; }
+.month-chart .totals-title { margin: 0 0 0.6rem; }
+.month-set { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; margin-bottom: 0.8rem; }
+.month-set select { width: auto; max-width: 100%; }
+.month-set label { display: flex; align-items: center; gap: 0.5rem; margin: 0; color: var(--muted); }
+
+/* ---------- a month to look back on ---------- */
+.the-month .week-head { margin-bottom: 0.4rem; }
+.the-month .week-head h3 { font-family: var(--book); font-size: 1.35rem; }
+.the-month .week-head h3::first-letter { text-transform: uppercase; }
+.the-month .week-head span { font-family: var(--sans); font-size: 0.85rem; }
+.month-photos { grid-template-columns: repeat(3, minmax(0, 1fr)); max-width: 640px; }
+.month-photos.n1 { grid-template-columns: minmax(0, 420px); }
+.month-photos.n2, .month-photos.n4 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.month-new { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 260px), 1fr)); }
+.month-new .link-btn { min-height: 44px; text-align: left; }
+.month-new small { color: var(--muted); }
+.month-food { padding: 0.35rem 0.7rem; border: 1px solid var(--border); border-radius: 99px; background: var(--surface); font-size: 0.9rem; }
+
+/* ---------- the photo book: own words, whole pages ---------- */
+.bk-photo em { position: absolute; left: 0; right: 0; bottom: 0; padding: calc(var(--u) * 3) calc(var(--u) * 1.4) calc(var(--u) * 0.9); background: linear-gradient(transparent, rgb(20 15 10 / 0.68)); color: #fff; font: italic calc(var(--u) * 1.7) / 1.3 var(--book); overflow-wrap: break-word; }
+.bk-photo:has(em) i { top: 0.3em; bottom: auto; }
+.book .bk-caption { font: italic calc(var(--u) * 3) / 1.35 var(--book); text-wrap: balance; }
+.bk-caption + .bk-words { margin-top: calc(var(--u) * 1.2); }
+.bk-wide .bk-in { justify-content: center; gap: 0; }
+.bk-wide .bk-photo { flex: none; width: 100%; aspect-ratio: var(--r); }
+.bk-wide .bk-over { position: static; padding: calc(var(--u) * 4) calc(var(--u) * 7.5) 0; background: none; color: inherit; text-align: center; }
+.bk-wide .bk-over .bk-meta { color: var(--soft); }
+.bk-in > h2.bk-on { position: absolute; z-index: 1; inset: 0 0 auto; padding: calc(var(--u) * 7) calc(var(--u) * 7.5) calc(var(--u) * 9); background: linear-gradient(rgb(20 15 10 / 0.55), transparent); color: #fff; }
+.bk-wide .bk-in > h2.bk-on { background: none; color: inherit; }
+.bk-dedication .bk-in { align-items: center; text-align: center; }
+.bk-dedication p { max-width: calc(var(--u) * 62); font: italic calc(var(--u) * 2.9) / 1.6 var(--book); white-space: pre-line; text-wrap: pretty; }
+.bk-dedication p.long { max-width: none; font-size: calc(var(--u) * 2); }
+
+/* ---------- arranging the book ---------- */
+.pick-dedication { display: block; margin: 0.8rem 0 1.2rem; font-weight: 600; }
+.pick-dedication textarea { display: block; width: 100%; margin-top: 0.4rem; font-family: var(--book); font-style: italic; font-weight: 400; resize: vertical; }
+.pick-tap { -webkit-touch-callout: none; user-select: none; -webkit-user-select: none; }
+.pick-tap > span { position: absolute; left: 6px; top: 6px; display: grid; place-items: center; width: 26px; height: 26px; border-radius: 50%; background: rgb(0 0 0 / 0.55); color: #fff; }
+.pick-tap i { color: var(--on-primary); }
+.pick-photo .pick-caption { display: block; width: 100%; min-height: 40px; padding: 0 0.3rem; overflow: hidden; border: 0; background: none; color: var(--text); font: inherit; font-size: 0.82rem; text-align: left; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; }
+.pick-caption.none { color: var(--muted); }
+.pick-moment .pick-grip { flex: none; min-width: 44px; min-height: 44px; border: 0; border-radius: 10px; background: none; color: var(--muted); font: inherit; font-size: 1.3rem; cursor: grab; touch-action: none; user-select: none; -webkit-user-select: none; }
+.pick-edit { display: flex; gap: 1rem; margin-top: 0.4rem; padding: 0.8rem; border-radius: 12px; background: var(--surface-2); }
+.pick-edit > img { flex: none; width: min(34%, 200px); max-height: 220px; object-fit: contain; align-self: center; border-radius: 8px; }
+.pick-edit > div { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 0.6rem; }
+.pick-edit label { margin: 0; }
+.pick-edit input[type="text"] { display: block; width: 100%; margin-top: 0.3rem; }
+.pick-edit .pick-whole { display: flex; align-items: center; gap: 0.6rem; }
+.pick-edit .pick-whole input { flex: none; width: 22px; height: 22px; margin: 0; }
+.pick-edit > div > div { display: flex; align-items: center; gap: 0.3rem; }
+.pick-edit [data-edit-done] { margin-left: auto; }
+.pick-moment.dragged, .pick-photo.dragged { opacity: 0.35; }
+.ordering .pick-moment { margin-bottom: 0.4rem; padding-block: 0.2rem; content-visibility: visible; }
+.ordering :is(.pick-photos, .pick-edit, [data-move-moment]) { display: none; }
+.pick-ghost { position: fixed; z-index: 1000; left: 0; top: 0; pointer-events: none; opacity: 0.92; filter: drop-shadow(0 8px 16px rgb(0 0 0 / 0.35)); }
+.pick-ghost img { display: block; width: 100%; aspect-ratio: 1; object-fit: cover; border-radius: 12px; }
+.pick-ghost.words { max-width: 420px; padding: 0.8rem 1rem; overflow: hidden; border-radius: 12px; background: var(--surface); color: var(--text); text-overflow: ellipsis; white-space: nowrap; }

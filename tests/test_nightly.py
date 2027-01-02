@@ -126,12 +126,13 @@ def test_totals_of_a_span(client):
 
 def test_choices_for_the_book(client):
     c = client
-    assert c.get("/api/book").json() == {"hidden": [], "moments": [], "photos": [], "covers": {}}
+    assert c.get("/api/book").json() == {"hidden": [], "moments": [], "photos": [], "covers": {}, "whole": [], "captions": {}, "dedications": {}}
     a, b = "a" * 32, "b" * 32
-    body = {"hidden": [a], "moments": [b, a], "photos": [a, b], "covers": {"life-0": a, "2026": b}}
+    body = {"hidden": [a], "moments": [b, a], "photos": [a, b], "covers": {"life-0": a, "2026": b},
+            "whole": [a], "captions": {b: "At last"}, "dedications": {"life-0": "For you"}}
     assert c.put("/api/book", json=body).status_code == 200
     assert c.get("/api/book").json() == body
-    for bad in ({"hidden": ["x"]}, {"covers": {"life-0": "../x"}}, {"covers": {"<b>": a}}):
+    for bad in ({"hidden": ["x"]}, {"covers": {"life-0": "../x"}}, {"covers": {"<b>": a}}, {"captions": {a: "x" * 301}}, {"dedications": {"x": "y"}}):
         assert c.put("/api/book", json=bad).status_code == 422
     other = str(c.post("/api/children", json={"name": "Two"}).json()["id"])
     assert c.get("/api/book", headers={"X-Child": other}).json()["hidden"] == []
