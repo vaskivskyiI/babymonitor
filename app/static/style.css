@@ -1391,3 +1391,10 @@ details.field-help[open] summary { margin-bottom: 0.2rem; }
 .plan-day label span { display: block; color: var(--muted); font-size: 0.78rem; }
 .plan-day input { width: 100%; min-width: 0; }
 .plan-day input.aim { border-color: var(--primary); }
+
+/* ---------- products of a kind (products.js) ---------- */
+.product-row { align-items: flex-start; flex-wrap: wrap; }
+.product-row .kind-what { flex: 1 1 12rem; overflow-wrap: anywhere; }
+.product-btns { display: flex; align-items: center; gap: 0.6rem; }
+.product-two { display: grid; grid-template-columns: 1fr 1fr; gap: 0.7rem; align-items: end; }
+.product-two input, .product-two select { width: 100%; min-width: 0; }

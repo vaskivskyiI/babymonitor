@@ -142,6 +142,11 @@ class ChoreType:
     # instead of "Start X".
     has_start_end: bool = False
 
+    # True: which product it was and how much of it can be recorded, and a
+    # product can count for another kind too - see app/products.py
+    has_products: bool = False
+    products: list[dict] = []
+
     # False for something that isn't about one child (pumping): its events and
     # schedule are then shared by the whole household, see app/children.py
     per_child: bool = True
@@ -243,6 +248,7 @@ class ChoreType:
             "group": self.group,
             "about": self.about,
             "ages": list(self.ages),
+            "products": self.products if self.has_products else None,
             "adaptive_actions": self.adaptive_actions,
             "quick_actions": self.quick_actions(),
         }

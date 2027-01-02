@@ -23,11 +23,13 @@ from fastapi.responses import StreamingResponse
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
-from app.api import PROFILE_KEY, _set_setting
+from app import products
+from app.api import PROFILE_KEY, _custom_chore_type, _get_chore_type, _set_setting, merged_kinds
 from app.chore_types.base import REGISTRY
 from app.children import all_children
 from app.db import DB_PATH, MEDIA_DIR, get_db, migrate_to_children, snapshot_db
 from app.health import DATA_MODELS
+from app.merge_kinds import move_event
 from app.media import TYPES, UID_RE, original_path, require_filename, stream_to_file, thumb_path, view_path
 from app.models import (
     Child,
@@ -225,8 +227,9 @@ def _merge(src: sqlite3.Connection, zf: zipfile.ZipFile | None, db: Session, new
         person_map[r["id"]] = people[name.lower()]
 
     custom = {r["key"]: r for r in _rows(src, "custom_chore_types")}
+    gone = merged_kinds(db)  # merged into another kind here, since that backup
     for key, r in custom.items():
-        if db.get(CustomChoreType, key) is None and (key not in REGISTRY or REGISTRY[key].optional):
+        if key not in gone and db.get(CustomChoreType, key) is None and (key not in REGISTRY or REGISTRY[key].optional):
             db.add(
                 CustomChoreType(
                     key=key,
@@ -267,17 +270,30 @@ def _merge(src: sqlite3.Connection, zf: zipfile.ZipFile | None, db: Session, new
         _event_key(e.child_id, e.chore_type, e.timestamp, e.data, e.notes): e.id for e in db.execute(select(Event)).scalars()
     }
     known_types = set(REGISTRY) | {k for (k,) in db.execute(select(CustomChoreType.key))}
+    followed = []  # with a product: what it contains counts for other kinds too
     for r in _rows(src, "events"):
-        if r["chore_type"] not in known_types:
+        if "from_event" in _json(r["data"], {}):
+            continue  # made again from the entry it belongs to
+        kind = gone.get(r["chore_type"], r["chore_type"]) if r["chore_type"] in custom else r["chore_type"]
+        if kind not in known_types:
             added["skipped_events"] += 1
             continue
         ts, data = _dt(r["timestamp"]), _json(r["data"], {})
         child_id = child_map.get(r["child_id"])
-        key = _event_key(child_id, r["chore_type"], ts, data, r.get("notes"))
+        if r["chore_type"] in custom and r["chore_type"] in gone:
+            moved = Event(chore_type=r["chore_type"], timestamp=ts, data=data, notes=r.get("notes"))
+            c = custom[r["chore_type"]]
+            own = CustomChoreType(
+                key=c["key"], label=c["label"], icon=c["icon"], fields_json=_json(c["fields_json"], []),
+                interval_minutes=c.get("interval_minutes"), has_start_end=bool(c.get("has_start_end")),
+            )
+            move_event(moved, _custom_chore_type(own), _get_chore_type(kind, db))
+            data, r = moved.data, {**r, "notes": moved.notes}
+        key = _event_key(child_id, kind, ts, data, r.get("notes"))
         if key not in existing:
             row = Event(
                 child_id=child_id,
-                chore_type=r["chore_type"],
+                chore_type=kind,
                 timestamp=ts,
                 created_at=_dt(r.get("created_at")) or ts,
                 updated_at=_dt(r.get("updated_at")) or ts,
@@ -289,11 +305,16 @@ def _merge(src: sqlite3.Connection, zf: zipfile.ZipFile | None, db: Session, new
             db.flush()
             existing[key] = row.id
             added["events"] += 1
+            if data.get("product"):
+                followed.append(row)
         event_ids[r["id"]] = existing[key]
 
     for r in _rows(src, "settings"):
         key, value = r["key"], _json(r["value"], {})
-        if key.startswith(SKIP_SETTINGS):
+        if key.startswith(SKIP_SETTINGS) or key.rsplit(":", 1)[-1] in gone and key.rsplit(":", 1)[-1] in custom:
+            continue
+        if key.startswith("products:"):
+            products.merge_products(db, key, value)
             continue
         name = key
         if key.startswith("child:"):
@@ -315,6 +336,10 @@ def _merge(src: sqlite3.Connection, zf: zipfile.ZipFile | None, db: Session, new
         if name.startswith("next_due_override:") and isinstance(value, dict):
             value = {**value, "event_id": event_ids.get(value.get("event_id"))}
         _set_setting(db, key, value)
+
+    db.flush()
+    for event in followed:
+        products.follow(db, event)
 
     have = {x.uid for x in db.execute(select(Tradition)).scalars()}
     for r in _rows(src, "traditions"):

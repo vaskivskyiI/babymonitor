@@ -86,7 +86,8 @@ const I18N = {
     "Feeding": "Годування",
     "Height": "Зріст",
     "Head circumference": "Обвід голови",
-    "Probiotic": "Пробіотик",
+    "Probiotic": "Пробіотик", "from Probiotic": "з пробіотика", "from Vitamin D": "з вітаміну D", "Product": "Препарат",
+    " drops": " крап.", " drop": " крап.", " tablets": " табл.", " tablet": " табл.", " capsules": " капс.", " capsule": " капс.", " sachets": " саше", " sachet": " саше", " puffs": " впорск.", " puff": " впорск.",
     "Pumping": "Зціджування",
     "Sleep": "Сон",
     "Weight": "Вага",
@@ -1866,6 +1867,7 @@ document.getElementById("modal-form").addEventListener("change", (e) => {
 // `at`: the time a new entry starts with, instead of now.
 function openForm(choreTypeKey, mode, event, at) {
   if (!canEdit()) return;
+  if (event?.data?.from_event) return openWhereItComesFrom(event);
   const ct = choreType(choreTypeKey);
   state.currentEdit = { mode, choreType: choreTypeKey, eventId: event ? event.id : null };
   // local to this modal session - never read state.currentEdit for saves,
@@ -1906,7 +1908,8 @@ function openForm(choreTypeKey, mode, event, at) {
       <label for="f_timestamp">${t("Time")}</label>
       <input type="datetime-local" id="f_timestamp" name="timestamp" required>
     </div>`;
-  html += editableFields.map((f) => buildFieldHtml(f, data[f.name])).join("");
+  html += editableFields.map((f) => buildFieldHtml(f, event && ct.products ? data[f.name] ?? null : data[f.name])).join("");
+  html += productsLinkHtml(ct);
   html += `<div class="form-actions">
       <button type="button" id="delete-btn" class="btn danger ${currentEventId ? "" : "hidden"}">${t("Delete")}</button>
       <span id="save-status" class="save-status"></span>
@@ -1916,6 +1919,8 @@ function openForm(choreTypeKey, mode, event, at) {
   form.innerHTML = html;
   form.dataset.kind = ct.key;
   form.onsubmit = (e) => e.preventDefault(); // no submit button anymore, but Enter shouldn't reload the page
+
+  amountUnit(form);
 
   const timestampInput = form.querySelector("#f_timestamp");
   if (timestampInput) timestampInput.value = toLocalInputValue(event ? event.timestamp : at || new Date());
@@ -2006,6 +2011,7 @@ function closeModal() {
 async function deleteEvent(id, ev) {
   try {
     ev ||= await api(`/api/events/${id}`);
+    if (ev.data.from_event) return openWhereItComesFrom(ev);
     await api(`/api/events/${id}`, { method: "DELETE" });
   } catch (err) {
     return toast("Error: " + err.message);
@@ -2128,7 +2134,7 @@ function historyRowHtml(ev) {
   const small = [ev.person_name && esc(ev.person_name), notes && marked(notes)].filter(Boolean).join(" · ");
   return `<div class="history-item" data-event="${ev.id}"><button type="button" class="history-main"><time>${fmtClockTime(ev.timestamp)}</time>${badgeHtml(ev.chore_type, ct?.icon || "•")}
     <span class="history-text">${esc(plainSummary(ev, ct?.icon))}${small ? `<small>${small}</small>` : ""}</span></button>
-    <button type="button" class="icon-btn del-btn" title="${t("Delete")}" aria-label="${t("Delete")}">${icon("trash")}</button></div>`;
+    ${ev.data.from_event ? "" : `<button type="button" class="icon-btn del-btn" title="${t("Delete")}" aria-label="${t("Delete")}">${icon("trash")}</button>`}</div>`;
 }
 
 function historyDayHtml(events) {
@@ -3065,6 +3071,7 @@ function renderTypeCards() {
                 <label><input type="number" min="0" class="session-window-input" style="width:92px" value="${ct.session_window_minutes ?? ""}"> ${t("min")}</label></section>`
             : ""
         }
+        ${ct.products ? `<section class="ct-sec"><h4>${t("Products and amounts")}</h4><button type="button" class="btn secondary" data-products="${esc(ct.key)}">${ct.products.length ? esc(ct.products.filter((p) => p.in_use).map((p) => p.name).join(", ") || t("Products and amounts")) : t("+ Add a product")}</button></section>` : ""}
         ${buttonsSectionHtml(ct)}
         <div class="ct-save-row"><button type="button" class="btn save-settings-btn">${t("Save")}</button></div>
         <section class="ct-sec ct-comp"></section>
@@ -3072,7 +3079,7 @@ function renderTypeCards() {
           <h4>${t("Name, fields and quick actions")}</h4>
           <div class="row">
             <button type="button" class="btn secondary ct-edit-btn">${t("Edit")}</button>
-            ${ct.is_builtin ? "" : `<button type="button" class="btn danger ct-delete-btn">${t("Delete")}</button>`}
+            ${ct.is_builtin ? "" : `<button type="button" class="btn secondary" data-merge-kind="${esc(ct.key)}">${t("Merge into another kind")}</button><button type="button" class="btn danger ct-delete-btn">${t("Delete")}</button>`}
           </div>
         </section>
       </div>`;

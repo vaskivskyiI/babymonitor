@@ -224,3 +224,8 @@ def init_db():
     with engine.begin() as conn:
         # the newest entries of one type without reading the others
         conn.execute(text("CREATE INDEX IF NOT EXISTS ix_events_type_time ON events (chore_type, timestamp, child_id)"))
+        # what comes from another entry, see app/products.py
+        conn.execute(text(
+            "CREATE INDEX IF NOT EXISTS ix_events_from ON events (json_extract(data, '$.from_event'))"
+            " WHERE json_extract(data, '$.from_event') IS NOT NULL"
+        ))

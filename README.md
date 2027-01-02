@@ -434,6 +434,16 @@ phone remembered.
 - **Weight** and **Height**: quick weigh-in / measurement log.
 - **Pumping**: also a checkpoint-based log, one sub-step per side/session
   (amount + duration each), so a left-then-right pump adds up correctly.
+- **Products and amounts** for probiotic and vitamin D (Settings, or the link in an
+  entry's form): each product with its usual amount (drops, ml, tablets...). The one
+  you give now is on the button; after a switch the old one stays in the history.
+  "Mark past entries" says afterwards which one it was, from one day to another.
+- **What a product contains**: a probiotic with vitamin D counts as vitamin D too,
+  shown as "from Probiotic: ..." and changed or deleted with the probiotic's entry.
+  Ticking it later counts past entries as well. In the competition it is one thing done.
+- **Merging kinds** (Settings → your own kind → Merge into another kind): its entries,
+  and its reminder if the other has no entries yet, move to a built-in kind or another of yours; what doesn't fit there
+  is kept in the notes. Old backups and phones that were offline are understood too.
 - **Probiotic** (or any once-a-day supplement): a single tap logs it
   given. It's due once per *calendar day*, not "24 hours since last
   dose" - so giving it early one day doesn't push tomorrow's reminder
@@ -955,6 +965,8 @@ and entries in the future are refused.
 - `PUT /api/chore-types/{key}/definition` - edit a custom chore type's label/icon/fields/interval
 - `PUT /api/chore-types/{key}/meta` - rename/re-icon any chore type (built-in or custom), or start/pause it with `enabled`; a pause may have an end, `until: "YYYY-MM-DD"`
 - `GET /api/chore-types/presets` - sets for a stage of life, with what each would `start` and `pause` now; `POST /api/chore-types/switch` `{start: [keys], pause: [keys], until?}` - several at once
+- `GET /api/chore-types/{key}/merge` - kinds that one of your own can be merged into; `POST` `{into}` - moves its entries there and removes it
+- `GET /api/products/{probiotic|vitamin_d}` - products with their use; `POST`, or `PUT`/`DELETE` `/{id}` `{name, amount?, unit, contains: [keys], in_use, replaces}`; `POST /api/products/{kind}/mark` `{product, amount?, since?, until?, overwrite?}` - says which one past entries were. An entry's `data` holds `product` and `amount`; without them, the product in use is filled in. What comes from another entry has `data.from_event`
 - `GET /api/foods` - every food written down in a feeding, with first and last day, how often, the health record about it and a noted `allergy`; `GET /api/foods/stats` - variety by week, favourites, often left, new, worth trying again, and milk feeds and meals per day by month
 - `PUT /api/foods/names` `{name, same_as, different?}` - count `name` as `same_as` (`null`: on its own again); with `different: true` the pair isn't suggested again
 - `GET /api/meal-plan?since=&days=` - planned meals by day, with the entry each was recorded with; `PUT /api/meal-plan/{date}/{breakfast|lunch|dinner|snack}` `{food}` (empty: off the plan); `POST /api/meal-plan/copy` `{since}` - fills empty meals of that week from the week before

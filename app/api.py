@@ -13,7 +13,7 @@ from sqlalchemy.orm import Session
 
 from app.chore_types.base import REGISTRY, ChoreType, FieldDef, FieldOption
 from app import schedule as sched
-from app import food_names, relevance
+from app import food_names, products, relevance
 from app.children import (
     all_children,
     child_events,
@@ -74,6 +74,7 @@ from app.schemas import (
 router = APIRouter(prefix="/api")
 
 PROFILE_KEY = "profile"
+MERGED_KINDS = "merged_kinds"  # old key -> the kind it was merged into
 
 
 def _now() -> datetime:
@@ -114,7 +115,13 @@ def _find_chore_type(key: str, db: Session | None = None):
                 ct.label = m.label_override
             if m.icon_override:
                 ct.icon = m.icon_override
+        products.attach(db, ct)
     return ct
+
+
+def merged_kinds(db: Session) -> dict[str, str]:
+    row = find_setting(db, MERGED_KINDS)
+    return {k: v for k, v in (row.value or {}).items() if k not in own_types(db)} if row else {}
 
 
 def _all_chore_type_metas(db: Session) -> dict[str, ChoreTypeMeta]:
@@ -157,6 +164,7 @@ def _effective_chore_types(db: Session, enabled_only: bool = True) -> list[Chore
                 ct.label = m.label_override
             if m.icon_override:
                 ct.icon = m.icon_override
+        products.attach(db, ct)
         result.append(ct)
     return result
 
@@ -362,6 +370,10 @@ def _event_out(ct, event: Event, db: Session | None = None) -> EventOut:
     event.updated_at = as_utc(event.updated_at)
     out = EventOut.model_validate(event)
     out.summary = ct.summarize(event.data)
+    if db is not None and event.data.get("from"):  # e.g. vitamin D in a probiotic
+        source = _get_chore_type(event.data["from"], db)
+        product = products.find(source, event.data)
+        out.summary = f"{ct.icon} from {source.label}" + (f": {product['name']}" if product else "")
     if db is not None and event.person_id is not None:
         names = db.remembered("people", lambda: dict(db.execute(select(Person.id, Person.name)).tuples().all()))
         out.person_name = names.get(event.person_id)
@@ -853,6 +865,9 @@ def create_custom_chore_type(body: CustomChoreTypeCreate, db: Session = Depends(
         raise HTTPException(409, f"Chore type '{body.key}' already exists")
     if not body.key.isidentifier() or not body.key.islower():
         raise HTTPException(400, "Key must be lowercase letters/numbers/underscores, e.g. 'tummy_time'")
+    merged = merged_kinds(db)
+    if merged.pop(body.key, None):  # the name is used for something new
+        _set_setting(db, MERGED_KINDS, merged)
     row = CustomChoreType(
         key=body.key,
         label=body.label,
@@ -993,6 +1008,7 @@ def delete_custom_chore_type(key: str, db: Session = Depends(get_db)):
     # its schedule and reminder settings, for every child
     for s in db.execute(select(Setting).where(Setting.key.endswith(f":{key}", autoescape=True))).scalars().all():
         db.delete(s)
+    products.replace_contained(db, key, None)
     db.commit()
     return {"ok": True, "deleted_events": len(deleted_events)}
 
@@ -1128,12 +1144,13 @@ def _sent_before(db: Session, client_uid: str) -> Event | None:
 
 @router.post("/events", response_model=EventOut)
 def create_event(body: EventCreate, db: Session = Depends(get_db)):
-    ct = _get_chore_type(body.chore_type, db)
+    ct = _get_chore_type(merged_kinds(db).get(body.chore_type, body.chore_type), db)
     if body.client_uid and (known := _sent_before(db, body.client_uid)):
         return _event_out(_get_chore_type(known.chore_type, db), known, db)
     tz = _profile_timezone(_get_profile_dict(db))
     timestamp = _with_zone(body.timestamp, tz) if body.timestamp else _now()
-    data = ct.compute_derived(_localize_data(ct, body.data, tz), timestamp)
+    data = products.filled_in(ct, {k: v for k, v in body.data.items() if k not in ("from_event", "from")}, _now() - timestamp < timedelta(hours=12))
+    data = ct.compute_derived(_localize_data(ct, data, tz), timestamp)
     timestamp = as_utc(ct.event_timestamp(data, timestamp))
     _check_times(ct, data, timestamp)
     event = Event(
@@ -1147,6 +1164,8 @@ def create_event(body: EventCreate, db: Session = Depends(get_db)):
     )
     db.add(event)
     try:
+        db.flush()
+        products.follow(db, event)
         db.commit()
     except IntegrityError:  # the same entry, sent twice at the same moment
         db.rollback()
@@ -1224,11 +1243,17 @@ def get_event(event_id: int, db: Session = Depends(get_db)):
     return _event_out(_get_chore_type(event.chore_type, db), event, db)
 
 
+def _not_from_another(event: Event) -> None:
+    if event.data.get("from_event"):
+        raise HTTPException(409, "This comes from another entry: change that one")
+
+
 @router.put("/events/{event_id}", response_model=EventOut)
 def update_event(event_id: int, body: EventUpdate, db: Session = Depends(get_db)):
     event = db.get(Event, event_id)
     if not event:
         raise HTTPException(404, "Event not found")
+    _not_from_another(event)
     ct = _get_chore_type(event.chore_type, db)
     if body.timestamp is not None or body.data is not None:
         tz = _profile_timezone(_get_profile_dict(db))
@@ -1244,6 +1269,7 @@ def update_event(event_id: int, body: EventUpdate, db: Session = Depends(get_db)
         event.person_id = body.person_id
     if body.child_id is not None:  # logged for the wrong child
         event.child_id = _event_child(db, ct, body.child_id)
+    products.follow(db, event)
     db.commit()
     db.refresh(event)
     return _event_out(ct, event, db)
@@ -1254,6 +1280,9 @@ def delete_event(event_id: int, db: Session = Depends(get_db)):
     event = db.get(Event, event_id)
     if not event:
         raise HTTPException(404, "Event not found")
+    _not_from_another(event)
+    for e in products.coming_from(db, event.id):
+        db.delete(e)
     db.delete(event)
     db.commit()
     return {"ok": True}
@@ -1561,6 +1590,8 @@ def competition(db: Session = Depends(get_db)):
         derived = [(f"{ct.key}:{d['name']}", d) for d in ct.derived_counts]
         summed = [(f"{ct.key}:{f.name}", f.name) for f in fields]
         for ts, person_id, data in events:
+            if data.get("from_event"):
+                continue  # one thing done, counted once
             bucket = str(person_id) if person_id is not None else "unassigned"
             gained = [(f"{ct.key}:count", 1)] + [(board, 1) for board, d in derived if _derived_hit(d, data)]
             for board, name in summed:

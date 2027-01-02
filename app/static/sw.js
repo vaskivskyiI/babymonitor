@@ -30,6 +30,7 @@ const SHELL_ASSETS = [
     "today.js",
     "kinds.js",
     "foods.js",
+    "products.js",
     "meals.js",
     "shell.js",
     "account.js",

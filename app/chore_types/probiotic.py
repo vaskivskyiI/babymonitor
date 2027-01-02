@@ -1,6 +1,7 @@
 from datetime import datetime, timedelta, timezone
 from typing import Optional
 
+from app import products
 from app.chore_types.base import ChoreType, FieldDef, register
 
 
@@ -19,6 +20,7 @@ class ProbioticChoreType(ChoreType):
     interval_configurable = False
     fixed_reminder_note = "Due once per calendar day"
     daily_reminder = True
+    has_products = True
     board_weights = {"count": 0.5}
 
     fields = [
@@ -33,7 +35,7 @@ class ProbioticChoreType(ChoreType):
         return next_day_start.astimezone(timezone.utc)
 
     def quick_actions(self) -> list[dict]:
-        return [{"label": "💊 Given", "data": {}}]
+        return products.buttons(self)
 
     def summarize(self, data: dict) -> str:
-        return "💊 Given"
+        return products.given(self, data)

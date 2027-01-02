@@ -3,6 +3,7 @@ The simpler kinds of entries, for children from birth to school age. All of
 them wait in Settings until somebody starts them (`optional`), and are
 suggested at the age they usually begin to matter.
 """
+from app import products
 from app.chore_types.base import FieldDef, FieldOption, format_duration_minutes, register
 from app.custom_types import DynamicChoreType
 
@@ -92,7 +93,13 @@ class VitaminD(Everyday):
     ages, suggest_ages, idle_days = (0, 36), (0, 3), 14
     daily_reminder = True
     board_weights = {"count": 0.5}
-    buttons = {"☀️ Given": {}}
+    has_products = True
+
+    def quick_actions(self) -> list[dict]:
+        return products.buttons(self)
+
+    def summarize(self, data: dict) -> str:
+        return products.given(self, data)
 
 
 @register

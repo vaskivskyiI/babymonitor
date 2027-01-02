@@ -24,6 +24,8 @@ from app.habits import router as habits_router
 from app.foods import router as foods_router
 from app.meal_plan import router as meal_plan_router
 from app.health import router as health_router
+from app.merge_kinds import router as merge_kinds_router
+from app.products_api import router as products_router
 from app.looking_back import router as looking_back_router
 from app.traditions import router as traditions_router
 from app.push import ensure_vapid_keys, reminder_loop
@@ -48,6 +50,8 @@ app.include_router(health_router)
 app.include_router(habits_router)
 app.include_router(foods_router)
 app.include_router(meal_plan_router)
+app.include_router(merge_kinds_router)
+app.include_router(products_router)
 app.include_router(looking_back_router)
 app.include_router(traditions_router)
 app.include_router(backup_router)
